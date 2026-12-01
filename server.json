@@ -16,6 +16,14 @@
       "transport": {
         "type": "stdio"
       }
+    },
+    {
+      "registryType": "npm",
+      "identifier": "zettelforge",
+      "version": "2.9.0",
+      "transport": {
+        "type": "stdio"
+      }
     }
   ]
 }
