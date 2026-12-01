@@ -76,7 +76,12 @@ CREATE TABLE IF NOT EXISTS notes (
     evolved_from TEXT,
     evolved_by TEXT DEFAULT '[]',
     vuln_meta TEXT DEFAULT NULL,
-    detection_meta TEXT DEFAULT NULL
+    detection_meta TEXT DEFAULT NULL,
+    salience_score REAL DEFAULT 0.5,
+    salience_breakdown TEXT DEFAULT '{}',
+    last_salience_update TEXT DEFAULT NULL,
+    reinforcement_counter INTEGER DEFAULT 0,
+    memory_tier TEXT DEFAULT 'warm'
 );
 
 CREATE INDEX IF NOT EXISTS idx_notes_domain ON notes(domain);
@@ -193,6 +198,11 @@ def _note_to_row(note: MemoryNote) -> dict:
             if note.metadata.detection is not None
             else None
         ),
+        "salience_score": note.metadata.salience_score,
+        "salience_breakdown": json.dumps(note.metadata.salience_breakdown),
+        "last_salience_update": note.metadata.last_salience_update,
+        "reinforcement_counter": note.metadata.reinforcement_counter,
+        "memory_tier": note.metadata.memory_tier,
     }
 
 
@@ -255,6 +265,15 @@ def _row_to_note(row: sqlite3.Row) -> MemoryNote:
                 if r.get("detection_meta")
                 else None
             ),
+            salience_score=(
+                float(r["salience_score"]) if r.get("salience_score") is not None else 0.5
+            ),
+            salience_breakdown=json.loads(r.get("salience_breakdown") or "{}"),
+            last_salience_update=r.get("last_salience_update"),
+            reinforcement_counter=(
+                int(r["reinforcement_counter"]) if r.get("reinforcement_counter") is not None else 0
+            ),
+            memory_tier=r.get("memory_tier") or "warm",
         ),
     )
 
@@ -301,6 +320,11 @@ _NOTE_COLUMNS = [
     "evolved_by",
     "vuln_meta",
     "detection_meta",
+    "salience_score",
+    "salience_breakdown",
+    "last_salience_update",
+    "reinforcement_counter",
+    "memory_tier",
 ]
 
 # _NOTE_COLUMNS is a module-level constant; row values are ?-bound. Safe.
@@ -351,8 +375,17 @@ class SQLiteBackend(StorageBackend):
             conn.execute("PRAGMA busy_timeout=5000")
             conn.executescript(_SCHEMA_DDL)
             existing_columns = {row[1] for row in conn.execute("PRAGMA table_info(notes)")}
-            if "detection_meta" not in existing_columns:
-                conn.execute("ALTER TABLE notes ADD COLUMN detection_meta TEXT DEFAULT NULL")
+            migrations = (
+                ("detection_meta", "TEXT DEFAULT NULL"),
+                ("salience_score", "REAL DEFAULT 0.5"),
+                ("salience_breakdown", "TEXT DEFAULT '{}'"),
+                ("last_salience_update", "TEXT DEFAULT NULL"),
+                ("reinforcement_counter", "INTEGER DEFAULT 0"),
+                ("memory_tier", "TEXT DEFAULT 'warm'"),
+            )
+            for col_name, col_def in migrations:
+                if col_name not in existing_columns:
+                    conn.execute(f"ALTER TABLE notes ADD COLUMN {col_name} {col_def}")
             conn.commit()
             self._conn = conn
 

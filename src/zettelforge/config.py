@@ -398,6 +398,73 @@ class WebConfig:
 
 
 @dataclass
+class SalienceConfig:
+    """Von Restorff Effect: distinctive memories are remembered better.
+
+    Salience boosts high-signal CTI entities (APT groups, malware) in retrieval
+    independent of reinforcement. Computed from distinctiveness, signal weight,
+    and cluster isolation.
+    """
+
+    enabled: bool = True  # Cognitive Science Purist default
+    distinctiveness_weight: float = 0.4
+    signal_weight: float = 0.4
+    isolation_weight: float = 0.2
+    recompute_interval_days: int = 7  # Weekly batch recompute
+    recompute_batch_size: int = 500  # Avoid memory spikes
+
+
+@dataclass
+class SpacingConfig:
+    """Spacing Effect: distributed reinforcement strengthens memory over time.
+
+    Each confirmed retrieval bumps the reinforcement counter, which increases
+    effective memory strength via a diminishing-returns curve (Ebbinghaus).
+    """
+
+    enabled: bool = True  # Cognitive Science Purist default
+    half_life_days: int = 30  # Memory half-life
+    reinforcement_factor: float = 0.1  # 0.1 bonus per confirmation (diminishing via sqrt)
+    decay_rate: float = 0.02  # e^(-decay_rate * age_days); 50% at ~35 days
+    implicit_confirm_window_hours: int = 24  # No edit within 24h = implicit confirm
+    reinforcement_threshold: int = 3  # Min confirmations before note is "hot"
+    max_strength: float = 1.0  # Cap at 1.0
+
+
+@dataclass
+class DecayConfig:
+    """Tiered Decay: hot memories stay fast, cold ones archive.
+
+    Manages storage cost and retrieval performance by routing notes into
+    hot/warm/cold/frozen tiers based on reinforcement count and access recency.
+    """
+
+    enabled: bool = True  # Cognitive Science Purist default
+    hot_threshold: int = 3  # Min reinforcements for HOT
+    hot_max_age_days: int = 7  # HOT -> WARM after 7 days regardless
+    warm_threshold_days: int = 30  # WARM -> COLD after 30 days
+    frozen_threshold_days: int = 90  # COLD -> FROZEN after 90 days
+    relevance_freeze_threshold: float = 0.1  # Frozen if salience < 0.1
+    tier_update_batch_size: int = 500
+    tier_update_schedule: str = "0 3 * * *"  # Daily 3am
+
+
+@dataclass
+class RetrievalWeightsConfig:
+    """Retrieval weight configuration for RFC-008.
+
+    Controls how salience scores and memory tiers affect blended retrieval
+    ranking. HOT notes get full weight; frozen notes are excluded.
+    """
+
+    salience_weight: float = 0.5  # How much salience boosts retrieval
+    tier_hot_multiplier: float = 1.0
+    tier_warm_multiplier: float = 0.5
+    tier_cold_multiplier: float = 0.1
+    tier_frozen_multiplier: float = 0.0  # FROZEN excluded
+
+
+@dataclass
 class ZettelForgeConfig:
     storage: StorageConfig = field(default_factory=StorageConfig)
     typedb: TypeDBConfig = field(default_factory=TypeDBConfig)
@@ -418,6 +485,10 @@ class ZettelForgeConfig:
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
     opencti: OpenCTIConfig = field(default_factory=OpenCTIConfig)
     web: WebConfig = field(default_factory=WebConfig)
+    salience: SalienceConfig = field(default_factory=SalienceConfig)
+    spacing: SpacingConfig = field(default_factory=SpacingConfig)
+    decay: DecayConfig = field(default_factory=DecayConfig)
+    retrieval_weights: RetrievalWeightsConfig = field(default_factory=RetrievalWeightsConfig)
 
 
 def _find_config_file() -> Path | None:
@@ -604,6 +675,27 @@ def _apply_yaml(cfg: ZettelForgeConfig, data: dict):
         for k, v in data["web"].items():
             if hasattr(cfg.web, k):
                 setattr(cfg.web, k, v)
+
+    # RFC-008: memory salience, spacing, tiered decay, retrieval weights
+    if "salience" in data and isinstance(data["salience"], dict):
+        for k, v in data["salience"].items():
+            if hasattr(cfg.salience, k):
+                setattr(cfg.salience, k, v)
+
+    if "spacing" in data and isinstance(data["spacing"], dict):
+        for k, v in data["spacing"].items():
+            if hasattr(cfg.spacing, k):
+                setattr(cfg.spacing, k, v)
+
+    if "decay" in data and isinstance(data["decay"], dict):
+        for k, v in data["decay"].items():
+            if hasattr(cfg.decay, k):
+                setattr(cfg.decay, k, v)
+
+    if "retrieval_weights" in data and isinstance(data["retrieval_weights"], dict):
+        for k, v in data["retrieval_weights"].items():
+            if hasattr(cfg.retrieval_weights, k):
+                setattr(cfg.retrieval_weights, k, v)
 
 
 def _apply_env(cfg: ZettelForgeConfig):
