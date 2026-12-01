@@ -10,7 +10,7 @@ version: "2.2.0"
 
 # Reproduce the Published Benchmarks
 
-Every benchmark referenced in [BENCHMARK_REPORT.md](https://github.com/rolandpg/zettelforge/blob/master/benchmarks/BENCHMARK_REPORT.md)
+Every benchmark referenced in [BENCHMARK_REPORT.md](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/BENCHMARK_REPORT.md)
 ships as an adapter script in `benchmarks/`. This guide shows how to
 run each one against a fresh install and compare your results.
 
@@ -25,7 +25,7 @@ run each one against a fresh install and compare your results.
 ## Shared setup
 
 ```bash
-git clone https://github.com/rolandpg/zettelforge
+git clone https://github.com/ThreatRecall/zettelforge
 cd zettelforge
 python -m venv .venv && source .venv/bin/activate
 pip install -e .[dev]
@@ -116,5 +116,5 @@ If your numbers differ from the published ones, check:
 
 ## Related
 
-- [BENCHMARK_REPORT.md](https://github.com/rolandpg/zettelforge/blob/master/benchmarks/BENCHMARK_REPORT.md) — full methodology and published numbers
-- [LOCOMO_BENCHMARK_COMPARISON.md](https://github.com/rolandpg/zettelforge/blob/master/benchmarks/LOCOMO_BENCHMARK_COMPARISON.md) — head-to-head vs MemPalace / Mem0 / LangMem
+- [BENCHMARK_REPORT.md](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/BENCHMARK_REPORT.md) — full methodology and published numbers
+- [LOCOMO_BENCHMARK_COMPARISON.md](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/LOCOMO_BENCHMARK_COMPARISON.md) — head-to-head vs MemPalace / Mem0 / LangMem

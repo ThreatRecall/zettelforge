@@ -160,7 +160,7 @@ def run_demo():
     print('    mm.remember("your threat intel here")')
     print()
     print("  Docs: https://docs.threatrecall.ai")
-    print("  GitHub: https://github.com/rolandpg/zettelforge")
+    print("  GitHub: https://github.com/ThreatRecall/zettelforge")
     print("=" * 60)
 
 

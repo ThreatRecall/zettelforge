@@ -2,8 +2,8 @@ site_name: ZettelForge Documentation
 site_url: https://docs.threatrecall.ai/
 site_description: "ZettelForge — agentic memory for Python agents with CTI entity extraction, STIX knowledge graphs, threat-actor alias resolution, and an MCP server. Offline-first, MIT-licensed."
 site_author: Patrick Roland
-repo_url: https://github.com/rolandpg/zettelforge
-repo_name: rolandpg/zettelforge
+repo_url: https://github.com/ThreatRecall/zettelforge
+repo_name: ThreatRecall/zettelforge
 
 theme:
   name: material

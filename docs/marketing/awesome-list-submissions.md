@@ -31,7 +31,7 @@ Pre-flight checklist before submitting:
 ### Entry to paste
 
 ```markdown
-- [rolandpg/zettelforge](https://github.com/rolandpg/zettelforge) 🐍 🏠 - Agentic memory for cyber threat intelligence. STIX 2.1 knowledge graph, threat-actor alias resolution, intent-classified retrieval, runs in-process with no cloud dependency.
+- [ThreatRecall/zettelforge](https://github.com/ThreatRecall/zettelforge) 🐍 🏠 - Agentic memory for cyber threat intelligence. STIX 2.1 knowledge graph, threat-actor alias resolution, intent-classified retrieval, runs in-process with no cloud dependency.
 ```
 
 Legend the list uses (verify against current README): 🐍 Python, 🏠 self-hosted, ☁️ cloud, 📇 keyword/symbolic. We are 🐍 + 🏠.
@@ -45,7 +45,7 @@ Add ZettelForge - agentic memory for CTI (Python, self-hosted)
 ### PR body
 
 ```markdown
-Adding [ZettelForge](https://github.com/rolandpg/zettelforge), a Python MCP server for cyber threat intelligence memory.
+Adding [ZettelForge](https://github.com/ThreatRecall/zettelforge), a Python MCP server for cyber threat intelligence memory.
 
 What it does for MCP users:
 - Persists CTI findings (CVEs, threat actors, ATT&CK techniques, IOCs) across Claude Desktop sessions.
@@ -72,7 +72,7 @@ Happy to adjust the section or wording to match list conventions.
 ### Entry to paste
 
 ```markdown
-- [ZettelForge](https://github.com/rolandpg/zettelforge) - Agentic memory system built specifically for cyber threat intelligence. Auto-extracts CVEs, threat actors, IOCs, and ATT&CK techniques from analyst notes and reports, resolves threat-actor aliases across naming conventions, and builds a STIX 2.1 knowledge graph with causal triples. Offline-first, in-process Python, and exposes an MCP server for Claude Code. Designed to retain SOC institutional context across analyst turnover.
+- [ZettelForge](https://github.com/ThreatRecall/zettelforge) - Agentic memory system built specifically for cyber threat intelligence. Auto-extracts CVEs, threat actors, IOCs, and ATT&CK techniques from analyst notes and reports, resolves threat-actor aliases across naming conventions, and builds a STIX 2.1 knowledge graph with causal triples. Offline-first, in-process Python, and exposes an MCP server for Claude Code. Designed to retain SOC institutional context across analyst turnover.
 ```
 
 ### PR title
@@ -84,7 +84,7 @@ Add ZettelForge - agentic CTI memory with STIX 2.1 knowledge graph
 ### PR body
 
 ```markdown
-Adding [ZettelForge](https://github.com/rolandpg/zettelforge) under Tools/Frameworks (open to suggestion on the right section).
+Adding [ZettelForge](https://github.com/ThreatRecall/zettelforge) under Tools/Frameworks (open to suggestion on the right section).
 
 Why it fits this list:
 - CTI-specific entity extraction (CVEs, threat actors, IOCs, ATT&CK technique IDs)
@@ -113,7 +113,7 @@ Docs: https://docs.threatrecall.ai
 ### Entry to paste
 
 ```markdown
-- [ZettelForge](https://github.com/rolandpg/zettelforge) - Agentic memory and RAG framework specialized for cyber threat intelligence. Domain-aware extraction (CVEs, threat actors, ATT&CK, IOCs) feeds a STIX 2.1 knowledge graph with causal triples, and retrieval blends vector + graph + intent classification. Offline-first, in-process Python (FastEmbed + LanceDB + SQLite), with optional Ollama LLM backend. MCP server included.
+- [ZettelForge](https://github.com/ThreatRecall/zettelforge) - Agentic memory and RAG framework specialized for cyber threat intelligence. Domain-aware extraction (CVEs, threat actors, ATT&CK, IOCs) feeds a STIX 2.1 knowledge graph with causal triples, and retrieval blends vector + graph + intent classification. Offline-first, in-process Python (FastEmbed + LanceDB + SQLite), with optional Ollama LLM backend. MCP server included.
 ```
 
 ### PR title
@@ -125,7 +125,7 @@ Add ZettelForge - agentic memory + RAG for cyber threat intelligence
 ### PR body
 
 ```markdown
-Adding [ZettelForge](https://github.com/rolandpg/zettelforge), an agentic memory + RAG framework focused on cyber threat intelligence.
+Adding [ZettelForge](https://github.com/ThreatRecall/zettelforge), an agentic memory + RAG framework focused on cyber threat intelligence.
 
 Differentiators vs. general-purpose RAG:
 - Domain-specific entity extraction (CVE IDs, threat actor names, ATT&CK technique IDs, IOCs) instead of relying purely on chunk embeddings
@@ -153,7 +153,7 @@ PyPI: https://pypi.org/project/zettelforge/
 
 ```markdown
 ### ZettelForge - agentic memory for cyber threat intelligence
-**[rolandpg/zettelforge](https://github.com/rolandpg/zettelforge)** - Domain-specific agentic memory built for CTI workflows. Auto-extracts CVEs, threat actors, IOCs, and ATT&CK techniques into a STIX 2.1 knowledge graph; resolves threat-actor aliases; retrieves with blended vector + graph search. Drop-in CrewAI and LangChain integrations, plus an MCP server for Claude Desktop. Runs entirely in-process - no cloud dependency, no external API key required.
+**[ThreatRecall/zettelforge](https://github.com/ThreatRecall/zettelforge)** - Domain-specific agentic memory built for CTI workflows. Auto-extracts CVEs, threat actors, IOCs, and ATT&CK techniques into a STIX 2.1 knowledge graph; resolves threat-actor aliases; retrieves with blended vector + graph search. Drop-in CrewAI and LangChain integrations, plus an MCP server for Claude Desktop. Runs entirely in-process - no cloud dependency, no external API key required.
 
 - **Stack:** Python 3.10+, FastEmbed, LanceDB, SQLite, optional Ollama for LLM
 - **Integrations:** CrewAI tools, LangChain retriever, MCP server, OpenCTI sync
@@ -169,7 +169,7 @@ Add ZettelForge - agentic memory for cyber threat intelligence
 ### PR body
 
 ```markdown
-Adding [ZettelForge](https://github.com/rolandpg/zettelforge) under RAG Apps / Agent Memory (open to a different placement).
+Adding [ZettelForge](https://github.com/ThreatRecall/zettelforge) under RAG Apps / Agent Memory (open to a different placement).
 
 What makes it interesting for this list:
 - Specific use case (CTI memory) with concrete extraction logic, not just chunk embeddings

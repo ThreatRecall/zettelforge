@@ -4,7 +4,7 @@
   "title": "ZettelForge",
   "description": "Agentic memory for cyber threat intelligence. STIX graphs, actor aliasing, offline RAG, Sigma/YARA.",
   "repository": {
-    "url": "https://github.com/rolandpg/zettelforge",
+    "url": "https://github.com/ThreatRecall/zettelforge",
     "source": "github"
   },
   "version": "2.9.0",

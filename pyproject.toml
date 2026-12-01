@@ -143,11 +143,11 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/rolandpg/zettelforge"
+Homepage = "https://github.com/ThreatRecall/zettelforge"
 Documentation = "https://docs.threatrecall.ai"
-Repository = "https://github.com/rolandpg/zettelforge"
-Issues = "https://github.com/rolandpg/zettelforge/issues"
-Changelog = "https://github.com/rolandpg/zettelforge/blob/master/CHANGELOG.md"
+Repository = "https://github.com/ThreatRecall/zettelforge"
+Issues = "https://github.com/ThreatRecall/zettelforge/issues"
+Changelog = "https://github.com/ThreatRecall/zettelforge/blob/master/CHANGELOG.md"
 
 [project.scripts]
 zettelforge = "zettelforge.__main__:main"

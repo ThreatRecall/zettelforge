@@ -51,7 +51,7 @@ planned for upcoming releases.
 
 ### Good first issues
 
-Issues tagged [good first issue](https://github.com/rolandpg/zettelforge/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+Issues tagged [good first issue](https://github.com/ThreatRecall/zettelforge/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 have structured acceptance criteria in the issue body. Check the issue
 for: which files to edit, test expectations, and example input/output.
 If an issue is unclear, ask in the issue comments.

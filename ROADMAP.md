@@ -31,7 +31,7 @@ Target: 2026-05-09. Scope is frozen at the items below. Everything else defers t
 
 ### Community items (open for contribution)
 
-See the [good first issue](https://github.com/rolandpg/zettelforge/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) label. These are pre-scoped with acceptance criteria:
+See the [good first issue](https://github.com/ThreatRecall/zettelforge/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) label. These are pre-scoped with acceptance criteria:
 
 - #47 — IPv6 address extraction
 - #46 — YARA rule reference extraction

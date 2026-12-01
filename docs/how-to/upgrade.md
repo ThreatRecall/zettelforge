@@ -12,7 +12,7 @@ version: "2.6.0"
 
 Use this as a checklist whenever you move between minor releases. For
 the full list of changes per release see
-[CHANGELOG.md](https://github.com/rolandpg/zettelforge/blob/master/CHANGELOG.md).
+[CHANGELOG.md](https://github.com/ThreatRecall/zettelforge/blob/master/CHANGELOG.md).
 
 ## Upgrade matrix
 
@@ -195,4 +195,4 @@ JSONL data.
 
 - [Migrate JSONL to SQLite](migrate-jsonl-to-sqlite.md)
 - [Troubleshoot](troubleshoot.md)
-- [CHANGELOG.md](https://github.com/rolandpg/zettelforge/blob/master/CHANGELOG.md)
+- [CHANGELOG.md](https://github.com/ThreatRecall/zettelforge/blob/master/CHANGELOG.md)
