@@ -9,8 +9,8 @@ tags:
   - yara
   - schema
   - explainer
-last_updated: "2026-04-27"
-version: "2.6.0"
+last_updated: "2026-12-01"
+version: "2.9.0"
 ---
 
 # Detection Rules Schema Reference
@@ -414,3 +414,44 @@ d = dataclasses.asdict(rule)
 rebuilt = DetectionRule(**d)
 assert rebuilt == rule
 ```
+
+---
+
+## Typed `DetectionMeta` on `MemoryNote` (v2.9.0)
+
+Module: `zettelforge.note_schema`
+
+When Sigma or YARA rules are ingested into `MemoryManager`, structured detection metadata is stored in `note.metadata.detection` using the Pydantic dataclass `DetectionMeta`:
+
+```python
+from zettelforge.note_schema import DetectionMeta, Metadata
+
+@pydantic_dataclass
+class DetectionMeta:
+    cccs_tier: str | None = None
+    source_path: str | None = None
+    mitre_att: list[str] = field(default_factory=list)
+    category: str | None = None
+    technique: str | None = None
+    author: str | None = None
+    fingerprint: str | None = None
+    hash_of_sample: list[str] = field(default_factory=list)
+    logsource: dict[str, str] = field(default_factory=dict)
+    rule_level: str | None = None
+    rule_status: str | None = None
+    references: list[str] = field(default_factory=list)
+    falsepositives: list[str] = field(default_factory=list)
+    fields: list[str] = field(default_factory=list)
+```
+
+- Pass `metadata=Metadata(detection=DetectionMeta(...))` to `MemoryManager.remember(...)` for direct programmatic ingestion (note: `metadata=` cannot be combined with `evolve=True`).
+- Re-ingesting an unchanged Sigma or YARA rule backfills `metadata.detection` automatically on notes created before `DetectionMeta` existed, without duplicating the note.
+
+---
+
+## Sigma Rule ID Entity Extraction (`sigma_rule`, v2.9.0)
+
+`EntityExtractor` (`zettelforge.entity_indexer`) recognizes `sigma_rule` as a first-class regex entity type in two forms:
+
+1. **Explicitly labeled references:** `sigma:<name>` or `Sigma Rule: <name-or-uuid>` (matches snake_case rule names and canonical Sigma YAML UUIDs, e.g. `Sigma Rule: 929a690e-334e-4b11-942c-6a28f0917e6b` or `sigma:lateral_movement_smb_admin_share`).
+2. **Bare SigmaHQ-style IDs:** identifiers starting with a known SigmaHQ logsource/event prefix (`proc`, `win`, `net`, `lnx`, `aws`, `azure`, `gcp`, `registry`, `dns`, `pipe`, `image`, `posh`, `wmi`, `driver`, `apt<N>`, etc.) plus at least two additional underscore-delimited segments, with negative lookbehinds filtering generic metadata suffixes (`_id`, `_key`, `_time`, `_name`, `_type`, `_count`, `_token`, `_url`).

@@ -18,23 +18,33 @@ binding design commitment.
 
 ## Storage
 
-ZettelForge uses a `StorageBackend` ABC (33 methods) with pluggable
-implementations. Set `ZETTELFORGE_BACKEND` to select.
+ZettelForge uses a `StorageBackend` ABC with pluggable implementations. Set
+`ZETTELFORGE_BACKEND` to select.
 
 - **SQLite** (default since v2.2.0): WAL mode, ACID, zero-config.
-  Notes, knowledge graph, and entity index in one database file.
+  Notes, knowledge graph, entity index, and durable enrichment job ledger
+  (RFC-018 Phase 0) in one database file.
 - **LanceDB**: Vector index alongside SQLite. 768-dim embeddings
-  via fastembed (nomic-embed-text-v1.5-Q, ONNX, in-process).
+  via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, ONNX, in-process).
+- **Neo4j (opt-in path-query seam)**: Enabled via `pip install zettelforge[neo4j]`
+  and `ZETTELFORGE_NEO4J_PATHFINDING=true`. SQLite remains the system of record
+  for storage and recall; only undirected shortest-path queries route to Neo4j,
+  populated by the standalone sync job (`python -m zettelforge.scripts.neo4j_sync`).
+  See [`docs/how-to/configure-neo4j.md`](docs/how-to/configure-neo4j.md).
 
 ## Core Pipeline
 
-1. **Ingestion** — Governance validation → Note construction → Entity
-   extraction (regex fast-path + LLM) → Alias resolution → Storage
-2. **Enrichment** (background) — Causal triple extraction, memory
-   evolution (A-Mem neighbor refinement), HGAM consolidation
-3. **Retrieval** — Intent classification → Blended vector + graph
-   search → Temporal/causal boosting → Cross-encoder reranking
-4. **Synthesis** — RAG-as-Answer with quality validation
+1. **Ingestion** — Governance validation (GOV-011, optional Presidio PII scan,
+   AGE-127 prompt-injection guard, SEC-011/MemSAD write-time anomaly defense) →
+   Note construction (including RFC-008 salience scoring) → Entity extraction
+   (regex fast-path + LLM NER, 20 entity types) → Alias resolution → Storage
+2. **Enrichment** (background, tracked by SQLite ledger) — Causal triple
+   extraction, LLM NER, memory evolution (A-Mem neighbor refinement), HGAM
+   consolidation; opt-in RFC-016 OSINT collectors
+3. **Retrieval** — Prompt-injection guard → Intent classification → Blended
+   vector + graph search → RFC-008 salience boost, spacing reinforcement, and
+   HOT/WARM/COLD/FROZEN tier weighting → Cross-encoder reranking
+4. **Synthesis** — RAG-as-Answer with prompt hardening and quality validation
 
 ## Extension Points
 

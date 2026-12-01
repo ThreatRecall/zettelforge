@@ -203,18 +203,18 @@ retrieval_weights:
 
 | Phase | Status | Notes |
 |-------|--------|-------|
-| Phase 1: Data Model | ✅ IMPLEMENTED | note_schema.py fields added |
-| Phase 2: Salience | ✅ IMPLEMENTED | memory_salience.py complete |
-| Phase 3: Retrieval Integration | ⚠️ PARTIAL | Tier multiplier math spec'd; blended_retriever integration pending |
-| Phase 4: Reinforcement/Spacing | ✅ IMPLEMENTED | memory_spacing.py complete |
-| Phase 5: Tiered Decay | ✅ IMPLEMENTED | tiered_decay.py complete |
-| Phase 6: UI Settings | ⚠️ PENDING | Wireframe spec'd; UI not yet built |
-| Phase 7: Testing | ⚠️ PENDING | Unit tests pending |
+| Phase 1: Data Model | ✅ IMPLEMENTED | `note_schema.py` fields + SQLite persistence (#225) |
+| Phase 2: Salience | ✅ IMPLEMENTED | `memory_salience.py` complete and wired on write (#225) |
+| Phase 3: Retrieval Integration | ✅ IMPLEMENTED | `blended_retriever.py` salience boost, tier multipliers, and frozen filtering (#225) |
+| Phase 4: Reinforcement/Spacing | ✅ IMPLEMENTED | `memory_spacing.py` + `MemoryManager.reinforce_note()` (#225) |
+| Phase 5: Tiered Decay | ✅ IMPLEMENTED | `tiered_decay.py` + `MemoryManager.refresh_memory_tiers()` (#225) |
+| Phase 6: UI Settings | ⚠️ PENDING | Wireframe spec'd; web UI panel not yet built |
+| Phase 7: Testing | ✅ IMPLEMENTED | `tests/test_rfc008_salience_spacing.py` regression suite (#225) |
 | Phase 8: Iteration Loop | ✅ SPEC COMPLETE | Standing process |
 
 **Research dependency: NONE.** All phases unblocked.
 
 ---
 
-_Last updated: 2026-04-28 | Author: Nexus | Based on 45-paper research corpus_
+_Last updated: 2026-12-01 | Author: Nexus | Implemented Phases 1–5, 7 in v2.9.0 (#225)_
 _Reference: rfc/rfc-008-memory-salience-spacing-FULL-SPEC.md (precursor)_

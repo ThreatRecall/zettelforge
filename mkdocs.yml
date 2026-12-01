@@ -31,7 +31,7 @@ plugins:
 extra:
   # Sourced by docs/overrides/main.html for JSON-LD SoftwareApplication.
   # Bump on each release so schema.org metadata stays in sync with PyPI.
-  version: "2.4.0"
+  version: "2.9.0"
 
 extra_css:
   # Brand tokens first — defines --signal-*, --graphite-*, --fog-*, --font-*
@@ -54,7 +54,9 @@ nav:
   - How-To Guides:
     - Build Extensions: how-to/build-extensions.md
     - Configure LanceDB: how-to/configure-lancedb.md
+    - Configure Neo4j: how-to/configure-neo4j.md
     - Configure OpenCTI: how-to/configure-opencti.md
+    - Configure PII Detection: how-to/configure-pii.md
     - Configure Sigma Ingestion: how-to/configure-sigma-ingestion.md
     - Configure TypeDB: how-to/configure-typedb.md
     - Configure YARA Ingestion: how-to/configure-yara-ingestion.md
@@ -64,18 +66,20 @@ nav:
     - Integrate with LangChain: how-to/integrate-with-langchain.md
     - Maintain LanceDB: how-to/maintain-lancedb.md
     - Migrate JSONL to SQLite: how-to/migrate-jsonl-to-sqlite.md
+    - Passive OSINT Enrichment: how-to/passive-osint-enrichment.md
     - Query APT Tools: how-to/query-apt-tools.md
     - Reproduce Benchmarks: how-to/reproduce-benchmarks.md
     - Resolve Aliases: how-to/resolve-aliases.md
-    - Passive OSINT Enrichment: how-to/passive-osint-enrichment.md
     - Run Temporal Query: how-to/run-temporal-query.md
     - Set Up MCP Server: how-to/set-up-mcp-server.md
     - Store Threat Actor: how-to/store-threat-actor.md
     - Troubleshoot: how-to/troubleshoot.md
     - Upgrade: how-to/upgrade.md
     - Use Detection Rules: how-to/use-detection-rules.md
+    - Use Web Interface: how-to/use-web-interface.md
   - Concepts:
     - Architecture: explanation/architecture.md
+    - Dual-Hemisphere Design Philosophy: explanation/design-philosophy-dual-hemisphere.md
     - Two-Phase Pipeline: explanation/two-phase-pipeline.md
     - STIX in ZettelForge: explanation/stix-in-zettelforge.md
     - Epistemic Tiers: explanation/epistemic-tiers.md
@@ -93,6 +97,7 @@ nav:
     - Memory Manager API: reference/memory-manager-api.md
     - Module Inventory: reference/module-inventory.md
     - Retrieval Policies: reference/retrieval-policies.md
+    - Security Update 2.9.0: security-update-2.9.0.md
     - Sigma Schema Reference: reference/sigma-schema-reference.md
     - STIX Schema: reference/stix-schema.md
     - Web API Reference: reference/web-api.md
@@ -102,6 +107,11 @@ nav:
     - RFC-001 Conversational Entity Extractor: rfcs/RFC-001-conversational-entity-extractor.md
     - RFC-002 Universal LLM Provider Interface: rfcs/RFC-002-universal-llm-provider.md
     - RFC-003 Read-Path Depth Routing: rfcs/RFC-003-read-path-depth-routing.md
+    - RFC-008 Memory Salience & Spacing: rfcs/RFC-008-memory-salience-spacing.md
+    - RFC-016 OSINT Layer: rfcs/RFC-016-osint-layer.md
+    - RFC-017 MemSAD Write-Time Defenses: rfcs/RFC-017-memsad-write-time-defenses.md
+    - RFC-018 ThreatRecall Next Improvements: rfcs/RFC-018-threatrecall-next-improvements.md
+    - RFC-019 Threat Analyst Engine Primitives: rfcs/RFC-019-threat-analyst-engine-primitives.md
     - Architecture Decision Records: adr/README.md
     - ADR-001 JSONL for Community Storage: adr/0001-jsonl-for-community-storage.md
     - ADR-002 Blended Retrieval (Vector + Graph): adr/0002-blended-retrieval-vector-plus-graph.md

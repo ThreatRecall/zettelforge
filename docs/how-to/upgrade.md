@@ -4,8 +4,8 @@ description: "Upgrade paths between ZettelForge releases, with required migratio
 diataxis_type: "how-to"
 audience: "Operator / Maintainer"
 tags: [upgrade, migration, release, breaking-changes]
-last_updated: "2026-04-25"
-version: "2.6.0"
+last_updated: "2026-12-01"
+version: "2.9.0"
 ---
 
 # Upgrade ZettelForge
@@ -18,19 +18,57 @@ the full list of changes per release see
 
 | From -> To | Required action | Data migration? |
 |-----------|-----------------|-----------------|
-| 2.5.0 / 2.5.1 / 2.5.2 -> 2.6.0 | `pip install -U zettelforge` (read v2.6.0 notes above) | No |
+| 2.8.x -> 2.9.0 | **Python 3.11+** + fresh venv (`pip install -U zettelforge`); see [Security Update 2.9.0](../security-update-2.9.0.md) | No |
+| 2.7.x -> 2.8.0 | `pip install -U zettelforge` | No |
+| 2.6.x -> 2.7.0 | `pip install -U zettelforge` (MemSAD defense ships in `audit` mode) | No |
+| 2.5.0 / 2.5.1 / 2.5.2 -> 2.6.0 | `pip install -U zettelforge` (read v2.6.0 notes below) | No |
 | 2.4.x -> 2.5.x | `pip install -U zettelforge` (read v2.5.0/2.5.1/2.5.2 notes below) | No |
 | 2.2.x -> 2.4.x | `pip install -U zettelforge` | No |
 | 2.1.x -> 2.2.x | `pip install -U zettelforge` + run JSONL -> SQLite migration | **Yes** |
 | 2.0.x -> 2.2.x | Upgrade in two hops via 2.1.x is recommended but not required | **Yes** |
-| < 2.0 | Not supported -- export notes manually, fresh-install 2.2.x |
+| < 2.0 | Not supported -- export notes manually, fresh-install 2.2.x | **Yes** |
+
+## 2.8.x -> 2.9.0 (Python 3.11+, security update, RFC-008 salience/spacing/decay, Neo4j seam)
+
+### What's new
+
+- **Python 3.11+ required.** Python 3.10 is no longer supported because patched dependency floors (Pillow, filelock, dnspython) require Python 3.11+.
+- **Temporary Maigret restriction.** `maigret_collector` is disabled due to CVE-2026-126190 (SoupSieve). Other OSINT collectors remain available. See [Security Update 2.9.0](../security-update-2.9.0.md).
+- **Memory Salience, Spacing Effects & Tiered Decay (RFC-008).** Enabled by default (`salience`, `spacing`, `decay`, `retrieval_weights` config sections). Existing notes default safely (`salience_score=0.5`, `memory_tier="warm"`, `reinforcement_counter=0`); SQLite automatically handles the new metadata fields without a manual migration.
+- **Opt-in Neo4j path-query backend (`zettelforge[neo4j]`).** Zero impact unless `ZETTELFORGE_NEO4J_PATHFINDING=true` is enabled. See [Configure Neo4j](configure-neo4j.md).
+- **npm MCP wrapper (`npx --yes zettelforge`).** Optional alternative to `python -m zettelforge.mcp` for MCP clients.
+- **Typed `DetectionMeta` & `sigma_rule` extraction.** Re-ingesting unchanged Sigma/YARA rules backfills `metadata.detection` automatically.
+
+### Steps
+
+1. Confirm Python 3.11, 3.12, or 3.13 is installed.
+2. Create a **fresh virtual environment** (recommended so legacy Maigret dependencies are cleanly removed) and install:
+   ```bash
+   python3.11 -m venv .venv-2.9
+   .venv-2.9/bin/python -m pip install --upgrade pip
+   .venv-2.9/bin/python -m pip install 'zettelforge>=2.9.0'
+   ```
+3. Preserve your existing `~/.amem` data directory and `config.yaml` — no database migration is required.
+4. (Optional) Tune `salience`, `spacing`, `decay`, or `retrieval_weights` in `config.yaml`, or disable them individually if you prefer pre-RFC-008 flat scoring.
+
+## 2.7.x -> 2.8.0 (Prompt-injection guardrails + live OSINT enrichers + RFC-018 ledger)
+
+- **AGE-127 prompt-injection guardrails** run automatically on `remember`, `recall`, `synthesize`, and LLM prompt builders.
+- **Passive OSINT executor & live AGE-120 enrichers** (`pip install zettelforge[osint]`) are opt-in and never auto-triggered by `remember()`.
+- **RFC-018 Phase 0 enrichment ledger** adds durable SQLite job-metadata tracking transparently on startup; no manual migration required.
+
+## 2.6.x -> 2.7.0 (OSINT layer + MemSAD memory defense + CrewAI)
+
+- **SEC-011 / MemSAD write-time memory defense** (`governance.memory_defense`) ships enabled in `audit` mode by default; no writes are blocked unless you switch `mode` to `block` or `quarantine`.
+- **CrewAI integration** is available via `pip install zettelforge[crewai]`.
+- **OSINT layer** is available via `pip install zettelforge[osint]`.
 
 ## 2.5.x -> 2.6.0 (content limits + config-driven token budgets)
 
 ### What's new
 
 - **Configurable content size limits** (RFC-014). `GovernanceConfig.limits.max_content_length` (default 50 MB) prevents oversized content from exhausting memory or blocking the enrichment queue. Set to `0` to disable. Environment override: `ZETTELFORGE_LIMITS_MAX_CONTENT_LENGTH`.
-- **Per-call-site `max_tokens` budgets moved to config.** `LLMConfig` now exposes `max_tokens_causal`, `max_tokens_synthesis`, `max_tokens_fact`, `max_tokens_ner`, and `max_tokens_evolution` (defaults match v2.5.2 values). No more monkey-patching.
+- **Per-call-site `max_tokens` budgets moved to config.** `LLMConfig` now exposes `max_tokens_causal`, `max_tokens_synthesis`, `max_tokens_extraction`, `max_tokens_ner`, and `max_tokens_evolve` (defaults match v2.5.2 values). No more monkey-patching.
 - **`llm.timeout` default remains 180 s** (set in v2.5.2). Now symmetrically overridable alongside per-call-site budgets.
 
 ### Steps
@@ -43,7 +81,7 @@ the full list of changes per release see
    llm:
      max_tokens_causal: 12000     # default 8000
      max_tokens_synthesis: 4000   # default 2500
-     max_tokens_fact: 4000        # default 2500
+     max_tokens_extraction: 4000  # default 2500
    ```
 
    See the [Configuration Reference](../reference/configuration.md#per-call-site-max_tokens-budgets-v260-config-driven) for all knobs.
@@ -99,7 +137,7 @@ No data migration required. The following new features are available as optional
 - **`llama-cpp-python`** (default) -- GGUF models. No config change needed if you already use `provider: local`.
 - **`onnxruntime-genai`** -- ONNX models with AMD ROCm, Intel OpenVINO, Apple CoreML support. Requires `pip install zettelforge[local-onnx]` and `local_backend: onnxruntime-genai` in config.
 
-The `LlamaCppBackend` code was extracted from `LocalProvider` into its own class. Behavior is identical for existing users. See the [Configuration Reference](reference/configuration.md#llm) for example configs.
+The `LlamaCppBackend` code was extracted from `LocalProvider` into its own class. Behavior is identical for existing users. See the [Configuration Reference](../reference/configuration.md#llm) for example configs.
 
 ### LiteLLM unified provider (RFC-012)
 

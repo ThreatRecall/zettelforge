@@ -1,6 +1,6 @@
 ---
 title: "MemoryManager API Reference"
-description: "Full API reference for ZettelForge MemoryManager: remember(), recall(), synthesize(), entity extraction, knowledge graph queries, and configuration options."
+description: "Full API reference for ZettelForge MemoryManager: remember(), recall(), synthesize(), reinforce_note(), refresh_memory_tiers(), flush(), entity extraction, knowledge graph queries, and MemoryNote / DetectionMeta schemas."
 diataxis_type: "reference"
 audience: "Senior CTI Practitioner"
 tags:
@@ -9,8 +9,8 @@ tags:
   - memorynote
   - schema
   - python
-last_updated: "2026-04-09"
-version: "2.0.0"
+last_updated: "2026-12-01"
+version: "2.9.0"
 ---
 
 # MemoryManager API Reference
@@ -34,10 +34,10 @@ class MemoryManager:
 
 | Parameter | Type | Default | Description |
 |:----------|:-----|:--------|:------------|
-| `jsonl_path` | `Optional[str]` | `None` | Path to JSONL note store. Falls back to `~/.amem/notes.jsonl`. |
+| `jsonl_path` | `Optional[str]` | `None` | Optional path override for note storage. Defaults to SQLite under `~/.amem/` (override via `AMEM_DATA_DIR`). |
 | `lance_path` | `Optional[str]` | `None` | Path to LanceDB directory. Falls back to `~/.amem/lance/`. |
 
-Instantiates internal components: `MemoryStore`, `NoteConstructor`, `EntityIndexer`, `VectorRetriever`, `GovernanceValidator`, `AliasResolver`.
+Instantiates internal components: `MemoryStore`, `NoteConstructor`, `EntityIndexer`, `VectorRetriever`, `GovernanceValidator`, `AliasResolver`, and the background enrichment worker + SQLite ledger.
 
 ---
 
@@ -53,8 +53,9 @@ def remember(
     source_ref: str = "",
     domain: str = "general",
     evolve: bool = False,
-    sync: bool = False
-) -> Tuple[MemoryNote, str]
+    sync: bool = False,
+    metadata: Metadata | None = None,
+) -> tuple[MemoryNote, str]
 ```
 
 | Parameter | Type | Default | Description |
@@ -63,14 +64,15 @@ def remember(
 | `source_type` | `str` | `"conversation"` | Origin type. Values: `conversation`, `task_output`, `ingestion`, `observation`, `mcp`, `report`. |
 | `source_ref` | `str` | `""` | Source identifier (e.g., `subagent:task_id`, `conversation:session_id`). |
 | `domain` | `str` | `"general"` | Memory domain. Values: `general`, `cti`, `incident`, `threat_intel`, `project`, `personal`, `research`. |
-| `evolve` | `bool` | `False` | Enable memory evolution. When `True`, uses the two-phase Mem0-style pipeline: LLM extracts facts, compares each against existing notes, and decides ADD/UPDATE/DELETE/NOOP. Slower but prevents duplicate/stale knowledge. The MCP server and web API default to `evolve=True`. |
-| `sync` | `bool` | `False` | When `False` (default), causal enrichment is deferred to a background worker and the call returns in ~45ms (fast path). When `True`, the call blocks until background enrichment completes. Use `sync=True` in tests or batch pipelines where you need enrichment to be visible before the next read. |
+| `evolve` | `bool` | `False` | Enable memory evolution. When `True`, uses the two-phase Mem0-style pipeline: LLM extracts facts, compares each against existing notes, and decides ADD/UPDATE/DELETE/NOOP. Cannot be combined with `metadata=`. The MCP server and web API default to `evolve=True`. |
+| `sync` | `bool` | `False` | When `False` (default), causal enrichment and LLM NER are deferred to a background worker and the call returns in ~45ms (fast path). When `True`, the call blocks until background enrichment completes. |
+| `metadata` | `Metadata \| None` | `None` | Optional structured `Metadata` template (e.g. `Metadata(detection=DetectionMeta(...))` for Sigma/YARA ingestion). Deep-copied per note; unset `domain`/`tier` fall back to method arguments. Rejected if combined with `evolve=True`. |
 
-**Returns:** `Tuple[MemoryNote, str]` -- the note and status. Status is one of: `"created"` (direct store or ADD), `"updated"` (existing note superseded by refinement), `"corrected"` (existing note superseded by contradiction), `"noop"` (content already captured).
+**Returns:** `tuple[MemoryNote, str]` -- the note and status. Status is one of: `"created"` (direct store or ADD), `"updated"` (existing note superseded by refinement), `"corrected"` (existing note superseded by contradiction), `"noop"` (content already captured).
 
-**Side effects:** Runs governance validation, entity extraction with alias resolution, supersession check, and knowledge graph update (including causal triple extraction for CTI domains). With `evolve=True`, additionally runs LLM fact extraction and update decisions.
+**Side effects:** Runs governance validation (GOV-011, AGE-127 prompt-injection guard, optional Presidio PII scan, SEC-011 MemSAD anomaly gate), entity extraction (20 types including `sigma_rule`) with alias resolution, RFC-008 salience scoring, supersession check, and knowledge graph update (including background causal triple extraction and LLM NER tracked in the SQLite enrichment ledger).
 
-**Raises:** `GovernanceViolationError` if governance validation fails.
+**Raises:** `GovernanceViolationError` if governance validation fails, or `ValueError` if `metadata` is combined with `evolve=True`.
 
 ```python
 mm = MemoryManager()
@@ -91,6 +93,22 @@ note, status = mm.remember(
 )
 # status == "updated" — old note marked superseded
 ```
+
+### `remember_chunked`
+
+```python
+def remember_chunked(
+    self,
+    content: str,
+    source_type: str = "conversation",
+    source_ref: str = "",
+    domain: str = "general",
+    chunk_size: int = 800,
+    sync: bool = False,
+) -> list[MemoryNote]
+```
+
+Splits long content into chunks of up to `chunk_size` characters and stores each chunk via `remember()` with linked provenance. Useful for bulk ingestion without running the LLM two-phase extractor.
 
 ### `remember_with_extraction`
 
@@ -183,31 +201,39 @@ print(f"Extracted {len(results)} facts from report")
 def recall(
     self,
     query: str,
-    domain: Optional[str] = None,
+    domain: str | None = None,
     k: int = 10,
     include_links: bool = True,
-    exclude_superseded: bool = True
-) -> List[MemoryNote]
+    exclude_superseded: bool = True,
+    include_expired: bool = False,
+    caller: str | None = None,
+    actor: str | None = None,
+) -> list[MemoryNote]
 ```
 
 | Parameter | Type | Default | Description |
 |:----------|:-----|:--------|:------------|
 | `query` | `str` | *(required)* | Natural language query. |
-| `domain` | `Optional[str]` | `None` | Filter results to this domain. `None` searches all domains. |
+| `domain` | `str \| None` | `None` | Filter results to this domain. `None` searches all domains. |
 | `k` | `int` | `10` | Maximum number of results to return. |
 | `include_links` | `bool` | `True` | Expand results to include directly linked notes. |
 | `exclude_superseded` | `bool` | `True` | Filter out notes that have been superseded by newer notes. |
+| `include_expired` | `bool` | `False` | When `False` (default), filters out notes whose TTL (`is_expired()`) has elapsed. |
+| `caller` | `str \| None` | `None` | Optional caller identifier recorded in telemetry and OCSF audit events. |
+| `actor` | `str \| None` | `None` | Backward-compatible alias for `caller` in telemetry attribution. |
 
-**Returns:** `List[MemoryNote]` -- ranked by blended score (vector similarity + graph proximity).
+**Returns:** `list[MemoryNote]` -- ranked by blended score (vector similarity + graph proximity + RFC-008 salience/tier boosts + cross-encoder reranking). Notes in the `frozen` memory tier (`tier_frozen_multiplier == 0.0`) are excluded.
 
 **Retrieval pipeline:**
-1. Intent classification (keyword + LLM fallback).
-2. Entity extraction and alias resolution from query.
-3. Vector retrieval via LanceDB (fallback: in-memory cosine similarity).
-4. Graph retrieval via BFS from query entities.
-5. Blended ranking using intent-based policy weights.
-6. Superseded note filtering.
-7. Access count increment on returned notes.
+1. AGE-127 prompt-injection guard validation.
+2. Intent classification (keyword + LLM fallback).
+3. Entity extraction and alias resolution from query.
+4. Vector retrieval via LanceDB (fallback: in-memory cosine similarity).
+5. Graph retrieval via BFS from query entities (skipping high-fanout entities above `entity_max_fanout`).
+6. Normalized blended ranking with intent policy weights and RFC-008 salience + lifecycle tier multipliers (filtering frozen notes).
+7. Cross-encoder reranking (when `retrieval.rerank_enabled` is true).
+8. Superseded and expired note filtering.
+9. Access count increment on returned notes.
 
 ```python
 notes = mm.recall("What tools does APT28 use?", domain="cti", k=5)
@@ -223,21 +249,21 @@ def recall_entity(
     entity_type: str,
     entity_value: str,
     k: int = 5
-) -> List[MemoryNote]
+) -> list[MemoryNote]
 ```
 
 | Parameter | Type | Default | Description |
 |:----------|:-----|:--------|:------------|
-| `entity_type` | `str` | *(required)* | Entity type. Values: `cve`, `actor`, `tool`, `campaign`, `sector`, `asset`. |
+| `entity_type` | `str` | *(required)* | Entity type (e.g., `cve`, `actor`, `intrusion_set`, `tool`, `campaign`, `attack_pattern`, `sigma_rule`). |
 | `entity_value` | `str` | *(required)* | Entity value (case-insensitive lookup). |
 | `k` | `int` | `5` | Maximum results. |
 
-**Returns:** `List[MemoryNote]` -- notes indexed against this entity.
+**Returns:** `list[MemoryNote]` -- notes indexed against this entity.
 
 ### `recall_cve`
 
 ```python
-def recall_cve(self, cve_id: str, k: int = 5) -> List[MemoryNote]
+def recall_cve(self, cve_id: str, k: int = 5) -> list[MemoryNote]
 ```
 
 Convenience wrapper. Calls `recall_entity('cve', cve_id.upper(), k)`.
@@ -245,15 +271,23 @@ Convenience wrapper. Calls `recall_entity('cve', cve_id.upper(), k)`.
 ### `recall_actor`
 
 ```python
-def recall_actor(self, actor_name: str, k: int = 5) -> List[MemoryNote]
+def recall_actor(self, actor_name: str, k: int = 5) -> list[MemoryNote]
 ```
 
-Convenience wrapper. Calls `recall_entity('actor', actor_name.lower(), k)`.
+Convenience wrapper. Alias-resolves and searches across `actor`, `threat_actor`, and `intrusion_set` buckets.
+
+### `recall_technique`
+
+```python
+def recall_technique(self, technique_id: str, k: int = 25) -> list[MemoryNote]
+```
+
+Convenience wrapper for MITRE ATT&CK technique lookup (e.g. `"T1059.001"`).
 
 ### `recall_tool`
 
 ```python
-def recall_tool(self, tool_name: str, k: int = 5) -> List[MemoryNote]
+def recall_tool(self, tool_name: str, k: int = 5) -> list[MemoryNote]
 ```
 
 Convenience wrapper. Calls `recall_entity('tool', tool_name.lower(), k)`.
@@ -264,7 +298,7 @@ Convenience wrapper. Calls `recall_entity('tool', tool_name.lower(), k)`.
 def get_context(
     self,
     query: str,
-    domain: Optional[str] = None,
+    domain: str | None = None,
     k: int = 10,
     token_budget: int = 4000
 ) -> str
@@ -273,7 +307,7 @@ def get_context(
 | Parameter | Type | Default | Description |
 |:----------|:-----|:--------|:------------|
 | `query` | `str` | *(required)* | Natural language query. |
-| `domain` | `Optional[str]` | `None` | Domain filter. |
+| `domain` | `str \| None` | `None` | Domain filter. |
 | `k` | `int` | `10` | Maximum notes to retrieve. |
 | `token_budget` | `int` | `4000` | Approximate token limit for output. Truncates at `token_budget * 4` characters. |
 
@@ -300,7 +334,7 @@ def get_entity_relationships(
     self,
     entity_type: str,
     entity_value: str
-) -> List[Dict]
+) -> list[dict]
 ```
 
 | Parameter | Type | Default | Description |
@@ -308,7 +342,7 @@ def get_entity_relationships(
 | `entity_type` | `str` | *(required)* | Entity type (e.g., `actor`, `tool`, `cve`). |
 | `entity_value` | `str` | *(required)* | Entity value. Alias-resolved before lookup. |
 
-**Returns:** `List[Dict]` -- direct neighbors from the knowledge graph.
+**Returns:** `list[dict]` -- direct neighbors from the knowledge graph.
 
 ### `traverse_graph`
 
@@ -318,7 +352,7 @@ def traverse_graph(
     start_type: str,
     start_value: str,
     max_depth: int = 2
-) -> List[Dict]
+) -> list[dict]
 ```
 
 | Parameter | Type | Default | Description |
@@ -327,7 +361,40 @@ def traverse_graph(
 | `start_value` | `str` | *(required)* | Starting entity value. Alias-resolved before traversal. |
 | `max_depth` | `int` | `2` | Maximum BFS hops. |
 
-**Returns:** `List[Dict]` -- all reachable nodes within `max_depth` hops.
+**Returns:** `list[dict]` -- all reachable nodes within `max_depth` hops.
+
+### `ingest_relationship`
+
+```python
+def ingest_relationship(
+    self,
+    from_type: str,
+    from_value: str,
+    to_type: str,
+    to_value: str,
+    relationship: str,
+    properties: dict | None = None,
+) -> None
+```
+
+Directly adds two alias-resolved entity nodes and a typed relationship edge (e.g. `uses`, `targets`, `detects`, `attributed_to`) to the knowledge graph with optional edge metadata in `properties`.
+
+### `provenance_chain`
+
+```python
+def provenance_chain(
+    self,
+    entity_type: str,
+    entity_value: str,
+    max_depth: int = 3,
+    direction: str = "forward",
+) -> list[dict]
+```
+
+Walks provenance/supersession edges from an entity up to `max_depth` hops (`direction` is `"forward"` or `"backward"`).
+
+> [!TIP]
+> For undirected shortest-path queries across entities (optionally accelerated by Neo4j via `ZETTELFORGE_NEO4J_PATHFINDING=true`), use `find_shortest_path()` from `zettelforge.knowledge_graph`. See [Configure Neo4j](../how-to/configure-neo4j.md).
 
 ---
 
@@ -341,8 +408,10 @@ def synthesize(
     query: str,
     format: str = "direct_answer",
     k: int = 10,
-    tier_filter: List[str] = None
-) -> Dict[str, Any]
+    tier_filter: list[str] | None = None,
+    caller: str | None = None,
+    actor: str | None = None,
+) -> dict[str, Any]
 ```
 
 | Parameter | Type | Default | Description |
@@ -350,9 +419,11 @@ def synthesize(
 | `query` | `str` | *(required)* | The question to answer. |
 | `format` | `str` | `"direct_answer"` | Output format. Values: `direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`. |
 | `k` | `int` | `10` | Number of notes to retrieve for context. |
-| `tier_filter` | `List[str]` | `None` | Filter by epistemic tier. Values: `["A"]`, `["A", "B"]`, `["A", "B", "C"]`. `None` uses config default. |
+| `tier_filter` | `list[str] \| None` | `None` | Filter by epistemic tier. Values: `["A"]`, `["A", "B"]`, `["A", "B", "C"]`. `None` uses config default. |
+| `caller` | `str \| None` | `None` | Optional caller identifier recorded in telemetry and OCSF audit events. |
+| `actor` | `str \| None` | `None` | Backward-compatible alias for `caller`. |
 
-**Returns:** `Dict[str, Any]` -- synthesis result with keys for the synthesis output, metadata, and source notes.
+**Returns:** `dict[str, Any]` -- synthesis result with keys for the synthesis output, metadata, and source notes.
 
 ```python
 result = mm.synthesize(
@@ -366,46 +437,70 @@ print(result["synthesis"]["summary"])
 ### `validate_synthesis`
 
 ```python
-def validate_synthesis(self, response: Dict) -> Tuple[bool, List[str]]
+def validate_synthesis(self, response: dict) -> tuple[bool, list[str]]
 ```
 
 | Parameter | Type | Default | Description |
 |:----------|:-----|:--------|:------------|
-| `response` | `Dict` | *(required)* | Synthesis response from `synthesize()`. |
+| `response` | `dict` | *(required)* | Synthesis response from `synthesize()`. |
 
-**Returns:** `Tuple[bool, List[str]]` -- `(is_valid, list_of_error_strings)`.
+**Returns:** `tuple[bool, list[str]]` -- `(is_valid, list_of_error_strings)`.
 
 ### `check_synthesis_quality`
 
 ```python
-def check_synthesis_quality(self, response: Dict) -> Dict
+def check_synthesis_quality(self, response: dict) -> dict
 ```
 
 | Parameter | Type | Default | Description |
 |:----------|:-----|:--------|:------------|
-| `response` | `Dict` | *(required)* | Synthesis response from `synthesize()`. |
+| `response` | `dict` | *(required)* | Synthesis response from `synthesize()`. |
 
-**Returns:** `Dict` -- quality metrics including `score` (0.0--1.0) and `grade`.
+**Returns:** `dict` -- quality metrics including `score` (0.0--1.0) and `grade`.
 
 ---
 
-## Utility Methods
+## Lifecycle, Salience & Utility Methods
+
+### `reinforce_note` (RFC-008, v2.9.0)
+
+```python
+def reinforce_note(self, note_id: str) -> MemoryNote | None
+```
+
+Explicitly confirms/reinforces a retrieved note. Increments `metadata.reinforcement_counter`, updates `metadata.last_accessed`, recomputes `metadata.memory_tier` when `decay.enabled` is true, and persists the updated note to storage. Returns `None` if `note_id` does not exist.
+
+### `refresh_memory_tiers` (RFC-008, v2.9.0)
+
+```python
+def refresh_memory_tiers(self) -> dict[str, int]
+```
+
+Recomputes and persists `metadata.memory_tier` (`hot`, `warm`, `cold`, `frozen`) across all stored notes using the active `DecayConfig`. Returns the resulting tier counts `{"hot": ..., "warm": ..., "cold": ..., "frozen": ...}`.
+
+### `flush`
+
+```python
+def flush(self, timeout: float | None = None) -> bool
+```
+
+Blocks until both queued and currently in-flight background enrichment jobs complete (or until `timeout` seconds elapse). Returns `True` if drained cleanly, `False` on timeout. Ideal after bulk Sigma/YARA ingestion with `sync=False`.
+
+### `evolve_note`
+
+```python
+def evolve_note(self, note_id: str, sync: bool = False) -> dict | None
+```
+
+Triggers A-Mem neighbor evolution for an existing note (synchronously when `sync=True`, or via the background enrichment queue when `sync=False`).
 
 ### `get_stats`
 
 ```python
-def get_stats(self) -> Dict
+def get_stats(self) -> dict
 ```
 
-**Returns:** `Dict` with keys:
-
-| Key | Type | Description |
-|:----|:-----|:------------|
-| `notes_created` | `int` | Notes created in this session. |
-| `retrievals` | `int` | Number of `recall()` calls. |
-| `entity_index_hits` | `int` | Number of `recall_entity()` calls. |
-| `total_notes` | `int` | Total notes in the store. |
-| `entity_index` | `Dict` | Entity index statistics from `EntityIndexer`. |
+**Returns:** `dict` with keys including `notes_created`, `retrievals`, `entity_index_hits`, `total_notes`, and `entity_index`.
 
 ### `mark_note_superseded`
 
@@ -451,7 +546,13 @@ Returns the singleton `MemoryManager` instance. Creates one with default paths o
 Module: `zettelforge.note_schema`
 
 ```python
-from zettelforge.note_schema import MemoryNote
+from zettelforge.note_schema import (
+    MemoryNote,
+    Metadata,
+    DetectionMeta,
+    VulnerabilityMeta,
+    Tier,
+)
 ```
 
 `MemoryNote` is a Pydantic `BaseModel` with the following structure:
@@ -464,21 +565,22 @@ from zettelforge.note_schema import MemoryNote
 | `version` | `int` | `1` | Schema version, incremented on evolution. |
 | `created_at` | `str` | *(required)* | ISO 8601 timestamp. |
 | `updated_at` | `str` | *(required)* | ISO 8601 timestamp. |
-| `evolved_from` | `Optional[str]` | `None` | ID of the note this was evolved from. |
-| `evolved_by` | `List[str]` | `[]` | IDs of notes that evolved from this note. |
+| `evolved_from` | `str \| None` | `None` | ID of the note this was evolved from. |
+| `evolved_by` | `list[str]` | `[]` | IDs of notes that evolved from this note. |
 | `content` | `Content` | *(required)* | Raw content and source metadata. |
 | `semantic` | `Semantic` | *(required)* | LLM-generated semantic enrichment. |
 | `embedding` | `Embedding` | *(required)* | Embedding vector and metadata. |
 | `links` | `Links` | `Links()` | Conceptual links to other notes. |
-| `metadata` | `Metadata` | `Metadata()` | Lifecycle and access metadata. |
+| `metadata` | `Metadata` | `Metadata()` | Lifecycle, epistemic, detection, vulnerability, and RFC-008 salience/spacing metadata. |
 
 ### Content
 
 ```python
 class Content(BaseModel):
     raw: str
-    source_type: str   # conversation | task_output | ingestion | observation
-    source_ref: str     # subagent:task_id or conversation:session_id
+    source_type: str              # conversation | task_output | ingestion | observation
+    source_ref: str               # subagent:task_id or conversation:session_id
+    previous_raw: str | None = None  # Original content before evolution (for rollback)
 ```
 
 ### Semantic
@@ -486,17 +588,17 @@ class Content(BaseModel):
 ```python
 class Semantic(BaseModel):
     context: str                                      # One-sentence contextual summary
-    keywords: List[str] = Field(max_length=7)         # Up to 7 keywords
-    tags: List[str] = Field(max_length=5)             # Up to 5 tags
-    entities: List[str] = Field(default_factory=list)  # Extracted entity strings
+    keywords: list[str] = Field(default_factory=list, max_length=7)
+    tags: list[str] = Field(default_factory=list, max_length=5)
+    entities: list[str] = Field(default_factory=list) # Extracted entity strings
 ```
 
 ### Embedding
 
 ```python
 class Embedding(BaseModel):
-    model: str = "nomic-embed-text-v2-moe"
-    vector: List[float] = []
+    model: str = "nomic-ai/nomic-embed-text-v1.5-Q"
+    vector: list[float] = Field(default_factory=list)
     dimensions: int = 768
     input_hash: str = ""   # SHA256 of concatenated text fields
 ```
@@ -505,48 +607,96 @@ class Embedding(BaseModel):
 
 ```python
 class Links(BaseModel):
-    related: List[str] = []             # IDs of related notes
-    superseded_by: Optional[str] = None  # ID of newer note that replaces this one
-    supersedes: List[str] = []          # IDs of older notes this one replaces
-    causal_chain: List[str] = []        # Ordered list of causally linked note IDs
+    related: list[str] = Field(default_factory=list)      # IDs of related notes
+    superseded_by: str | None = None                      # ID of newer note that replaces this one
+    supersedes: list[str] = Field(default_factory=list)   # IDs of older notes this one replaces
+    causal_chain: list[str] = Field(default_factory=list) # Ordered list of causally linked note IDs
+```
+
+### VulnerabilityMeta & DetectionMeta
+
+```python
+class VulnerabilityMeta(BaseModel):
+    cvss_v3_score: float | None = None
+    cvss_v3_vector: str | None = None
+    epss_score: float | None = None
+    epss_percentile: float | None = None
+    cisa_kev: bool = False
+
+@pydantic_dataclass
+class DetectionMeta:
+    cccs_tier: str | None = None
+    source_path: str | None = None
+    mitre_att: list[str] = field(default_factory=list)
+    category: str | None = None
+    technique: str | None = None
+    author: str | None = None
+    fingerprint: str | None = None
+    hash_of_sample: list[str] = field(default_factory=list)
+    logsource: dict[str, str] = field(default_factory=dict)
+    rule_level: str | None = None
+    rule_status: str | None = None
+    references: list[str] = field(default_factory=list)
+    falsepositives: list[str] = field(default_factory=list)
+    fields: list[str] = field(default_factory=list)
 ```
 
 ### Metadata
 
 ```python
+class Tier(str):
+    HOT = "hot"
+    WARM = "warm"
+    COLD = "cold"
+    FROZEN = "frozen"
+
 class Metadata(BaseModel):
     access_count: int = 0
-    last_accessed: Optional[str] = None      # ISO 8601 timestamp
+    last_accessed: str | None = None
     evolution_count: int = 0
-    confidence: float = 1.0                  # Decays on evolution (floor: 0.95 per step)
-    ttl: Optional[int] = None                # Time-to-live in days
-    domain: str = "general"                  # general | cti | incident | threat_intel | project | personal | research
-    tier: str = "B"                          # A (authoritative) | B (operational) | C (support)
+    confidence: float = 1.0
+    ttl: int | None = None
+    domain: str = "general"
+    persistence_semantics: str = "memory"    # knowledge | memory | wisdom | intelligence
+    ttl_anchor: str | None = None
+    tier: str = "B"                          # Epistemic tier: A | B | C
     importance: int = 5                      # 1-10 scale
+    tlp: str = ""                            # WHITE | GREEN | AMBER | RED | ""
+    stix_confidence: int = -1                # 0-100, -1 = unset
+    vuln: VulnerabilityMeta | None = None
+    detection: DetectionMeta | None = None
+    # RFC-008: Salience, Spacing & Tiered Decay
+    salience_score: float = 0.5              # 0.0-1.0
+    salience_breakdown: dict = Field(default_factory=dict)
+    last_salience_update: str | None = None
+    reinforcement_counter: int = 0
+    memory_tier: str = Tier.WARM             # hot | warm | cold | frozen
 ```
 
-### Instance Methods
+### Instance & Static Methods
 
 | Method | Signature | Description |
 |:-------|:----------|:------------|
 | `increment_access` | `() -> None` | Increments `access_count`, sets `last_accessed` to now. |
-| `increment_evolution` | `(evolved_by_note_id: str) -> None` | Increments `evolution_count`, appends to `evolved_by`, caps confidence at 0.95. |
+| `increment_evolution` | `(evolved_by_note_id: str \| None = None) -> None` | Increments `evolution_count`, appends to `evolved_by`, caps confidence at 0.95. |
 | `should_flag_for_review` | `() -> bool` | Returns `True` if `confidence < 0.5` or `evolution_count > 5`. |
+| `is_expired` | `(ttl_days: dict[str, int] \| None = None) -> bool` | Evaluates persistence-semantics TTL (`knowledge=None`, `memory=30d`, `wisdom=90d`, `intelligence=7d`). |
+| `infer_persistence` *(static)* | `(source_type: str, domain: str = "") -> str` | Infers `knowledge`, `wisdom`, `intelligence`, or `memory`. |
 
 ---
 
 ## LLM Quick Reference
 
-MemoryManager is the primary agent interface for ZettelForge's agentic memory system. It provides three categories of operations: write, read, and synthesis.
+`MemoryManager` is the primary agent interface for ZettelForge (v2.9.0).
 
-**Write path:** `remember()` is the unified entry point. With `evolve=False` (default in Python), it stores a note with entity extraction, alias resolution, supersession checking, and knowledge graph update. With `evolve=True` (default in MCP/web API), it additionally runs the two-phase Mem0-style pipeline: LLM extraction of salient facts followed by per-fact ADD/UPDATE/DELETE/NOOP decisions against existing memory. By default (`sync=False`), causal enrichment is deferred to a background worker and the call returns in ~45ms; pass `sync=True` to block until enrichment completes. `remember_with_extraction()` is the underlying method for programmatic use. `remember_report()` extends this to long-form content by chunking on sentence boundaries before extraction.
+**Write path:** `remember(content, ..., metadata=None)` stores a note with governance/prompt-injection/MemSAD checks, entity extraction (20 types including `sigma_rule`), alias resolution, Von Restorff salience scoring, supersession checking, and knowledge graph update. With `evolve=True`, runs the two-phase FactExtractor + MemoryUpdater pipeline (incompatible with `metadata=`). Background enrichment (causal triples, LLM NER, A-Mem evolution) is tracked in the SQLite enrichment ledger; pass `sync=True` or call `flush()` to drain. `remember_chunked()`, `remember_with_extraction()`, and `remember_report()` handle chunked and two-phase bulk ingestion.
 
-**Read path:** `recall()` is the primary retrieval method. It classifies query intent (FACTUAL, TEMPORAL, RELATIONAL, CAUSAL, EXPLORATORY), then blends vector similarity and graph traversal results using intent-specific policy weights. Superseded notes are filtered by default. `recall_entity()`, `recall_cve()`, `recall_actor()`, and `recall_tool()` provide fast entity-indexed lookups that bypass vector search. `get_context()` formats retrieved notes as Markdown for prompt injection with a configurable token budget.
+**Read & lifecycle path:** `recall()` validates the query against the AGE-127 prompt-injection guard, classifies intent (`FACTUAL`/`TEMPORAL`/`RELATIONAL`/`CAUSAL`/`EXPLORATORY`), runs `BlendedRetriever` (normalized vector + graph fusion, RFC-008 salience & HOT/WARM/COLD/FROZEN tier multipliers excluding frozen notes), and applies cross-encoder reranking. `recall_entity()`, `recall_cve()`, `recall_actor()`, `recall_technique()`, and `recall_tool()` provide fast entity-indexed lookups. `reinforce_note(note_id)` increments spacing-effect reinforcement and updates `memory_tier`; `refresh_memory_tiers()` recomputes tiers across the store. `get_context()` formats retrieved notes as Markdown for prompt injection.
 
-**Graph path:** `get_entity_relationships()` returns direct neighbors for an entity. `traverse_graph()` performs BFS up to `max_depth` hops. Both resolve aliases before lookup.
+**Graph path:** `get_entity_relationships()`, `traverse_graph()`, `ingest_relationship()`, and `provenance_chain()` expose knowledge-graph queries and writes; `zettelforge.knowledge_graph.find_shortest_path()` provides undirected shortest-path search (optionally routed to Neo4j).
 
-**Synthesis path:** `synthesize()` generates RAG answers in four formats: `direct_answer`, `synthesized_brief`, `timeline_analysis`, and `relationship_map`. Results can be validated with `validate_synthesis()` and scored with `check_synthesis_quality()`. Tier filtering controls which epistemic quality levels of notes feed into synthesis.
+**Synthesis path:** `synthesize()` generates RAG answers in four formats (`direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`), validated with `validate_synthesis()` and scored with `check_synthesis_quality()`.
 
-**MemoryNote schema:** Notes have five sub-models: Content (raw text + provenance), Semantic (LLM-generated context, keywords, tags, entities), Embedding (768-dim nomic-embed-text-v2-moe vector), Links (related, superseded_by, supersedes, causal_chain), and Metadata (access tracking, confidence decay, TTL, domain, tier, importance). Notes are flagged for review when confidence drops below 0.5 or evolution count exceeds 5.
+**MemoryNote schema:** Notes have five sub-models: `Content`, `Semantic`, `Embedding` (768-dim `nomic-ai/nomic-embed-text-v1.5-Q`), `Links`, and `Metadata` (including `VulnerabilityMeta`, `DetectionMeta`, epistemic `tier` A/B/C, and RFC-008 `salience_score`, `reinforcement_counter`, and `memory_tier`).
 
-**Singleton access:** Call `get_memory_manager()` to get the global instance. Configuration is loaded from `config.yaml` or `config.default.yaml` with environment variable overrides.
+**Singleton access:** Call `get_memory_manager()` to obtain the global instance.
