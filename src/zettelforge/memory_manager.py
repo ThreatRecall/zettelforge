@@ -331,6 +331,7 @@ class MemoryManager:
         phase_timings_ms["construct"] = (time.perf_counter() - _p) * 1000
 
         _p = time.perf_counter()
+        reference_notes: list[MemoryNote] = []
         try:
             # Bounded reference window with sparse-vector backfill: the gate
             # keeps max_reference_notes valid-vector notes, so start bounded
@@ -383,6 +384,58 @@ class MemoryManager:
         except Exception:
             self._logger.warning("memory_defense_eval_failed", request_id=request_id, exc_info=True)
         phase_timings_ms["memory_defense"] = (time.perf_counter() - _p) * 1000
+
+        # RFC-008: compute initial Von Restorff salience score on write unless
+        # the caller explicitly supplied a salience_score in metadata.
+        salience_cfg = get_config().salience
+        if salience_cfg.enabled and not (metadata and "salience_score" in metadata):
+            try:
+                from zettelforge.memory_salience import (
+                    ENTITY_TYPE_PRIORITY,
+                    compute_salience_score,
+                )
+                from zettelforge.memory_salience import (
+                    SalienceConfig as _SalienceCfg,
+                )
+
+                mod_salience = _SalienceCfg(
+                    enabled=salience_cfg.enabled,
+                    distinctiveness_weight=salience_cfg.distinctiveness_weight,
+                    signal_weight=salience_cfg.signal_weight,
+                    isolation_weight=salience_cfg.isolation_weight,
+                    recompute_interval_days=salience_cfg.recompute_interval_days,
+                    recompute_batch_size=salience_cfg.recompute_batch_size,
+                )
+                extracted = self.indexer.extractor.extract_all(note.content.raw)
+                best_entity_type = "general"
+                best_priority = -1.0
+                for etype, vals in extracted.items():
+                    if vals:
+                        prio = ENTITY_TYPE_PRIORITY.get(etype.lower(), 0.3)
+                        if prio > best_priority:
+                            best_priority = prio
+                            best_entity_type = etype
+                ref_embeddings = [
+                    rn.embedding.vector
+                    for rn in reference_notes
+                    if getattr(rn, "embedding", None) and rn.embedding.vector
+                ]
+                sal = compute_salience_score(
+                    note_embedding=note.embedding.vector,
+                    all_embeddings=ref_embeddings,
+                    entity_type=best_entity_type,
+                    confidence=note.metadata.confidence,
+                    config=mod_salience,
+                )
+                note.metadata.salience_score = sal.score
+                note.metadata.salience_breakdown = {
+                    "distinctiveness": sal.distinctiveness,
+                    "signal_weight": sal.signal_weight,
+                    "isolation": sal.isolation,
+                }
+                note.metadata.last_salience_update = sal.computed_at
+            except Exception:
+                self._logger.warning("salience_compute_failed", note_id=note.id, exc_info=True)
 
         _p = time.perf_counter()
         self.store.write_note(note)
@@ -879,13 +932,12 @@ class MemoryManager:
             salience_weight=rw_cfg.salience_weight,
         )
 
+        def _is_tier_eligible(candidate: MemoryNote) -> bool:
+            return tier_multipliers.get(candidate.metadata.memory_tier or "warm", 0.5) != 0.0
+
         # Fallback: if blending produced fewer results than eligible (non-excluded)
         # vector candidates, use the bare-note projection of eligible vector results.
-        eligible_vector = [
-            note
-            for note, _ in vector_scored
-            if tier_multipliers.get(note.metadata.memory_tier or "warm", 0.5) != 0.0
-        ]
+        eligible_vector = [note for note, _ in vector_scored if _is_tier_eligible(note)]
         if len(results) < len(eligible_vector):
             results = eligible_vector[:k]
 
@@ -909,14 +961,18 @@ class MemoryManager:
                             if node and node.get("entity_type") == "note":
                                 nid = node.get("entity_value")
                                 note = self.store.get_note_by_id(nid)
-                                if note and note.id not in result_ids_causal:
+                                if (
+                                    note
+                                    and note.id not in result_ids_causal
+                                    and _is_tier_eligible(note)
+                                ):
                                     results.append(note)
                                     result_ids_causal.add(note.id)
                         # Also pull notes via the edge's source note_id
                         src_note_id = edge.get("properties", {}).get("note_id", "")
                         if src_note_id and src_note_id not in result_ids_causal:
                             note = self.store.get_note_by_id(src_note_id)
-                            if note:
+                            if note and _is_tier_eligible(note):
                                 results.append(note)
                                 result_ids_causal.add(note.id)
 
@@ -929,7 +985,7 @@ class MemoryManager:
                 if evalue:
                     entity_notes = self.recall_entity(etype, evalue, k=3)
                     for en in entity_notes:
-                        if en.id not in result_ids:
+                        if en.id not in result_ids and _is_tier_eligible(en):
                             results.append(en)
                             result_ids.add(en.id)
 
@@ -973,10 +1029,57 @@ class MemoryManager:
         # Cap at k after entity augmentation and reranking
         results = results[:k]
 
-        # Track access
+        # Track access + RFC-008 spacing reinforcement when interval is due
+        spacing_cfg = get_config().spacing
+        decay_cfg = get_config().decay
         for note in results:
+            reinforced = False
+            if spacing_cfg.enabled:
+                from zettelforge.memory_spacing import (
+                    SpacingConfig as _SpacingCfg,
+                )
+                from zettelforge.memory_spacing import (
+                    reinforce as _reinforce,
+                )
+                from zettelforge.memory_spacing import (
+                    should_reinforce as _should_reinforce,
+                )
+
+                mod_spacing = _SpacingCfg(
+                    enabled=spacing_cfg.enabled,
+                    half_life_days=spacing_cfg.half_life_days,
+                    reinforcement_factor=spacing_cfg.reinforcement_factor,
+                    decay_rate=spacing_cfg.decay_rate,
+                    implicit_confirm_window_hours=spacing_cfg.implicit_confirm_window_hours,
+                    reinforcement_threshold=spacing_cfg.reinforcement_threshold,
+                    max_strength=spacing_cfg.max_strength,
+                )
+                if _should_reinforce(note, mod_spacing):
+                    _reinforce(note)
+                    reinforced = True
+                    if decay_cfg.enabled:
+                        from zettelforge.tiered_decay import (
+                            DecayConfig as _DecayCfg,
+                        )
+                        from zettelforge.tiered_decay import (
+                            compute_tier as _compute_tier,
+                        )
+
+                        mod_decay = _DecayCfg(
+                            enabled=decay_cfg.enabled,
+                            hot_threshold=decay_cfg.hot_threshold,
+                            hot_max_age_days=decay_cfg.hot_max_age_days,
+                            warm_threshold_days=decay_cfg.warm_threshold_days,
+                            frozen_threshold_days=decay_cfg.frozen_threshold_days,
+                            relevance_freeze_threshold=decay_cfg.relevance_freeze_threshold,
+                            tier_update_batch_size=decay_cfg.tier_update_batch_size,
+                        )
+                        note.metadata.memory_tier = _compute_tier(note, mod_decay).value
             note.increment_access()
-            self.store.mark_access_dirty(note.id)
+            if reinforced:
+                self.store.rewrite_note(note)
+            else:
+                self.store.mark_access_dirty(note.id)
 
         # ── RFC-007 US-002: telemetry correlation slot ──────────────
         self._telemetry_query_id = query_id
@@ -1883,6 +1986,71 @@ class MemoryManager:
         """
         validator = get_synthesis_validator()
         return validator.check_quality_score(response)
+
+    def reinforce_note(self, note_id: str) -> MemoryNote | None:
+        """Explicitly confirm/reinforce a retrieved note (RFC-008 Phase 4).
+
+        Increments ``reinforcement_counter``, updates ``last_accessed``,
+        recomputes ``memory_tier`` when decay is enabled, and persists the
+        updated note to storage.
+        """
+        note = self.store.get_note_by_id(note_id)
+        if note is None:
+            return None
+        from zettelforge.memory_spacing import reinforce as _reinforce
+
+        _reinforce(note)
+        decay_cfg = get_config().decay
+        if decay_cfg.enabled:
+            from zettelforge.tiered_decay import DecayConfig as _DecayCfg
+            from zettelforge.tiered_decay import compute_tier as _compute_tier
+
+            mod_decay = _DecayCfg(
+                enabled=decay_cfg.enabled,
+                hot_threshold=decay_cfg.hot_threshold,
+                hot_max_age_days=decay_cfg.hot_max_age_days,
+                warm_threshold_days=decay_cfg.warm_threshold_days,
+                frozen_threshold_days=decay_cfg.frozen_threshold_days,
+                relevance_freeze_threshold=decay_cfg.relevance_freeze_threshold,
+                tier_update_batch_size=decay_cfg.tier_update_batch_size,
+            )
+            note.metadata.memory_tier = _compute_tier(note, mod_decay).value
+        self.store.rewrite_note(note)
+        return note
+
+    def refresh_memory_tiers(self) -> dict[str, int]:
+        """Recompute and persist RFC-008 memory tiers across stored notes.
+
+        Returns the resulting tier distribution ``{"hot", "warm", "cold", "frozen"}``.
+        """
+        from zettelforge.tiered_decay import (
+            DecayConfig as _DecayCfg,
+        )
+        from zettelforge.tiered_decay import (
+            compute_tier as _compute_tier,
+        )
+        from zettelforge.tiered_decay import (
+            tier_distribution as _tier_distribution,
+        )
+
+        decay_cfg = get_config().decay
+        mod_decay = _DecayCfg(
+            enabled=decay_cfg.enabled,
+            hot_threshold=decay_cfg.hot_threshold,
+            hot_max_age_days=decay_cfg.hot_max_age_days,
+            warm_threshold_days=decay_cfg.warm_threshold_days,
+            frozen_threshold_days=decay_cfg.frozen_threshold_days,
+            relevance_freeze_threshold=decay_cfg.relevance_freeze_threshold,
+            tier_update_batch_size=decay_cfg.tier_update_batch_size,
+        )
+        notes = list(self.store.iterate_notes())
+        for note in notes:
+            old_tier = note.metadata.memory_tier
+            new_tier = _compute_tier(note, mod_decay).value
+            if new_tier != old_tier:
+                note.metadata.memory_tier = new_tier
+                self.store.rewrite_note(note)
+        return _tier_distribution(notes)
 
 
 # Global memory manager instance

@@ -8,13 +8,11 @@ Run: pytest tests/test_rfc008_salience_spacing.py -v
 
 import math
 import pytest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from zettelforge.config import ZettelForgeConfig, _apply_yaml
 from zettelforge.memory_salience import (
-    ENTITY_TYPE_PRIORITY,
     SalienceConfig,
-    SalienceScore,
     cosine_similarity,
     compute_distinctiveness,
     compute_signal_weight,
@@ -39,7 +37,7 @@ from zettelforge.tiered_decay import (
     tier_distribution,
     TIER_MULTIPLIERS,
 )
-from zettelforge.note_schema import MemoryNote, Tier
+from zettelforge.note_schema import MemoryNote
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -630,6 +628,7 @@ class TestRecomputeAllTiers:
         n2 = self._note(counter=5, days_ago=1, salience=0.9)
         result = recompute_all_tiers([n1, n2], self._cfg())
         tiers = [MemoryTier(n.metadata.memory_tier) for n in result]
+        assert tiers == [MemoryTier.HOT, MemoryTier.HOT]
         # Both HOT; n2 (0.9) should come before n1 (0.3)
         saliences = [n.metadata.salience_score for n in result]
         assert saliences == [0.9, 0.3]
@@ -869,4 +868,149 @@ class TestBlendedRetrieverRFC008:
         ids = [n.id for n in results]
         assert "n-frozen" not in ids
         assert ids[0] == "n-hot"
+
+    def test_frozen_graph_hit_does_not_distort_active_graph_normalization(self):
+        """A higher-scoring frozen graph hit must not normalize the active graph hit to 0."""
+        from zettelforge.blended_retriever import BlendedRetriever
+        from zettelforge.graph_retriever import ScoredResult
+
+        vec_only = self._scored_note("n-vec", "warm", 0.5, 0.9)
+        graph_warm = make_note(memory_tier="warm", salience_score=0.5)
+        graph_warm.id = "n-graph-warm"
+        graph_frozen = make_note(memory_tier="frozen", salience_score=0.5)
+        graph_frozen.id = "n-graph-frozen"
+
+        lookup = {
+            "n-vec": vec_only[0],
+            "n-graph-warm": graph_warm,
+            "n-graph-frozen": graph_frozen,
+        }
+        retriever = BlendedRetriever()
+        results = retriever.blend(
+            vector_results=[vec_only],
+            graph_results=[
+                ScoredResult(note_id="n-graph-frozen", score=1.0, hops=1),
+                ScoredResult(note_id="n-graph-warm", score=0.5, hops=2),
+            ],
+            policy={"vector": 0.4, "graph": 0.6},
+            note_lookup=lambda nid: lookup.get(nid),
+            k=10,
+        )
+        ids = [n.id for n in results]
+        assert "n-graph-frozen" not in ids
+        # With frozen excluded before min-max, both singletons normalize to 0.5,
+        # so graph_weight=0.6 > vector_weight=0.4 places n-graph-warm first.
+        assert ids == ["n-graph-warm", "n-vec"]
+
+
+class TestSQLiteRFC008Persistence:
+    """Verify all 5 RFC-008 metadata fields round-trip cleanly in SQLiteBackend."""
+
+    def test_write_rewrite_and_read_rfc008_metadata(self, tmp_path):
+        from zettelforge.sqlite_backend import SQLiteBackend
+
+        backend = SQLiteBackend(data_dir=str(tmp_path))
+        backend.initialize()
+        try:
+            note = make_note(
+                reinforcement_counter=4,
+                salience_score=0.88,
+                memory_tier="hot",
+            )
+            note.id = "note_rfc008_persist_1"
+            note.metadata.salience_breakdown = {
+                "distinctiveness": 0.9,
+                "signal_weight": 0.85,
+                "isolation": 0.8,
+            }
+            note.metadata.last_salience_update = "2026-06-01T12:00:00"
+            backend.write_note(note)
+
+            loaded = backend.get_note_by_id(note.id)
+            assert loaded is not None
+            assert loaded.metadata.salience_score == pytest.approx(0.88)
+            assert loaded.metadata.salience_breakdown == {
+                "distinctiveness": 0.9,
+                "signal_weight": 0.85,
+                "isolation": 0.8,
+            }
+            assert loaded.metadata.last_salience_update == "2026-06-01T12:00:00"
+            assert loaded.metadata.reinforcement_counter == 4
+            assert loaded.metadata.memory_tier == "hot"
+
+            # Mutate and rewrite
+            loaded.metadata.reinforcement_counter = 6
+            loaded.metadata.memory_tier = "cold"
+            loaded.metadata.salience_score = 0.42
+            backend.rewrite_note(loaded)
+
+            reloaded = backend.get_note_by_id(note.id)
+            assert reloaded is not None
+            assert reloaded.metadata.reinforcement_counter == 6
+            assert reloaded.metadata.memory_tier == "cold"
+            assert reloaded.metadata.salience_score == pytest.approx(0.42)
+        finally:
+            backend.close()
+
+
+class TestMemoryManagerRFC008Lifecycle:
+    """Verify write-time salience, reinforcement, tier refresh, and excluded-tier filtering."""
+
+    def test_remember_computes_salience_and_lifecycle_updates_tiers(self, tmp_path, monkeypatch):
+        from zettelforge.config import get_config, reload_config
+        from zettelforge.memory_manager import MemoryManager
+
+        monkeypatch.setenv("AMEM_DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("ZETTELFORGE_BACKEND", "sqlite")
+        monkeypatch.setenv("ZETTELFORGE_ENRICHMENT_ENABLED", "false")
+        reload_config()
+
+        mm = MemoryManager(
+            jsonl_path=str(tmp_path / "memories.jsonl"),
+            lance_path=str(tmp_path / "lance"),
+        )
+        try:
+            note, _ = mm.remember(
+                "APT29 deployed WellMess targeting CVE-2026-9999.",
+                domain="cti",
+                sync=True,
+            )
+            loaded = mm.store.get_note_by_id(note.id)
+            assert loaded is not None
+            assert loaded.metadata.last_salience_update is not None
+            assert "distinctiveness" in loaded.metadata.salience_breakdown
+
+            # Reinforce 3 times -> promotes to hot
+            for _ in range(3):
+                updated = mm.reinforce_note(note.id)
+            assert updated is not None
+            assert updated.metadata.reinforcement_counter == 3
+            assert updated.metadata.memory_tier == "hot"
+
+            # Verify zero-weight tier exclusion applies across entity augmentation too
+            cfg = get_config()
+            orig_hot = cfg.retrieval_weights.tier_hot_multiplier
+            cfg.retrieval_weights.tier_hot_multiplier = 0.0
+            try:
+                recalled = mm.recall("CVE-2026-9999", k=5)
+                assert all(n.id != note.id for n in recalled)
+            finally:
+                cfg.retrieval_weights.tier_hot_multiplier = orig_hot
+
+            # Age note to 120 days and run refresh_memory_tiers -> frozen
+            aged = mm.store.get_note_by_id(note.id)
+            assert aged is not None
+            old_ts = (datetime.utcnow() - timedelta(days=120)).isoformat()
+            aged.created_at = old_ts
+            aged.metadata.last_accessed = old_ts
+            mm.store.rewrite_note(aged)
+
+            dist = mm.refresh_memory_tiers()
+            assert dist["frozen"] >= 1
+            refreshed = mm.store.get_note_by_id(note.id)
+            assert refreshed is not None
+            assert refreshed.metadata.memory_tier == "frozen"
+        finally:
+            mm.store.close()
+
 
