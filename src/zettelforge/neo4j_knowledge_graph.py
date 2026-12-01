@@ -184,8 +184,10 @@ class Neo4jKnowledgeGraph:
         reads.
         """
         statements = [
-            "CREATE CONSTRAINT entity_identity IF NOT EXISTS "
-            "FOR (n:Entity) REQUIRE (n.entity_type, n.entity_value) IS UNIQUE",
+            (
+                "CREATE CONSTRAINT entity_identity IF NOT EXISTS "
+                "FOR (n:Entity) REQUIRE (n.entity_type, n.entity_value) IS UNIQUE"
+            ),
             "CREATE INDEX rel_relationship IF NOT EXISTS FOR ()-[r:REL]-() ON (r.relationship)",
             "CREATE INDEX rel_edge_type IF NOT EXISTS FOR ()-[r:REL]-() ON (r.edge_type)",
             "CREATE INDEX entity_node_id IF NOT EXISTS FOR (n:Entity) ON (n.node_id)",

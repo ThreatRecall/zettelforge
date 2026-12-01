@@ -631,6 +631,112 @@ def _get_neo4j_path_backend() -> "Neo4jKnowledgeGraph":
     return _neo4j_path_backend
 
 
+def _sqlite_shortest_path(
+    data_dir: str,
+    from_type: str,
+    from_value: str,
+    to_type: str,
+    to_value: str,
+    max_depth: int | None = None,
+) -> list[dict] | None:
+    """Undirected BFS shortest path over the canonical SQLite knowledge graph."""
+    from pathlib import Path
+
+    from zettelforge.sqlite_backend import SQLiteBackend
+
+    expanded = Path(data_dir).expanduser()
+    db_path = expanded / "zettelforge.db"
+    if not db_path.exists():
+        return None
+
+    backend = SQLiteBackend(data_dir=str(expanded))
+    backend.initialize()
+    try:
+        nodes = backend.get_all_kg_nodes()
+        edges = backend.get_all_kg_edges()
+    finally:
+        backend.close()
+
+    by_key: dict[tuple[str, str], dict] = {}
+    for node in nodes:
+        key = (node["entity_type"], node["entity_value"].lower())
+        by_key[key] = node
+
+    start_key = (from_type, from_value.lower())
+    goal_key = (to_type, to_value.lower())
+    if start_key not in by_key or goal_key not in by_key:
+        return None
+    if start_key == goal_key:
+        return []
+
+    adj: dict[tuple[str, str], list[tuple[tuple[str, str], dict]]] = {}
+    for edge in edges:
+        src = (edge["from_type"], edge["from_value"].lower())
+        dst = (edge["to_type"], edge["to_value"].lower())
+        step = {
+            "from_type": edge["from_type"],
+            "from_value": edge["from_value"],
+            "relationship": edge["relationship"],
+            "to_type": edge["to_type"],
+            "to_value": edge["to_value"],
+        }
+        adj.setdefault(src, []).append((dst, step))
+        adj.setdefault(dst, []).append((src, step))
+
+    depth_cap = max_depth if max_depth is not None else 6
+    came_from: dict[tuple[str, str], tuple[tuple[str, str], dict] | None] = {start_key: None}
+    frontier: deque[tuple[tuple[str, str], int]] = deque([(start_key, 0)])
+
+    while frontier:
+        current, depth = frontier.popleft()
+        if depth >= depth_cap:
+            continue
+        for neighbor, step in adj.get(current, []):
+            if neighbor in came_from:
+                continue
+            came_from[neighbor] = (current, step)
+            if neighbor == goal_key:
+                steps: list[dict] = []
+                cursor = goal_key
+                while cursor != start_key:
+                    parent_step = came_from[cursor]
+                    if parent_step is None:
+                        break
+                    prev, st = parent_step
+                    steps.append(st)
+                    cursor = prev
+                steps.reverse()
+                return steps
+            frontier.append((neighbor, depth + 1))
+    return None
+
+
+def _default_shortest_path(
+    cfg: object,
+    from_type: str,
+    from_value: str,
+    to_type: str,
+    to_value: str,
+    max_depth: int | None = None,
+) -> list[dict] | None:
+    """Answer shortest-path using the canonical default KG (SQLite or injected/JSONL)."""
+    if _kg_instance is not None:
+        return _kg_instance.shortest_path(from_type, from_value, to_type, to_value, max_depth)
+
+    backend_name = getattr(cfg, "backend", "sqlite")
+    if backend_name == "sqlite":
+        data_dir = getattr(getattr(cfg, "storage", None), "data_dir", None)
+        if data_dir:
+            from pathlib import Path
+
+            if (Path(data_dir).expanduser() / "zettelforge.db").exists():
+                return _sqlite_shortest_path(
+                    data_dir, from_type, from_value, to_type, to_value, max_depth
+                )
+
+    return get_knowledge_graph().shortest_path(from_type, from_value, to_type, to_value, max_depth)
+
+
 def find_shortest_path(
     from_type: str,
     from_value: str,
@@ -654,9 +760,7 @@ def find_shortest_path(
 
     cfg = get_config()
     if not cfg.neo4j.pathfinding:
-        return get_knowledge_graph().shortest_path(
-            from_type, from_value, to_type, to_value, max_depth
-        )
+        return _default_shortest_path(cfg, from_type, from_value, to_type, to_value, max_depth)
 
     from zettelforge.neo4j_knowledge_graph import Neo4jUnavailableError
 
@@ -669,7 +773,5 @@ def find_shortest_path(
                 "neo4j_pathfinding_unavailable_explicit_fallback",
                 hint="ZETTELFORGE_NEO4J_FALLBACK=true",
             )
-            return get_knowledge_graph().shortest_path(
-                from_type, from_value, to_type, to_value, max_depth
-            )
+            return _default_shortest_path(cfg, from_type, from_value, to_type, to_value, max_depth)
         raise

@@ -21,8 +21,8 @@ services:
     image: neo4j:5-community
     container_name: zettelforge-neo4j
     ports:
-      - "17474:7474"   # HTTP / Neo4j Browser
-      - "17687:7687"   # Bolt
+      - "127.0.0.1:17474:7474"   # HTTP / Neo4j Browser
+      - "127.0.0.1:17687:7687"   # Bolt
     environment:
       NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:?NEO4J_PASSWORD must be set before up}"
       # Single-instance dev tuning; keep memory modest.
