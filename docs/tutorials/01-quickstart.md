@@ -27,7 +27,7 @@ version: "2.2.0"
 ## Step 1: Clone the Repository
 
 ```bash
-git clone https://github.com/rolandpg/zettelforge.git
+git clone https://github.com/ThreatRecall/zettelforge.git
 cd zettelforge
 ```
 

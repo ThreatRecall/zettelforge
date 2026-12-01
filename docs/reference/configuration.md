@@ -183,7 +183,7 @@ class LLMConfig:
 
 **Operational impact.** Causal extraction at 8000 tokens runs 60–140 s per call on a 9B-Q4_K_M reasoning model; `remember(sync=True)` therefore blocks 1–3 minutes per note. The default async path (background enrichment queue) is unaffected — these calls happen off the write hot path. If you're triggering `sync=True` or doing bulk ingestion you'll feel the latency; switch to async or scale up the model server.
 
-If you're on faster hardware or smaller non-reasoning models you can monkey-patch lower values, but the 2.5.2 defaults trade latency for correctness on the reference qwen3.5:9b setup. v2.6.0 moves these to `LLMConfig` so you can override per call site without touching code — see [issue #125](https://github.com/rolandpg/zettelforge/issues/125).
+If you're on faster hardware or smaller non-reasoning models you can monkey-patch lower values, but the 2.5.2 defaults trade latency for correctness on the reference qwen3.5:9b setup. v2.6.0 moves these to `LLMConfig` so you can override per call site without touching code — see [issue #125](https://github.com/ThreatRecall/zettelforge/issues/125).
 
 #### LiteLLM model prefix examples
 

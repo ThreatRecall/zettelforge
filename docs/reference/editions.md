@@ -188,7 +188,7 @@ Environment variable overrides: `OPENCTI_URL`, `OPENCTI_TOKEN`, `OPENCTI_SYNC_IN
 |:-------|:----------|:-----------|
 | License | MIT | Proprietary |
 | PyPI | `pip install zettelforge` | Private distribution only |
-| Source | Public on GitHub (`rolandpg/zettelforge`) | Not public |
+| Source | Public on GitHub (`ThreatRecall/zettelforge`) | Not public |
 | Dependencies | Core only (sqlite, lancedb, fastembed, ollama) | Adds typedb-client, pycti, auth middleware |
 | Support | GitHub Issues | Direct maintainer channel |
 

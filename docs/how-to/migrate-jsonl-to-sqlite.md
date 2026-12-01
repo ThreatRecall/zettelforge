@@ -110,5 +110,5 @@ mv ~/.amem/backup_pre_sqlite ~/zettelforge-jsonl-backup-2026-04-16
 
 - [Configuration Reference](../reference/configuration.md) — `backend`
   and `storage.data_dir` keys.
-- [CHANGELOG v2.2.0](https://github.com/rolandpg/zettelforge/blob/master/CHANGELOG.md) —
+- [CHANGELOG v2.2.0](https://github.com/ThreatRecall/zettelforge/blob/master/CHANGELOG.md) —
   SQLite default rollout notes.
