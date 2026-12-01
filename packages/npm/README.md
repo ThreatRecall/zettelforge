@@ -7,15 +7,15 @@ ZettelForge provides agentic memory for cyber threat intelligence — STIX graph
 ## Quick Start
 
 ```bash
-npx zettelforge-mcp
+npx zettelforge
 ```
 
 ## Requirements
 
 One of the following:
 
-- **[uv](https://docs.astral.sh/uv/)** (recommended) — the wrapper invokes `uvx zettelforge-mcp` automatically.
-- **Python 3.10+** with the `zettelforge` package installed (`pip install zettelforge`).
+- **[uv](https://docs.astral.sh/uv/)** (recommended) — the wrapper invokes `uvx --from zettelforge zettelforge-mcp` automatically.
+- **Python 3.11+** with the `zettelforge` package installed (`pip install zettelforge`).
 
 ## Configuration
 
@@ -26,7 +26,7 @@ Add to your MCP client configuration (e.g. Claude Desktop):
   "mcpServers": {
     "zettelforge": {
       "command": "npx",
-      "args": ["zettelforge-mcp"]
+      "args": ["--yes", "zettelforge"]
     }
   }
 }
