@@ -1,6 +1,6 @@
 ---
 title: "Configuration Reference"
-description: "All configuration keys, types, defaults, and environment variable overrides for ZettelForge. Covers storage, TypeDB, embedding, LLM, extraction, retrieval, synthesis, governance, cache, and logging sections."
+description: "All configuration keys, types, defaults, and environment variable overrides for ZettelForge. Covers storage, TypeDB, Neo4j, embedding, LLM, enrichment, extraction, retrieval, synthesis, governance, salience, spacing, decay, retrieval_weights, cache, telemetry, web, and logging sections."
 diataxis_type: "reference"
 audience: "Senior CTI Practitioner"
 tags:
@@ -8,8 +8,8 @@ tags:
   - environment-variables
   - settings
   - deployment
-last_updated: "2026-05-26"
-version: "2.7.0"
+last_updated: "2026-12-01"
+version: "2.9.0"
 ---
 
 # Configuration Reference
@@ -44,7 +44,7 @@ cfg = reload_config()     # Force reload from file + env
 
 cfg.typedb.host           # "localhost"
 cfg.retrieval.default_k   # 10
-cfg.backend               # "typedb"
+cfg.backend               # "sqlite"
 ```
 
 ---
@@ -61,7 +61,7 @@ class StorageConfig:
 
 | Key | Type | Default | Env Override | Description |
 |:----|:-----|:--------|:-------------|:------------|
-| `storage.data_dir` | `str` | `~/.amem` | `AMEM_DATA_DIR` | Root directory for LanceDB vectors, JSONL notes, entity indexes, and snapshots. |
+| `storage.data_dir` | `str` | `~/.amem` | `AMEM_DATA_DIR` | Root directory for SQLite database, LanceDB vectors, entity indexes, and snapshots. |
 
 ---
 
@@ -87,6 +87,36 @@ class TypeDBConfig:
 
 ---
 
+### neo4j (opt-in path-query seam, v2.9.0)
+
+```python
+@dataclass
+class Neo4jConfig:
+    uri: str = "bolt://localhost:7687"
+    user: str = "neo4j"
+    password: str = ""
+    database: str = "neo4j"
+    max_depth: int = 5
+    result_limit: int = 10000
+    fallback: bool = False
+    pathfinding: bool = False
+```
+
+| Key | Type | Default | Env Override | Description |
+|:----|:-----|:--------|:-------------|:------------|
+| `neo4j.uri` | `str` | `bolt://localhost:7687` | `ZETTELFORGE_NEO4J_URI` | Bolt URI of the Neo4j server (`bolt://localhost:17687` with `deploy/neo4j/docker-compose.yml`). |
+| `neo4j.user` | `str` | `neo4j` | `ZETTELFORGE_NEO4J_USER` | Neo4j username. |
+| `neo4j.password` | `str` | `""` | `ZETTELFORGE_NEO4J_PASSWORD` | Neo4j password. Supports `${ENV_VAR}` references in `config.yaml`; redacted from `repr()`. |
+| `neo4j.database` | `str` | `neo4j` | `ZETTELFORGE_NEO4J_DATABASE` | Neo4j database name. |
+| `neo4j.max_depth` | `int` | `5` | `ZETTELFORGE_NEO4J_MAX_DEPTH` | Maximum path length for shortest-path queries. |
+| `neo4j.result_limit` | `int` | `10000` | `ZETTELFORGE_NEO4J_RESULT_LIMIT` | Upper bound for high-degree hub traversal (`0` = unbounded). |
+| `neo4j.fallback` | `bool` | `False` | `ZETTELFORGE_NEO4J_FALLBACK` | If `False` (default), unreachable Neo4j raises `Neo4jUnavailableError` (fail loud). Set `True` to degrade with a logged warning to SQLite BFS path-finding. |
+| `neo4j.pathfinding` | `bool` | `False` | `ZETTELFORGE_NEO4J_PATHFINDING` | Route undirected shortest-path queries (`find_shortest_path()`) to Neo4j. Storage and recall remain on SQLite. Requires `pip install zettelforge[neo4j]`. |
+
+See [Configure Neo4j](../how-to/configure-neo4j.md) for Docker Compose setup and the standalone `python -m zettelforge.scripts.neo4j_sync` mirror job.
+
+---
+
 ### backend
 
 | Key | Type | Default | Env Override | Description |
@@ -104,6 +134,7 @@ class EmbeddingConfig:
     url: str = "http://127.0.0.1:11434"
     model: str = "nomic-ai/nomic-embed-text-v1.5-Q"
     dimensions: int = 768
+    threads: int = 8
 ```
 
 | Key | Type | Default | Env Override | Description |
@@ -111,7 +142,8 @@ class EmbeddingConfig:
 | `embedding.provider` | `str` | `fastembed` | `ZETTELFORGE_EMBEDDING_PROVIDER` | Embedding provider. Values: `fastembed` (in-process ONNX, default), `ollama` (requires Ollama running at `embedding.url`). |
 | `embedding.url` | `str` | `http://127.0.0.1:11434` | `AMEM_EMBEDDING_URL` | Embedding server URL. Only used when `embedding.provider` is `ollama`. |
 | `embedding.model` | `str` | `nomic-ai/nomic-embed-text-v1.5-Q` | `AMEM_EMBEDDING_MODEL` | Embedding model name. Must be a fastembed-supported identifier (full HF form such as `nomic-ai/nomic-embed-text-v1.5-Q` for fastembed; Ollama tags like `nomic-embed-text` when `provider=ollama`). Default is `nomic-ai/nomic-embed-text-v1.5-Q` (768-dim, ~130 MB, ~7 ms/embed). |
-| `embedding.dimensions` | `int` | `768` | `ZETTELFORGE_EMBEDDING_DIM` | Vector dimensionality. **Must match the model output.** If you change the embedding model, update this value and run `rebuild_index.py` to re-embed all notes. Common values: 768 (nomic), 1024 (mxbai), 1536 (OpenAI), 4096 (qwen3). |
+| `embedding.dimensions` | `int` | `768` | -- | Vector dimensionality. **Must match the model output.** If you change the embedding model, update this value and re-embed all notes. Common values: 768 (nomic), 1024 (mxbai), 1536 (OpenAI), 4096 (qwen3). |
+| `embedding.threads` | `int` | `8` | -- | ONNX intra-op thread cap for single-query fastembed calls (`0` = onnxruntime default). Prevents oversubscription on many-core hosts. |
 
 ---
 
@@ -142,9 +174,9 @@ class LLMConfig:
 | Key | Type | Default | Env Override | Description |
 |:----|:-----|:--------|:-------------|:------------|
 | `llm.provider` | `str` | `ollama` | `ZETTELFORGE_LLM_PROVIDER` | LLM provider name. Values shipped in core: `local` (in-process inference), `ollama` (HTTP), `litellm` (LiteLLM router to 100+ providers via `zettelforge[litellm]`), `mock` (tests only). Third-party providers register via the `zettelforge.llm_providers` entry point. |
-| `llm.model` | `str` | `qwen3.5:9b` | `ZETTELFORGE_LLM_MODEL` | Model identifier. Meaning is provider-specific: Ollama tag (`qwen2.5:3b`), HuggingFace repo for local (`Qwen/Qwen2.5-3B-Instruct-GGUF`), LiteLLM model name (`gpt-4o`, `claude-sonnet-4-20250514`, `gemini/gemini-2.0-flash`), OpenAI-compatible model name, or Anthropic model ID. |
-| `llm.url` | `str` | `http://localhost:11434` | `ZETTELFORGE_LLM_URL` | Base URL. Meaning is provider-specific -- Ollama endpoint for `ollama`, `/v1/chat/completions` base for `openai_compat`, ignored for `local` and `litellm`. |
-| `llm.api_key` | `str` | `""` | `ZETTELFORGE_LLM_API_KEY` | API key for authenticated providers (`litellm`, `openai_compat`). Accepts `${ENV_VAR}` references -- never commit raw keys. Redacted from `repr(LLMConfig)`. For `litellm`, you may also rely on standard environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.) instead of config. |
+| `llm.model` | `str` | `qwen3.5:9b` | `ZETTELFORGE_LLM_MODEL` | Model identifier. Meaning is provider-specific: Ollama tag (`qwen3.5:9b`), HuggingFace repo for local (`Qwen/Qwen2.5-3B-Instruct-GGUF`), LiteLLM model name (`gpt-4o`, `claude-sonnet-4-20250514`, `gemini/gemini-2.0-flash`). |
+| `llm.url` | `str` | `http://localhost:11434` | `ZETTELFORGE_LLM_URL` | Base URL. Meaning is provider-specific -- Ollama endpoint for `ollama`, ignored for `local` and `litellm`. |
+| `llm.api_key` | `str` | `""` | `ZETTELFORGE_LLM_API_KEY` | API key for authenticated providers (`litellm`). Accepts `${ENV_VAR}` references -- never commit raw keys. Redacted from `repr(LLMConfig)`. For `litellm`, you may also rely on standard environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.) instead of config. |
 | `llm.temperature` | `float` | `0.1` | -- | Sampling temperature. `0.0` = deterministic, `0.1` = near-deterministic (default), `0.7` = creative. |
 | `llm.timeout` | `float` | `180.0` | `ZETTELFORGE_LLM_TIMEOUT` | Request timeout in seconds. Applied by `ollama` (RFC-010) and `litellm` providers. **Bumped 60s → 180s in v2.5.2** because reasoning-model generations at the per-call-site `max_tokens` budgets routinely take 60–140s on a 9B-Q4_K_M model and the old default was firing `ReadTimeout` mid-generation. Lower this only on faster hardware where you've measured the 99th-percentile call duration. |
 | `llm.max_retries` | `int` | `2` | `ZETTELFORGE_LLM_MAX_RETRIES` | Number of retries on transient failure. Applied by `litellm` (via `num_retries` kwarg). |
@@ -183,8 +215,6 @@ class LLMConfig:
 
 **Operational impact.** Causal extraction at 8000 tokens runs 60–140 s per call on a 9B-Q4_K_M reasoning model; `remember(sync=True)` therefore blocks 1–3 minutes per note. The default async path (background enrichment queue) is unaffected — these calls happen off the write hot path. If you're triggering `sync=True` or doing bulk ingestion you'll feel the latency; switch to async or scale up the model server.
 
-If you're on faster hardware or smaller non-reasoning models you can monkey-patch lower values, but the 2.5.2 defaults trade latency for correctness on the reference qwen3.5:9b setup. v2.6.0 moves these to `LLMConfig` so you can override per call site without touching code — see [issue #125](https://github.com/ThreatRecall/zettelforge/issues/125).
-
 #### LiteLLM model prefix examples
 
 LiteLLM routes requests to the correct provider based on model name prefix. The `model` field determines the backend automatically -- no separate config needed.
@@ -216,6 +246,20 @@ class LLMNerConfig:
 
 ---
 
+### enrichment
+
+```python
+@dataclass
+class EnrichmentConfig:
+    enabled: bool = True
+```
+
+| Key | Type | Default | Env Override | Description |
+|:----|:-----|:--------|:-------------|:------------|
+| `enrichment.enabled` | `bool` | `True` | `ZETTELFORGE_ENRICHMENT_ENABLED` | Master switch for background enrichment dispatch (causal triple extraction, LLM NER, A-Mem evolution). Set `False` for benchmarks or offline deterministic bulk ingestion. |
+
+---
+
 ### extraction
 
 ```python
@@ -241,6 +285,12 @@ class RetrievalConfig:
     similarity_threshold: float = 0.25
     entity_boost: float = 2.5
     max_graph_depth: int = 2
+    rerank_enabled: bool = True
+    rerank_max_candidates: int = 8
+    rerank_doc_chars: int = 256
+    rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    entity_max_fanout: int = 25
+    rerank_threads: int = 8
 ```
 
 | Key | Type | Default | Env Override | Description |
@@ -249,6 +299,12 @@ class RetrievalConfig:
 | `retrieval.similarity_threshold` | `float` | `0.25` | -- | Minimum cosine similarity to include a vector result (0.0--1.0). Note: VectorRetriever constructor overrides this to `0.15` at runtime. |
 | `retrieval.entity_boost` | `float` | `2.5` | -- | Multiplicative boost per overlapping entity between query and note. |
 | `retrieval.max_graph_depth` | `int` | `2` | -- | Maximum BFS hops in the knowledge graph. |
+| `retrieval.rerank_enabled` | `bool` | `True` | `ZETTELFORGE_RERANK_ENABLED` | Enable ONNX cross-encoder reranking of blended candidates. |
+| `retrieval.rerank_max_candidates` | `int` | `8` | -- | Maximum candidates forwarded to the cross-encoder. |
+| `retrieval.rerank_doc_chars` | `int` | `256` | -- | Maximum characters per candidate document scored by the cross-encoder. |
+| `retrieval.rerank_model` | `str` | `Xenova/ms-marco-MiniLM-L-6-v2` | -- | Fastembed cross-encoder model identifier. |
+| `retrieval.entity_max_fanout` | `int` | `25` | -- | Query entities linked to more notes than this threshold are skipped during graph/entity augmentation. |
+| `retrieval.rerank_threads` | `int` | `8` | -- | ONNX intra-op thread count for cross-encoder inference (`0` = onnxruntime default). |
 
 ---
 
@@ -357,8 +413,6 @@ class MemoryDefenseConfig:
 
 ---
 
-### web (RFC-015)
-
 ### lance (RFC-009 Phase 1.5)
 
 ```python
@@ -383,7 +437,7 @@ class LanceConfig:
 @dataclass
 class WebConfig:
     enabled: bool = True
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8088
     ui_dir: str = ""
 ```
@@ -391,11 +445,129 @@ class WebConfig:
 | Key | Type | Default | Env Override | Description |
 |:----|:-----|:--------|:-------------|:------------|
 | `web.enabled` | `bool` | `True` | `ZETTELFORGE_WEB_ENABLED` | Enable the web management interface. Set `False` for library-only deployments. |
-| `web.host` | `str` | `0.0.0.0` | -- | Bind address for the FastAPI server. |
+| `web.host` | `str` | `127.0.0.1` | -- | Default bind address label (matches `web/app.py` loopback default; wider binds require `ZETTELFORGE_WEB_API_KEY`). |
 | `web.port` | `int` | `8088` | `ZETTELFORGE_WEB_PORT` | Port for the FastAPI server. |
 | `web.ui_dir` | `str` | `""` | `ZETTELFORGE_WEB_UI_DIR` | Custom path to the SPA UI directory. Empty = `web/ui/` relative to project root. |
 
 See [Use the Web Management Interface](../how-to/use-web-interface.md) for setup steps and [Web API Reference](web-api.md) for endpoint documentation.
+
+---
+
+### telemetry (RFC-007)
+
+```python
+@dataclass
+class TelemetryConfig:
+    enabled: bool = True
+    data_dir: str = "~/.amem/telemetry"
+    debug: bool = False
+```
+
+| Key | Type | Default | Env Override | Description |
+|:----|:-----|:--------|:-------------|:------------|
+| `telemetry.enabled` | `bool` | `True` | -- | Enable operational telemetry event recording. |
+| `telemetry.data_dir` | `str` | `~/.amem/telemetry` | `ZETTELFORGE_TELEMETRY_DIR` | Directory where JSONL telemetry logs are stored. |
+| `telemetry.debug` | `bool` | `False` | `ZETTELFORGE_TELEMETRY_DEBUG` | Emit verbose telemetry debugging metadata. |
+
+---
+
+### salience (RFC-008 — Von Restorff Effect, v2.9.0)
+
+```python
+@dataclass
+class SalienceConfig:
+    enabled: bool = True
+    distinctiveness_weight: float = 0.4
+    signal_weight: float = 0.4
+    isolation_weight: float = 0.2
+    recompute_interval_days: int = 7
+    recompute_batch_size: int = 500
+```
+
+| Key | Type | Default | Env Override | Description |
+|:----|:-----|:--------|:-------------|:------------|
+| `salience.enabled` | `bool` | `True` | -- | Enable Von Restorff salience scoring on write and retrieval. |
+| `salience.distinctiveness_weight` | `float` | `0.4` | -- | Weight for embedding novelty relative to the corpus. |
+| `salience.signal_weight` | `float` | `0.4` | -- | Weight for high-signal CTI entity types (threat actors, malware, vulnerabilities, ATT&CK techniques). |
+| `salience.isolation_weight` | `float` | `0.2` | -- | Weight for cluster isolation (singleton/small-cluster notes score higher). |
+| `salience.recompute_interval_days` | `int` | `7` | -- | Target cadence (days) for batch salience recomputation. |
+| `salience.recompute_batch_size` | `int` | `500` | -- | Batch size cap during corpus-wide salience recomputation. |
+
+---
+
+### spacing (RFC-008 — Spacing Effect & Reinforcement, v2.9.0)
+
+```python
+@dataclass
+class SpacingConfig:
+    enabled: bool = True
+    half_life_days: int = 30
+    reinforcement_factor: float = 0.1
+    decay_rate: float = 0.02
+    implicit_confirm_window_hours: int = 24
+    reinforcement_threshold: int = 3
+    max_strength: float = 1.0
+```
+
+| Key | Type | Default | Env Override | Description |
+|:----|:-----|:--------|:-------------|:------------|
+| `spacing.enabled` | `bool` | `True` | -- | Enable spacing-effect reinforcement curves (`reinforce_note()`). |
+| `spacing.half_life_days` | `int` | `30` | -- | Base half-life in days used to compute spacing intervals. |
+| `spacing.reinforcement_factor` | `float` | `0.1` | -- | Multiplier per `sqrt(reinforcement_counter)` confirmation. |
+| `spacing.decay_rate` | `float` | `0.02` | -- | Exponential age decay rate (`e^(-decay_rate * age_days)`). |
+| `spacing.implicit_confirm_window_hours` | `int` | `24` | -- | Window for implicit post-retrieval confirmation when unedited. |
+| `spacing.reinforcement_threshold` | `int` | `3` | -- | Minimum confirmations before a note qualifies for the `hot` tier. |
+| `spacing.max_strength` | `float` | `1.0` | -- | Upper cap on computed memory strength. |
+
+---
+
+### decay (RFC-008 — Tiered Decay, v2.9.0)
+
+```python
+@dataclass
+class DecayConfig:
+    enabled: bool = True
+    hot_threshold: int = 3
+    hot_max_age_days: int = 7
+    warm_threshold_days: int = 30
+    frozen_threshold_days: int = 90
+    relevance_freeze_threshold: float = 0.1
+    tier_update_batch_size: int = 500
+    tier_update_schedule: str = "0 3 * * *"
+```
+
+| Key | Type | Default | Env Override | Description |
+|:----|:-----|:--------|:-------------|:------------|
+| `decay.enabled` | `bool` | `True` | -- | Enable HOT/WARM/COLD/FROZEN lifecycle tiering (`refresh_memory_tiers()`). |
+| `decay.hot_threshold` | `int` | `3` | -- | Minimum `reinforcement_counter` for `hot` tier. |
+| `decay.hot_max_age_days` | `int` | `7` | -- | Max days since last access before a `hot` note cools to `warm`. |
+| `decay.warm_threshold_days` | `int` | `30` | -- | Days since last access before a `warm` note moves to `cold`. |
+| `decay.frozen_threshold_days` | `int` | `90` | -- | Days since last access before a `cold` note becomes `frozen` (archived, never deleted). |
+| `decay.relevance_freeze_threshold` | `float` | `0.1` | -- | Notes with `salience_score` below this threshold transition to `frozen`. |
+| `decay.tier_update_batch_size` | `int` | `500` | -- | Batch size for tier recomputation passes. |
+| `decay.tier_update_schedule` | `str` | `"0 3 * * *"` | -- | Cron expression reference for scheduled tier refreshes. |
+
+---
+
+### retrieval_weights (RFC-008, v2.9.0)
+
+```python
+@dataclass
+class RetrievalWeightsConfig:
+    salience_weight: float = 0.5
+    tier_hot_multiplier: float = 1.0
+    tier_warm_multiplier: float = 0.5
+    tier_cold_multiplier: float = 0.1
+    tier_frozen_multiplier: float = 0.0
+```
+
+| Key | Type | Default | Env Override | Description |
+|:----|:-----|:--------|:-------------|:------------|
+| `retrieval_weights.salience_weight` | `float` | `0.5` | -- | Scaling factor for `(salience_score - 0.5)` post-fusion boost in `BlendedRetriever`. |
+| `retrieval_weights.tier_hot_multiplier` | `float` | `1.0` | -- | Score multiplier for `hot` notes. |
+| `retrieval_weights.tier_warm_multiplier` | `float` | `0.5` | -- | Score multiplier for `warm` notes. |
+| `retrieval_weights.tier_cold_multiplier` | `float` | `0.1` | -- | Score multiplier for `cold` notes. |
+| `retrieval_weights.tier_frozen_multiplier` | `float` | `0.0` | -- | Score multiplier for `frozen` notes (`0.0` excludes frozen notes from recall results). |
 
 ---
 
@@ -423,6 +595,12 @@ class LoggingConfig:
     level: str = "INFO"
     log_intents: bool = True
     log_causal: bool = True
+    log_file: str = ""
+    audit_log_file: str = ""
+    log_to_stdout: bool = True
+    max_bytes: int = 10 * 1024 * 1024
+    backup_count: int = 9
+    audit_backup_count: int = 52
 ```
 
 | Key | Type | Default | Env Override | Description |
@@ -430,6 +608,12 @@ class LoggingConfig:
 | `logging.level` | `str` | `INFO` | -- | Minimum log level. Values: `DEBUG`, `INFO`, `WARNING`, `ERROR`. |
 | `logging.log_intents` | `bool` | `True` | -- | Log intent classification results during `recall()`. |
 | `logging.log_causal` | `bool` | `True` | -- | Log causal triple extraction results during `remember()`. |
+| `logging.log_file` | `str` | `""` | -- | Path to rotating application log (defaults under `storage.data_dir`). |
+| `logging.audit_log_file` | `str` | `""` | -- | Path to rotating OCSF audit log (defaults under `storage.data_dir`). |
+| `logging.log_to_stdout` | `bool` | `True` | -- | Also stream structured logs to stdout. |
+| `logging.max_bytes` | `int` | `10485760` | -- | Max bytes per rotating log file (10 MB). |
+| `logging.backup_count` | `int` | `9` | -- | Rotating backup count for application logs. |
+| `logging.audit_backup_count` | `int` | `52` | -- | Rotating backup count for OCSF audit logs. |
 
 ---
 
@@ -481,7 +665,7 @@ See [Configure OpenCTI Integration](../how-to/configure-opencti.md) for setup st
 
 ## Environment Variables Summary
 
-### General configuration
+### General, Storage, Embedding & Retrieval
 
 | Variable | Maps To | Example |
 |:---------|:--------|:--------|
@@ -494,8 +678,38 @@ See [Configure OpenCTI Integration](../how-to/configure-opencti.md) for setup st
 | `ZETTELFORGE_BACKEND` | `backend` | `sqlite` |
 | `ZETTELFORGE_EMBEDDING_PROVIDER` | `embedding.provider` | `ollama` |
 | `AMEM_EMBEDDING_URL` | `embedding.url` | `http://gpu-box:11434` |
-| `AMEM_EMBEDDING_MODEL` | `embedding.model` | `nomic-embed-text-v1.5-Q` |
+| `AMEM_EMBEDDING_MODEL` | `embedding.model` | `nomic-ai/nomic-embed-text-v1.5-Q` |
 | `ZETTELFORGE_LLM_NER_ENABLED` | `llm_ner.enabled` | `true` |
+| `ZETTELFORGE_ENRICHMENT_ENABLED` | `enrichment.enabled` | `true` |
+| `ZETTELFORGE_RERANK_ENABLED` | `retrieval.rerank_enabled` | `true` |
+| `ZETTELFORGE_TELEMETRY_DIR` | `telemetry.data_dir` | `~/.amem/telemetry` |
+| `ZETTELFORGE_TELEMETRY_DEBUG` | `telemetry.debug` | `false` |
+
+### Neo4j path-query seam (opt-in, v2.9.0)
+
+| Variable | Maps To | Example |
+|:---------|:--------|:--------|
+| `ZETTELFORGE_NEO4J_PATHFINDING` | `neo4j.pathfinding` | `true` |
+| `ZETTELFORGE_NEO4J_URI` | `neo4j.uri` | `bolt://localhost:17687` |
+| `ZETTELFORGE_NEO4J_USER` | `neo4j.user` | `neo4j` |
+| `ZETTELFORGE_NEO4J_PASSWORD` | `neo4j.password` | `change-me` |
+| `ZETTELFORGE_NEO4J_DATABASE` | `neo4j.database` | `neo4j` |
+| `ZETTELFORGE_NEO4J_MAX_DEPTH` | `neo4j.max_depth` | `5` |
+| `ZETTELFORGE_NEO4J_RESULT_LIMIT` | `neo4j.result_limit` | `10000` |
+| `ZETTELFORGE_NEO4J_FALLBACK` | `neo4j.fallback` | `false` |
+
+### Governance, PII, Limits & Memory Defense
+
+| Variable | Maps To | Example |
+|:---------|:--------|:--------|
+| `ZETTELFORGE_PII_ENABLED` | `governance.pii.enabled` | `true` |
+| `ZETTELFORGE_PII_ACTION` | `governance.pii.action` | `redact` |
+| `ZETTELFORGE_LIMITS_MAX_CONTENT_LENGTH` | `governance.limits.max_content_length` | `52428800` |
+| `ZETTELFORGE_LIMITS_RECALL_TIMEOUT` | `governance.limits.recall_timeout_seconds` | `30.0` |
+| `ZETTELFORGE_MEMORY_DEFENSE_ENABLED` | `governance.memory_defense.enabled` | `true` |
+| `ZETTELFORGE_MEMORY_DEFENSE_MODE` | `governance.memory_defense.mode` | `audit` |
+| `ZETTELFORGE_MEMORY_DEFENSE_MIN_CALIBRATION` | `governance.memory_defense.min_calibration_notes` | `50` |
+| `ZETTELFORGE_MEMORY_DEFENSE_KAPPA` | `governance.memory_defense.kappa` | `2.0` |
 
 ### LLM configuration
 
@@ -525,15 +739,16 @@ See [Configure OpenCTI Integration](../how-to/configure-opencti.md) for setup st
 | `ZETTELFORGE_WEB_PORT` | `web.port` | `8088` |
 | `ZETTELFORGE_WEB_UI_DIR` | `web.ui_dir` | `/opt/zettelforge/ui` |
 
-### Enterprise-only (OpenCTI)
+### Enterprise-only (OpenCTI & Licensing)
 
 | Variable | Maps To | Example |
 |:---------|:--------|:--------|
+| `THREATENGRAM_LICENSE_KEY` | `enterprise.license_key` | `...` |
 | `OPENCTI_URL` | `opencti.url` | `https://opencti.corp.internal` |
 | `OPENCTI_TOKEN` | `opencti.token` | `abc123...` |
 | `OPENCTI_SYNC_INTERVAL` | `opencti.sync_interval` | `3600` |
 
-**Note:** The `opencti` configuration section and `OPENCTI_*` environment-variable mapping are implemented in the Enterprise package. In Community builds, these values are ignored by `src/zettelforge/config.py`.
+**Note:** OpenCTI sync and TypeDB features require the `zettelforge-enterprise` extension package.
 
 ---
 
@@ -547,18 +762,18 @@ backend: sqlite
 
 embedding:
   provider: fastembed
-  model: nomic-embed-text-v1.5-Q
+  model: nomic-ai/nomic-embed-text-v1.5-Q
 
 llm:
-  provider: local
-  model: Qwen2.5-3B-Instruct-Q4_K_M.gguf
+  provider: ollama
+  model: qwen3.5:9b
 ```
 
 ---
 
 ## Example Configurations by Use Case
 
-### Local in-process (fully offline, default)
+### Local in-process (fully offline)
 
 ```yaml
 llm:
@@ -630,14 +845,12 @@ llm:
 
 ## LLM Quick Reference
 
-ZettelForge configuration uses a layered resolution system: environment variables override config.yaml, which overrides config.default.yaml, which overrides hardcoded dataclass defaults. Access configuration via `get_config()` which returns a cached `ZettelForgeConfig` singleton. Call `reload_config()` to force a re-read.
+ZettelForge configuration uses a layered resolution system: environment variables override `config.yaml`, which overrides `config.default.yaml`, which overrides hardcoded dataclass defaults in `src/zettelforge/config.py`. Access configuration via `get_config()` (cached `ZettelForgeConfig` singleton) or call `reload_config()` to force a re-read.
 
-**21 environment variables** are supported, covering storage (`AMEM_DATA_DIR`), TypeDB connection (`TYPEDB_HOST`, `TYPEDB_PORT`, `TYPEDB_DATABASE`, `TYPEDB_USERNAME`, `TYPEDB_PASSWORD`), backend selection (`ZETTELFORGE_BACKEND`), embedding provider (`ZETTELFORGE_EMBEDDING_PROVIDER`, `AMEM_EMBEDDING_URL`, `AMEM_EMBEDDING_MODEL`), LLM provider (`ZETTELFORGE_LLM_PROVIDER`, `ZETTELFORGE_LLM_MODEL`, `ZETTELFORGE_LLM_URL`, `ZETTELFORGE_LLM_API_KEY`, `ZETTELFORGE_LLM_TIMEOUT`, `ZETTELFORGE_LLM_MAX_RETRIES`, `ZETTELFORGE_LLM_FALLBACK`, `ZETTELFORGE_LLM_LOCAL_BACKEND`), web UI (`ZETTELFORGE_WEB_ENABLED`, `ZETTELFORGE_WEB_PORT`, `ZETTELFORGE_WEB_UI_DIR`), and OpenCTI integration (`OPENCTI_URL`, `OPENCTI_TOKEN`, `OPENCTI_SYNC_INTERVAL`).
+**Config sections** cover `storage`, `typedb` (enterprise), `neo4j` (opt-in path-query seam), `backend` (default `sqlite`), `embedding`, `llm`, `llm_ner`, `enrichment`, `extraction`, `retrieval`, `synthesis`, `governance` (`pii`, `limits`, `memory_defense`), `lance`, `cache`, `logging`, `telemetry`, `web`, `salience`, `spacing`, `decay`, `retrieval_weights`, `enterprise`, and `opencti` (enterprise).
 
-**14 config sections** exist: `storage` (data directory), `typedb` (Enterprise TypeDB connection parameters), `backend` (community default: sqlite), `embedding` (vector model and server), `llm` (language model for extraction/synthesis with provider, model, API key, timeout, retry, fallback, local_backend, and extra), `extraction` (two-phase pipeline settings), `retrieval` (vector search tuning), `synthesis` (RAG output control), `governance` (validation toggle with pii and limits subsections), `cache` (query cache), `logging` (verbosity control), `lance` (LanceDB maintenance), `web` (web management interface host/port/ui_dir), and `opencti` (Enterprise only -- OpenCTI platform URL, token, and sync interval).
+**Key defaults (v2.9.0):** Data stored in `~/.amem`. Backend is `sqlite` (WAL mode); Neo4j pathfinding is opt-in (`neo4j.pathfinding: false`); TypeDB is enterprise-only. Embedding runs in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768 dims, 8 ONNX threads). LLM defaults to Ollama (`qwen3.5:9b`, 180 s timeout, per-call-site `max_tokens_*` budgets). Cross-encoder reranking is enabled (`rerank_max_candidates: 8`, `rerank_doc_chars: 256`, `entity_max_fanout: 25`). RFC-008 salience (`0.4`/`0.4`/`0.2`), spacing (`half_life_days: 30`), tiered decay (`hot`/`warm`/`cold`/`frozen` at 7/30/90 days), and retrieval weights (`salience_weight: 0.5`, multipliers `1.0`/`0.5`/`0.1`/`0.0`) ship enabled by default. MemSAD write-time defense (`governance.memory_defense`) ships in `audit` mode; Presidio PII (`governance.pii`) is disabled by default.
 
-**Key defaults:** Data stored in `~/.amem`. Backend is SQLite (TypeDB available via zettelforge-enterprise extension). Embedding via fastembed in-process with `nomic-embed-text-v1.5-Q` (768 dims, ONNX). LLM via Ollama at `http://localhost:11434` with `qwen3.5:9b` at temperature 0.1. The `local` provider uses `llama-cpp-python` in-process with `Qwen2.5-3B-Instruct-Q4_K_M.gguf`. Models download automatically on first use. The `litellm` provider (optional, `pip install zettelforge[litellm]`) routes to 100+ providers by model name prefix. Extraction produces up to 5 facts with importance >= 3. Retrieval returns 10 results with 0.25 similarity threshold and 2.5x entity boost. Synthesis uses `direct_answer` format with A+B tier notes and 3000 token context. Cache TTL is 300 seconds with 1024 max entries. Logging at INFO level.
+**For air-gapped deployments:** Keep `backend: sqlite` and use `provider: local` with `llama-cpp-python` or `onnxruntime-genai`. Pre-download embedding and LLM models before going offline.
 
-**For air-gapped deployments:** Keep `backend: sqlite` and use `provider: local` with `llama-cpp-python` or `onnxruntime-genai`. Pre-download embedding and LLM models before going offline. Legacy JSONL files are migration input, not the community default backend.
-
-**For cloud-connected deployments:** Use `provider: litellm` with `pip install zettelforge[litellm]` to access OpenAI, Anthropic, Google, Groq, Together AI, AWS Bedrock, and 100+ other providers through a single interface. Set `api_key` in config or rely on standard environment variables.
+**For cloud-connected deployments:** Use `provider: litellm` with `pip install zettelforge[litellm]` to access OpenAI, Anthropic, Google, Groq, Together AI, AWS Bedrock, and 100+ other providers through a single interface. Set `api_key` via `${ENV_VAR}` or rely on standard provider environment variables.

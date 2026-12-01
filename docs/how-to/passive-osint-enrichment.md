@@ -4,23 +4,26 @@ description: "Run the RFC-016 OSINT executor, persist collector output into the 
 diataxis_type: "how-to"
 audience: "Python developers and CTI operators using ZettelForge"
 tags: [osint, enrichment, knowledge-graph, dns, whois, bgp, passive-recon]
-last_updated: "2026-06-08"
-version: "2.7.0"
+last_updated: "2026-12-01"
+version: "2.9.0"
 ---
 
 # Passive OSINT Enrichment
 
-ZettelForge ships a passive OSINT executor that runs registered collectors, validates each tuple against the ontology, canonicalizes entity values, and persists nodes and edges into the knowledge graph.
+ZettelForge ships a passive OSINT executor that runs registered collectors, validates each tuple against the ontology, canonicalizes entity values, and persists nodes and edges into the knowledge graph. OSINT collectors are strictly opt-in and are never auto-triggered by `remember()`.
 
 ## Install
 
-Install the OSINT extra when you need DNS, WHOIS, or IP/ASN enrichment:
+Install the OSINT extra when you need DNS, WHOIS, IP/ASN, or username enrichment:
 
 ```bash
 pip install "zettelforge[osint]"
 ```
 
-The base package already includes `httpx`, so passive BGPView lookups work with the standard install. The OSINT extra adds `dnspython`, `python-whois`, and `ipwhois` for the DNS and WHOIS collectors.
+The base package already includes `httpx`, so passive BGPView, HIBP (when keyed), and blockchain wallet explorer lookups work without extra HTTP libraries. The OSINT extra adds `dnspython` (Python 3.11+), `python-whois`, `ipwhois`, and `sherlock-project`.
+
+> [!NOTE]
+> **Maigret temporarily disabled (v2.9.0):** `maigret_collector` is disabled due to [CVE-2026-126190](https://github.com/advisories/GHSA-mmhr-3c5m-f64f) in its upstream SoupSieve dependency constraint. Calls return no records and log `maigret_collector_disabled` without importing Maigret or sending network requests. See [Security Update 2.9.0](../security-update-2.9.0.md).
 
 ## Run a passive enrichment
 
@@ -33,13 +36,16 @@ print(result.persisted_count)
 print(result.error_count)
 ```
 
-The executor accepts these seed types: `DomainName`, `IPv4Address`, `IPv6Address`, `ASNumber`, and `Netblock`.
+The executor accepts these seed types (`SUPPORTED_SEED_TYPES`): `DomainName`, `IPv4Address`, `IPv6Address`, `ASNumber`, `Netblock`, `EmailAddress`, `Alias`, and `CryptoWallet`.
 
 Common passive flows:
 
 - `DomainName` seeds drive DNS, WHOIS, and certificate transparency collectors.
 - `IPv4Address` and `IPv6Address` seeds drive WHOIS enrichment.
 - `ASNumber` seeds drive passive BGP prefix lookups.
+- `EmailAddress` seeds drive breach lookups (e.g. HIBP when an API key is configured).
+- `Alias` seeds drive username/account discovery collectors (e.g. Sherlock; Maigret disabled in v2.9.0).
+- `CryptoWallet` seeds drive blockchain wallet transaction enrichment.
 
 ## Dry-run or narrow scope
 

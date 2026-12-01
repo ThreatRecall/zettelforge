@@ -9,8 +9,8 @@ tags:
   - vector-search
   - graph-traversal
   - blended-retriever
-last_updated: "2026-04-09"
-version: "2.0.0"
+last_updated: "2026-12-01"
+version: "2.9.0"
 ---
 
 # Retrieval Policies Reference
@@ -197,54 +197,82 @@ Module: `zettelforge.blended_retriever`
 
 | Source | Type | Content |
 |:-------|:-----|:--------|
-| `vector_results` | `List[MemoryNote]` | Ranked notes from VectorRetriever |
-| `graph_results` | `List[ScoredResult]` | Scored notes from GraphRetriever |
-| `policy` | `Dict[str, float]` | Intent-based weight dictionary |
+| `vector_results` | `list[tuple[MemoryNote, float]]` | Notes paired with actual similarity scores from `VectorRetriever` |
+| `graph_results` | `list[ScoredResult]` | Scored notes from `GraphRetriever` |
+| `policy` | `dict[str, float]` | Intent-based weight dictionary (`vector`, `graph`) |
+| `salience_scores` | `dict[str, float] \| None` | Optional per-note salience overrides (falls back to `note.metadata.salience_score`, default `0.5`) |
+| `tier_multipliers` | `dict[str, float] \| None` | Optional tier multiplier map (defaults: `hot=1.0`, `warm=0.5`, `cold=0.1`, `frozen=0.0`) |
+| `salience_weight` | `float` | Scaling weight for `(salience - 0.5)` boost (default `0.5`, configured via `retrieval_weights.salience_weight`) |
 
-### Algorithm
+### Normalized Score Fusion (`blend()`)
 
 ```
-1. For each vector result at position i:
-     position_score = 1.0 / (1.0 + i)
-     blended_score = position_score * policy["vector"]
-     Add to scores dict: {note_id: (blended_score, note)}
+1. Filter out ineligible notes whose tier multiplier is 0.0 (e.g. memory_tier == "frozen")
+   BEFORE min-max normalization so excluded hits cannot distort active scores.
 
-2. For each graph result:
-     graph_score = result.score * policy["graph"]
-     If note_id already in scores dict:
-       scores[note_id] = (existing_score + graph_score, existing_note)
-     Else:
-       Lookup note via note_lookup(note_id)
-       If found: scores[note_id] = (graph_score, note)
+2. Min-max normalize active vector similarity scores to [0.0, 1.0]
+   (if all scores are equal, assign uniform 0.5).
 
-3. Sort all entries by blended_score descending.
+3. Min-max normalize active graph BFS scores to [0.0, 1.0].
 
-4. Return top k notes.
+4. Combine weighted signals:
+     vector_contrib = norm_vector_score * policy["vector"]
+     graph_contrib  = norm_graph_score  * policy["graph"]
+   Notes found by BOTH sources receive additive scores (both-source bonus).
+
+5. Apply RFC-008 post-fusion salience boost and tier multiplier:
+     salience_boost = (salience_score - 0.5) * salience_weight
+     final_score    = base_score * (1.0 + salience_boost) * tier_multiplier
+
+6. Sort descending by final_score and return top k notes.
 ```
 
-**Key behavior:** Notes found by both vector and graph retrieval receive additive scores from both sources. This "both-source bonus" means notes that are both semantically similar and graph-proximate rank highest.
+### Reciprocal Rank Fusion (`blend_rrf()`)
 
-### Blend Method Signature
+`BlendedRetriever.blend_rrf()` provides rank-based fusion (`1 / (rrf_k + rank)`, default `rrf_k=60`) across eligible vector and graph hits, followed by the same RFC-008 salience boost and tier multiplier pass.
+
+### Method Signatures
 
 ```python
 class BlendedRetriever:
     def blend(
         self,
-        vector_results: List[MemoryNote],
-        graph_results: List[ScoredResult],
-        policy: Dict[str, float],
-        note_lookup: Callable[[str], Optional[MemoryNote]],
+        vector_results: list[tuple],
+        graph_results: list[ScoredResult],
+        policy: dict[str, float],
+        note_lookup: Callable[[str], MemoryNote | None],
         k: int = 10,
-    ) -> List[MemoryNote]
+        salience_scores: dict[str, float] | None = None,
+        tier_multipliers: dict[str, float] | None = None,
+        salience_weight: float = 0.5,
+    ) -> list[MemoryNote]
+
+    def blend_rrf(
+        self,
+        vector_results: list[tuple],
+        graph_results: list[ScoredResult],
+        note_lookup: Callable[[str], MemoryNote | None],
+        k: int = 10,
+        rrf_k: int = 60,
+        salience_scores: dict[str, float] | None = None,
+        tier_multipliers: dict[str, float] | None = None,
+        salience_weight: float = 0.5,
+    ) -> list[MemoryNote]
 ```
 
-| Parameter | Type | Description |
-|:----------|:-----|:------------|
-| `vector_results` | `List[MemoryNote]` | Pre-ranked vector search results. |
-| `graph_results` | `List[ScoredResult]` | Graph traversal results with scores. |
-| `policy` | `Dict[str, float]` | Must contain `vector` and `graph` keys. |
-| `note_lookup` | `Callable[[str], Optional[MemoryNote]]` | Function to resolve note ID to MemoryNote. |
-| `k` | `int` | Maximum results to return. |
+---
+
+## Cross-Encoder Reranking & Fanout Guard
+
+After blending, `MemoryManager.recall()` optionally reranks top candidates using an ONNX cross-encoder (`retrieval.rerank_model`, default `Xenova/ms-marco-MiniLM-L-6-v2`):
+
+| Parameter | Config Key | Default | Description |
+|:----------|:-----------|:--------|:------------|
+| `rerank_enabled` | `retrieval.rerank_enabled` | `true` | Kill switch (`ZETTELFORGE_RERANK_ENABLED=false`) |
+| `rerank_max_candidates` | `retrieval.rerank_max_candidates` | `8` | Max blended candidates passed to cross-encoder |
+| `rerank_doc_chars` | `retrieval.rerank_doc_chars` | `256` | Max characters per candidate document passed to cross-encoder |
+| `rerank_threads` | `retrieval.rerank_threads` | `8` | ONNX intra-op thread count for cross-encoder |
+| `entity_max_fanout` | `retrieval.entity_max_fanout` | `25` | Entities mapped to more notes than this are skipped in graph/entity augmentation |
 
 ---
 
@@ -254,51 +282,48 @@ class BlendedRetriever:
 Query
   |
   v
-IntentClassifier.classify(query)
-  |
-  +--> QueryIntent + metadata
+Prompt-injection guard (AGE-127)
   |
   v
-IntentClassifier.get_traversal_policy(intent)
-  |
-  +--> policy weights dict
+IntentClassifier.classify(query) -> QueryIntent + traversal policy weights
   |
   v
 [Parallel]
-  |
   +--> VectorRetriever.retrieve(query, domain, k)
   |      cosine similarity + entity boost + link expansion
   |
   +--> GraphRetriever.retrieve_note_ids(query_entities, max_depth)
-  |      BFS from resolved entities, score = 1/(1+hops)
+         BFS from resolved entities (skipping high-fanout entities > entity_max_fanout),
+         score = 1/(1+hops)
   |
   v
-BlendedRetriever.blend(vector_results, graph_results, policy, note_lookup, k)
-  |
-  +--> Additive score merge, sort descending, top-k
+BlendedRetriever.blend(...)
+  +--> Filter frozen notes -> min-max normalize -> weighted additive fusion
+       -> RFC-008 salience boost & tier multiplier (hot/warm/cold) -> top-k
   |
   v
-Filter superseded notes (if exclude_superseded=True)
+Cross-encoder reranking (if retrieval.rerank_enabled)
+  |
+  v
+Filter superseded / expired notes (unless opted in)
   |
   v
 Increment access counts
   |
   v
-List[MemoryNote]
+list[MemoryNote]
 ```
 
 ---
 
 ## LLM Quick Reference
 
-ZettelForge's retrieval pipeline classifies query intent, then routes through parallel vector and graph retrievers before blending results with intent-specific policy weights.
+ZettelForge's retrieval pipeline validates the query against the AGE-127 prompt-injection guard, classifies query intent, and runs parallel vector and graph retrievers before blending results with intent-specific policy weights, RFC-008 salience/tier boosts, and cross-encoder reranking.
 
-**Intent classification** uses a two-tier approach: keyword matching first (counting hits against predefined keyword lists per intent). Queries with a clear keyword winner can be classified directly, including the `keyword_unambiguous` case where `best_score == 1` and no competing intent is present. LLM fallback is used for ambiguous or otherwise unresolved low-signal queries rather than for all score-1 queries. Six intent types exist: FACTUAL (entity lookup), TEMPORAL (time-based), RELATIONAL (graph traversal), CAUSAL (cause-effect), EXPLORATORY (broad context), and UNKNOWN (fallback).
+**Intent classification** uses keyword matching first, with LLM fallback for ambiguous low-signal queries. Six intent types exist: `FACTUAL`, `TEMPORAL`, `RELATIONAL`, `CAUSAL`, `EXPLORATORY`, and `UNKNOWN`.
 
-**Policy weights** control retriever contribution per intent. FACTUAL queries weight entity_index at 0.7, vector at 0.3, and graph at 0.2 with top_k=3 for precise lookups. Graph weight is non-zero for FACTUAL because many CTI factual queries require a single graph hop to answer (e.g., "What CVE does APT28 exploit?" traverses a `targets` edge). RELATIONAL and CAUSAL queries weight graph at 0.5--0.6 for relationship traversal with top_k=10. EXPLORATORY queries weight vector at 0.5 for broad semantic search. TEMPORAL queries weight the temporal channel at 0.5.
+**VectorRetriever** computes cosine similarity over 768-dim fastembed embeddings (`nomic-ai/nomic-embed-text-v1.5-Q`), applying multiplicative `entity_boost^overlap_count` (default `2.5`) and filtering below the similarity threshold (`0.15` runtime default).
 
-**VectorRetriever** computes cosine similarity between the query embedding and note embeddings (nomic-embed-text-v2-moe, 768 dims). Scores are boosted multiplicatively by `entity_boost^overlap_count` (default 2.5x per overlapping entity). Notes below the similarity threshold (0.15 runtime default) are excluded. LanceDB is preferred; in-memory cosine similarity is the fallback.
+**GraphRetriever** runs BFS from alias-resolved query entities (`score = 1/(1+hops)`, default `max_depth=2`), skipping high-fanout entities above `retrieval.entity_max_fanout` (`25`).
 
-**GraphRetriever** runs BFS from resolved query entities through the knowledge graph. Score formula: `1/(1+hops)`, so direct connections score 1.0, one-hop neighbors score 0.5, two-hop neighbors score 0.333. Max depth is configurable (default 2).
-
-**BlendedRetriever** merges both result sets. Vector results are scored by reciprocal rank (`1/(1+position)`) multiplied by the vector policy weight. Graph results use their BFS score multiplied by the graph policy weight. Notes found by both sources get additive scores, creating a "both-source bonus" that promotes notes that are both semantically similar and graph-proximate. Final results are sorted by blended score and truncated to top-k.
+**BlendedRetriever** filters out `frozen` notes (tier multiplier `0.0`) before min-max normalizing vector and graph scores to `[0, 1]`, combines signals with policy weights (both-source hits receive additive scores), and applies the RFC-008 post-fusion formula `base_score * (1 + (salience - 0.5) * salience_weight) * tier_multiplier` (`hot=1.0`, `warm=0.5`, `cold=0.1`, `frozen=0.0`). `blend_rrf()` offers rank-based RRF fusion with the same post-fusion boosts. Final candidates (up to `rerank_max_candidates=8`, truncated to `rerank_doc_chars=256`) are reordered by `Xenova/ms-marco-MiniLM-L-6-v2` when `retrieval.rerank_enabled` is true.

@@ -1,11 +1,11 @@
 ---
 title: "Enable the Neo4j graph backend"
-description: "Configure the optional open-source Neo4j knowledge-graph backend: start Neo4j with Docker, install the driver extra, select the backend by config, and run a deep relationship query."
+description: "Configure the optional open-source Neo4j knowledge-graph backend: start Neo4j with Docker, install the driver extra, select the backend by config, sync from SQLite, and run a deep relationship query."
 diataxis_type: "how-to"
 audience: "Operators who want native multi-hop traversal and shortest-path queries"
 tags: [neo4j, docker, setup, configuration, knowledge-graph, graph-database]
-last_updated: "2026-06-15"
-version: "2.7.0"
+last_updated: "2026-12-01"
+version: "2.9.0"
 ---
 
 # Enable the Neo4j path-query backend
@@ -90,13 +90,13 @@ export ZETTELFORGE_NEO4J_FALLBACK=false      # default: fail loud if unreachable
 These can also live under a `neo4j:` block in `config.yaml`; the password
 supports `${ENV_VAR}` references so it stays out of the file.
 
-### 4. Load the graph into Neo4j
+### 4. Populate Neo4j from SQLite
 
 The seam queries Neo4j; it does not dual-write to it from the hot path (that
 would put default-path recall at risk). Populate Neo4j from your canonical
-SQLite graph using the `Neo4jKnowledgeGraph` write interface, then refresh it
-when the graph changes. The benchmark loader (`benchmarks/extract_opencti_graph.py`)
-shows the pattern. A standalone sync job is tracked as a follow-up.
+SQLite graph using the standalone sync job (`python -m zettelforge.scripts.neo4j_sync`)
+described in [Populate / sync the graph](#populate-sync-the-graph) below, and
+re-run it on a schedule or whenever the graph changes.
 
 ### 5. Run a path-finding query
 

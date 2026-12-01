@@ -4,8 +4,8 @@ description: "ZettelForge's model for tracking intelligence quality and confiden
 diataxis_type: explanation
 audience: "Senior CTI Practitioner"
 tags: [confidence, epistemic, tiers, quality, intelligence-lifecycle]
-last_updated: "2026-04-09"
-version: "2.0.0"
+last_updated: "2026-12-01"
+version: "2.9.0"
 ---
 
 # Epistemic Tiers and Confidence
@@ -84,6 +84,17 @@ CTI practitioners will recognize ZettelForge's confidence model as complementary
 
 A Diamond Model analysis might state "Adversary X uses Capability Y targeting Victim Z." ZettelForge stores this as three typed relationships, each with independent confidence scores and temporal validity. The adversary-capability link might be confidence 0.9 (observed in multiple incidents), while the adversary-victim link might be confidence 0.4 (single report, unconfirmed).
 
+## Epistemic Tiers vs. RFC-008 Memory Lifecycle Tiers
+
+ZettelForge tracks two orthogonal tier fields on `MemoryNote.metadata`:
+
+| Field | Values | Meaning | Used By |
+|:------|:-------|:--------|:--------|
+| `metadata.tier` | `A`, `B`, `C` | **Epistemic authority** — how trustworthy the source is (authoritative / operational / support) | `synthesize(..., tier_filter=...)` |
+| `metadata.memory_tier` | `hot`, `warm`, `cold`, `frozen` | **Lifecycle / recency priority** (RFC-008) — driven by reinforcement count (`reinforce_note()`), access recency, and salience score | `BlendedRetriever` post-fusion tier multipliers (`hot=1.0`, `warm=0.5`, `cold=0.1`, `frozen=0.0` excluded) |
+
+An authoritative Tier **A** advisory can cool down to `cold` or `frozen` if unused for months (it is archived, never deleted), while an operational Tier **B** note about an active incident stays `hot` through repeated analyst confirmations. See [RFC-008: Memory Salience & Spacing Effects](../rfcs/RFC-008-memory-salience-spacing.md) and [Retrieval Policies](../reference/retrieval-policies.md).
+
 ## LLM Quick Reference
 
-ZettelForge uses a two-layer quality model. Epistemic tiers (A/B/C) classify intelligence by source reliability: A=authoritative (CISA, MITRE, vendor-confirmed), B=operational (threat reports, incident notes, default for remember()), C=support (LLM-extracted causal triples, unverified correlations). Confidence scores (0.0-1.0) provide continuous quality measurement on every note, entity, and TypeDB relationship — a uses relation between APT28 and Cobalt Strike might carry confidence 0.85 while a speculative attribution carries 0.3. Confidence decays on evolution: each time a note is superseded, confidence caps at 0.95 and evolution_count increments; notes with evolution_count >= 5 trigger should_flag_for_review(). The synthesize() method accepts tier_filter (default ["A", "B"]) controlling which quality tiers contribute to RAG answers — tier C is excluded by default, meaning LLM-extracted inferences don't appear in synthesis unless explicitly requested. The BlendedRetriever can weight results by confidence in addition to relevance, ensuring high-confidence direct relationships rank above low-confidence inferred ones. Configuration: default tier for new notes is B (Metadata.tier default), configurable per note. Confidence on TypeDB relations is a double attribute constrained to 0.0-1.0 in the STIX schema.
+ZettelForge uses a two-layer quality model. Epistemic tiers (`metadata.tier`: A/B/C) classify intelligence by source reliability: A=authoritative (CISA, MITRE, vendor-confirmed), B=operational (threat reports, incident notes, default for remember()), C=support (LLM-extracted causal triples, unverified correlations). Confidence scores (0.0-1.0) provide continuous quality measurement on every note, entity, and relationship — a uses relation between APT28 and Cobalt Strike might carry confidence 0.85 while a speculative attribution carries 0.3. Confidence decays on evolution: each time a note is superseded, confidence caps at 0.95 and evolution_count increments; notes with evolution_count > 5 or confidence < 0.5 trigger `should_flag_for_review()`. The `synthesize()` method accepts `tier_filter` (default `["A", "B"]`) controlling which epistemic tiers contribute to RAG answers — tier C is excluded by default. Separately, RFC-008 tracks lifecycle priority via `metadata.memory_tier` (`hot`/`warm`/`cold`/`frozen`) based on reinforcement count and access recency, applied during `BlendedRetriever` ranking.

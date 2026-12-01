@@ -1,56 +1,46 @@
 # ZettelForge Roadmap
 
-Last updated: 2026-04-25
+Last updated: 2026-12-01
 
 This document communicates what the maintainer is building, what is on hold, and what is out of scope. It is updated when priorities shift.
 
 ---
 
-## Current release: v2.6.1
+## Current release: v2.9.0
 
-Shipped: 2026-04-25. See `CHANGELOG.md` for details.
+See [CHANGELOG.md](CHANGELOG.md) for the complete release history.
 
-The v2.6 series (RFC-013 through RFC-015) delivered PII detection (Presidio), configurable content size limits, and the Web Management Interface. The v2.5 series (RFC-009 through RFC-012) delivered the enrichment pipeline v2, local LLM backends, and unified provider config.
+### Shipped in v2.7.0 – v2.9.0
+
+- **Memory Salience, Spacing Effects & Tiered Decay (RFC-008 Phases 1–5, 7)** (#225) — Von Restorff salience scoring, reinforcement counter, HOT/WARM/COLD/FROZEN lifecycle tiers, and `BlendedRetriever` ranking integration.
+- **Opt-in Neo4j path-query backend & standalone sync job** (AGE-117, AGE-121, #224) — `zettelforge[neo4j]` extra and `python -m zettelforge.scripts.neo4j_sync` for ~20x faster undirected shortest-path queries while keeping SQLite as the system of record.
+- **npm MCP server wrapper (`npx zettelforge`)** (#223) — zero-config MCP launch via npm/uvx plus automated npm publishing and MCP registry `server.json` entry.
+- **Security & dependency hardening (v2.9.0)** (#218, #192) — Python 3.11+ baseline, patched dependency floors, SHA-pinned CI actions, CodeQL fixes, and temporary Maigret disablement pending upstream SoupSieve 4.0 support.
+- **Prompt-injection guardrails & MemSAD write-time memory defense** (AGE-127 #166, SEC-011 / RFC-017) — deterministic prompt-injection guard across pipeline boundaries and write-time anomaly scoring (`audit` / `block` / `quarantine`).
+- **RFC-016 OSINT layer & live enrichers** (#163, #167, #183) — passive OSINT executor, ontology extensions, and opt-in `[osint]` collectors (DNS, WHOIS, crt.sh, BGP, HIBP, blockchain wallets, Sherlock).
+- **Detection rules & extraction enhancements** (#182, #185, #153) — typed `DetectionMeta` on `MemoryNote`, Sigma rule ID extraction (`sigma_rule`), configurable reasoning-model `max_tokens` budgets (#125), CCCS metadata hardening (#73), and `MemoryManager.flush()` bulk-ingest drain (#72).
+- **CrewAI integration, ADRs, and governance tracking** (#40, #184, #186, #190) — `pip install zettelforge[crewai]`, ADRs 0001–0004, RFC-018 Phase 0 durable enrichment ledger (#178), and GOV-007 coverage ratchet tracking (67% enforced, 80% target).
 
 ---
 
-## v2.7.0 targets (next release)
+## Next targets (post-v2.9.0)
 
-Target: 2026-05-09. Scope is frozen at the items below. Everything else defers to v2.8.0 unless marked **P0**.
+### Active priorities
 
-### Must ship (P0)
-
-- [ ] **Issue #125: Harden reasoning-model LLM budget plumbing.** Regression tests for `max_tokens` at each call site, config-overridable budgets, `thinking` tag stripping in `json_parse.py`, and a `reasoning_model: bool` auto-scaling flag. Post-#124 follow-up. (Est: 2-3 days)
-- [ ] **Issue #73: Tighten CCCS metadata regexes (SEC-6 / SEC-7).** Low hanging security hardening. (Est: 0.5 day)
-- [ ] **Issue #72: MemoryManager.remember(sync=True) dominates bulk ingest.** The YARA p95 plyara tail needs a timeout or chunked processing path. (Est: 1 day)
-
-### Nice to have (P1)
-
-- [ ] **Issue #71: Add typed DetectionMeta extension to MemoryNote.Metadata.** Paves the way for richer entity metadata downstream. (Est: 0.5 day)
-- [ ] **Issue #51: Ratchet governance coverage threshold from 67% toward 80%.** Incremental. (Est: 1 day)
+- [ ] **RFC-008 Phase 6: Web UI salience/spacing/decay settings panel.** Expose preset controls (`Cognitive Science Purist`, `Conservative`, `Minimal`, `Off`) and HOT/WARM/COLD/FROZEN health stats in `/config`.
+- [ ] **RFC-018 Phases 1+:** Continue enrichment durability, parser safety, metadata policy, and operator health improvements building on the Phase 0 SQLite job ledger.
+- [ ] **RFC-019 Threat Analyst Engine Primitives:** Implement typed engine primitives documented in [`docs/rfcs/RFC-019-threat-analyst-engine-primitives.md`](docs/rfcs/RFC-019-threat-analyst-engine-primitives.md).
+- [ ] **GOV-007 coverage ratchet:** Incrementally raise CI test coverage enforcement from 67% toward the 80% target.
+- [ ] **Re-enable Maigret collector:** Restore `maigret_collector` once upstream supports `soupsieve>=4.0` (CVE-2026-126190) and passes a clean `pip-audit` run.
 
 ### Community items (open for contribution)
 
-See the [good first issue](https://github.com/ThreatRecall/zettelforge/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) label. These are pre-scoped with acceptance criteria:
+See the [good first issue](https://github.com/ThreatRecall/zettelforge/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) label. These open issues are pre-scoped with acceptance criteria:
 
-- #47 — IPv6 address extraction
-- #46 — YARA rule reference extraction
-- #45 — Sigma rule ID extraction
-- #39 — Threat actor alias mappings for Chinese APT groups
-- #36 — Architecture decision records (ADRs)
-- #44 — Example: MISP JSON feed ingestion
-- #43 — Example: Slack bot for CTI queries
-- #41 — Example: Jupyter notebook CTI analysis workflow
-
----
-
-## Next release (v2.7.1+)
-
-Target: approximately 2026-05-23. Provisional scope; will be finalized after v2.7.0 ships.
-
-- [ ] **CrewAI tool wrapper** (#40). Integration path for CrewAI agents to use ZettelForge as a memory backend.
-- [ ] **OpenCTI sync overhaul**. Improving the bidirectional sync reliability from the initial implementation.
-- [ ] **Detection rules as first-class entities** (#feat/detection-rules-first-class branch). Sigma/YARA rules stored and searchable as knowledge graph nodes.
+- [#47](https://github.com/ThreatRecall/zettelforge/issues/47) — Add IPv6 address extraction
+- [#46](https://github.com/ThreatRecall/zettelforge/issues/46) — Add YARA rule reference extraction
+- [#43](https://github.com/ThreatRecall/zettelforge/issues/43) — Add example: Slack bot for CTI queries
+- [#39](https://github.com/ThreatRecall/zettelforge/issues/39) — Add threat actor alias mappings for Chinese APT groups
 
 ---
 
@@ -58,11 +48,10 @@ Target: approximately 2026-05-23. Provisional scope; will be finalized after v2.
 
 These are tracked but not actively scheduled:
 
-- **MCP registry publish** (feat/mcp-registry-publish branch). Publishing the MCP server to the official MCP registry.
-- **Enterprise split**. Separating the current monolithic package into community + enterprise tiers. Governance, license boundary, and packaging work. Not blocked, but deferred until community adoption justifies the overhead.
-- **TypeDB read-path hardening**. Depth routing and schema versioning for the TypeDB backend. Most users run on JSONL/SQLite; TypeDB is a small fraction of the install base.
-- **Conversational entity extractor** (stash: feature/RFC-001-conversational-entity-extractor). Interactive refinement of extracted entities by analyst chat. Requires UX thinking and a frontend update.
-- **Pydantic v3 upgrade prep** (stash: test-fix/pydantic-v3-prep). Preparing internal models for Pydantic v3 migration. Low urgency; no upstream pressure yet.
+- **Enterprise packaging split.** Further boundary refinement between the MIT community package and `zettelforge-enterprise` extensions (TypeDB STIX backend, OpenCTI bi-directional sync, multi-tenant auth).
+- **TypeDB read-path hardening.** Depth routing (RFC-003) and schema versioning for the optional TypeDB backend.
+- **Interactive conversational entity refinement.** Analyst-in-the-loop entity disambiguation in the web UI.
+- **Pydantic v3 upgrade prep.** Tracking upstream Pydantic changes with no breaking pressure yet.
 
 ---
 
@@ -70,24 +59,21 @@ These are tracked but not actively scheduled:
 
 These have been proposed or discussed and explicitly decided against:
 
-- **UI framework migration** (React, Vue, Svelte, etc.). The web GUI is a vanilla JS SPA using the ZettelForge Design System. No npm build step, no JS framework. This is intentional: the SPA must remain maintainable by a solo developer and installable with `pip install zettelforge[web]` without a separate build step. Not changing.
-- **Docker containerization**. Deferred to v2.x post-v1.0 per the tech stack decision. The in-process architecture already makes deployment trivial.
-- **Cloud-hosted memory backend**. ZettelForge is designed for local-first, air-gapped, and on-prem deployments. A cloud sync layer would compromise the security model and is not on the roadmap.
-- **LangChain / LangGraph integration as a default**. Out of scope per the CLAUDE.md rules in this repo. Community wraps are welcome (see the CrewAI issue for how integration should work).
+- **UI framework migration** (React, Vue, Svelte, etc.). The web GUI is a vanilla JS SPA using the ZettelForge Design System. No npm build step for the UI, no JS framework. This keeps `pip install zettelforge[web]` self-contained and maintainable.
+- **Cloud-hosted memory backend in the open-source core.** ZettelForge is designed for local-first, air-gapped, and on-prem deployments. Hosted SaaS lives separately at [ThreatRecall](https://threatrecall.ai).
+- **Mandatory external database servers.** SQLite + LanceDB remain the zero-config default; Neo4j (path-finding) and TypeDB (enterprise STIX ontology) stay strictly opt-in.
 
 ---
 
 ## Release cadence
 
-- **Minor releases (v2.x.0)**: roughly every 2-3 weeks, bundling feature work and hardening.
+- **Minor releases (v2.x.0)**: roughly every 2–4 weeks, bundling feature work and hardening.
 - **Patch releases (v2.x.y)**: as needed for P0 bugs, security fixes, and regressions. No pre-scheduled date.
-- **Major releases (v3.0.0+)**: not yet planned. The API is still evolving. A major version bump will come with a public deprecation notice and migration guide.
+- **Major releases (v3.0.0+)**: not yet planned. Any major version bump will come with a public deprecation notice and migration guide.
 
 ## Commitment
 
-This roadmap is a best-effort forecast, not a contract. Priorities shift based on user feedback, security findings, and the maintainer's availability (solo maintainer, GOV-006 declared).
-
-Issues tagged with a target release are actively planned. Issues without a release tag are candidates for the next roadmap refresh.
+This roadmap is a best-effort forecast, not a contract. Priorities shift based on user feedback, security findings, and maintainer availability (solo maintainer, GOV-006 declared).
 
 ---
 

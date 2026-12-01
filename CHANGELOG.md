@@ -6,27 +6,72 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [2.9.0] - Unreleased
 
+### Added
+
+- **Memory Salience, Spacing Effects & Tiered Decay** (RFC-008 Phases 1–5, 7).
+  Adds `memory_salience.py` (Von Restorff distinctiveness/signal/isolation
+  scoring), `memory_spacing.py` (diminishing-returns reinforcement and decay
+  curves), and `tiered_decay.py` (`hot`/`warm`/`cold`/`frozen` lifecycle tiers),
+  along with `MemoryManager.reinforce_note()`,
+  `MemoryManager.refresh_memory_tiers()`, `BlendedRetriever` post-fusion
+  salience/tier boosts with frozen-note filtering, SQLite persistence for the
+  new metadata fields, and `salience`, `spacing`, `decay`, and
+  `retrieval_weights` configuration sections. (#225)
+- **Opt-in Neo4j path-query backend and standalone sync job** (AGE-117,
+  AGE-121). New `pip install zettelforge[neo4j]` extra and
+  `ZETTELFORGE_NEO4J_PATHFINDING=true` seam route undirected shortest-path
+  queries (`find_shortest_path`) to Neo4j while keeping SQLite as the system of
+  record for storage and recall. Includes `python -m zettelforge.scripts.neo4j_sync`
+  (`--dry-run`, incremental upsert, `--rebuild`), `deploy/neo4j/docker-compose.yml`,
+  and [`docs/how-to/configure-neo4j.md`](docs/how-to/configure-neo4j.md). (#224)
+- **npm MCP server wrapper and publish workflow.** Adds the `zettelforge` npm
+  wrapper (`packages/npm/`) so MCP clients can launch the server directly with
+  `npx --yes zettelforge` (via `uvx --from zettelforge zettelforge-mcp` with
+  `python -m zettelforge.mcp` fallback), updates `server.json` with the npm
+  registry entry, and adds `.github/workflows/publish-npm.yml`. (#223)
+- **Typed detection metadata on memory notes.** Adds `DetectionMeta` to
+  `MemoryNote.metadata.detection` and `metadata=` support on
+  `MemoryManager.remember()`, with automatic backfill on unchanged Sigma/YARA
+  re-ingest. (#182)
+- **Sigma rule ID extraction in `EntityExtractor`.** Extracts `sigma_rule`
+  entities for both explicitly labeled references (`sigma:...` / `Sigma Rule:`
+  UUIDs) and SigmaHQ-style bare rule IDs with metadata-suffix false-positive
+  guards. (#185)
+- **Architecture Decision Records, RFC-019, and Code Quality CI.** Adds
+  ADRs 0001–0004 (`docs/adr/`) (#186), RFC-019 threat analyst engine primitives
+  (#193), and a report-only Code Quality workflow running `mypy` + `ruff` into
+  GitHub code scanning (#190).
+
 ### Security
 
 - Raise dependency minimums to patched releases of Requests, PyArrow,
   Pydantic, Jinja2, LangChain, LiteLLM, dnspython, Pillow, filelock and pytest.
-  Update the web extra to FastAPI 0.162.5.
+  Update the web extra to FastAPI 0.162.5. (#218)
 - Temporarily disable Maigret username discovery and remove its dependency.
   Maigret 0.6.6 requires SoupSieve versions affected by CVE-2026-126190;
   the collector performs no backend imports or network calls, including on
   upgraded installations that still contain Maigret. Other OSINT collectors
-  remain available.
+  remain available. (#218)
 - Refresh SHA-pinned GitHub Actions and pin the Snyk CLI. Audit the full
   development/web dependency set without fallback installs or obsolete
-  vulnerability exemptions.
+  vulnerability exemptions. (#218)
+- Fix CodeQL stack-trace-exposure and URL-sanitization findings. (#192)
+
+### Fixed
+
+- Harden OSINT WHOIS collector failure handling against transient and malformed
+  responses. (#183)
 
 ### Changed
 
 - Require Python 3.11 or newer: patched dependency releases no longer support
-  end-of-life Python 3.10. CI now includes Python 3.11, 3.12 and 3.13.
+  end-of-life Python 3.10. CI now includes Python 3.11, 3.12 and 3.13. (#218)
 - Align the package, runtime and MCP registry versions at 2.9.0. No database
   migration is required. See [upgrade notes](docs/security-update-2.9.0.md)
-  for cleaning previously installed Maigret dependencies.
+  for cleaning previously installed Maigret dependencies. (#218)
+- Track GOV-007 coverage ratchet policy (67% CI gate enforced, 80% target)
+  (#184) and repoint repository and documentation URLs to
+  `ThreatRecall/zettelforge` (#191, #222).
 
 ## [2.8.0] - 2026-06-26
 

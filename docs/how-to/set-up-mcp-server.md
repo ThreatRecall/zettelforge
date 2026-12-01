@@ -1,23 +1,25 @@
 ---
 title: "Set Up the MCP Server"
-description: "Run the ZettelForge MCP server over stdio and wire it into Claude Code for direct access to memory, recall, entity lookup, knowledge graph traversal, and RAG synthesis."
+description: "Run the ZettelForge MCP server over stdio via npx or Python and wire it into Claude Code or Claude Desktop for direct access to memory, recall, entity lookup, knowledge graph traversal, and RAG synthesis."
 diataxis_type: "how-to"
 audience: "AI agent developers, security engineers integrating ZettelForge with LLM agents"
-tags: [mcp, claude-code, model-context-protocol, integration, stdio]
-last_updated: "2026-04-27"
-version: "2.0.0"
+tags: [mcp, claude-code, claude-desktop, npx, model-context-protocol, integration, stdio]
+last_updated: "2026-12-01"
+version: "2.9.0"
 ---
 
 # Set Up the MCP Server
 
-The ZettelForge MCP server exposes the full memory system as tools through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). Any MCP-compatible AI agent — Claude Code, OpenClaw, Cline, or a custom client — can call `zettelforge_remember`, `zettelforge_recall`, and five other tools over stdio transport.
+The ZettelForge MCP server exposes the full memory system as tools through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). Any MCP-compatible AI agent — Claude Code, Claude Desktop, OpenClaw, Cline, or a custom client — can call `zettelforge_remember`, `zettelforge_recall`, and five other tools over stdio transport.
 
 ## Prerequisites
 
-- ZettelForge installed (`pip install zettelforge`)
-- Python 3.12+
-- For Claude Code: the `claude` CLI installed and authenticated
-- Embedding and LLM models available (downloaded automatically on first tool call)
+Choose either the npm wrapper (fastest) or a direct Python install:
+
+- **Option A (npm wrapper):** Node.js (`npx`) plus either **[uv](https://docs.astral.sh/uv/)** (recommended — invokes `uvx --from zettelforge zettelforge-mcp` automatically) or **Python 3.11+** with `pip install zettelforge`.
+- **Option B (direct Python):** Python **3.11+** with `pip install zettelforge`.
+- For Claude Code: the `claude` CLI installed and authenticated.
+- Embedding and LLM models available (downloaded automatically on first tool call).
 
 ## Steps
 
@@ -27,12 +29,15 @@ Run the server directly to confirm it accepts stdin and writes JSON-RPC response
 
 ```bash
 echo '{"jsonrpc":"2.0","id":0,"method":"initialize"}' | python -m zettelforge.mcp
+# or via the console entrypoint / npm wrapper:
+echo '{"jsonrpc":"2.0","id":0,"method":"initialize"}' | zettelforge-mcp
+echo '{"jsonrpc":"2.0","id":0,"method":"initialize"}' | npx --yes zettelforge
 ```
 
 Expected output (one line):
 
 ```json
-{"jsonrpc": "2.0", "id": 0, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {"listChanged": false}}, "serverInfo": {"name": "zettelforge", "version": "2.0.0"}}}
+{"jsonrpc": "2.0", "id": 0, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {"listChanged": false}}, "serverInfo": {"name": "zettelforge", "version": "2.9.0"}}}
 ```
 
 If you see this response, the server is functional.
@@ -57,9 +62,24 @@ Seven tools are returned:
 | `zettelforge_stats` | Get memory system statistics (note count, entity index, retrievals) |
 | `zettelforge_sync` | Trigger OpenCTI sync (requires enterprise package) |
 
-### 3. Wire into Claude Code
+### 3. Wire into Claude Code or Claude Desktop
 
-Create or edit `.claude.json` in your project root (or `~/.claude/.claude.json` for global access):
+#### Option A: Zero-config via `npx` (recommended)
+
+Create or edit `.claude.json` in your project root (or `~/.claude/.claude.json` / Claude Desktop MCP settings):
+
+```json
+{
+  "mcpServers": {
+    "zettelforge": {
+      "command": "npx",
+      "args": ["--yes", "zettelforge"]
+    }
+  }
+}
+```
+
+#### Option B: Direct Python module
 
 ```json
 {

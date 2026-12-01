@@ -4,13 +4,13 @@ description: "Complete inventory of all ZettelForge modules with purpose, key fu
 diataxis_type: "reference"
 audience: "Senior CTI Practitioner"
 tags: [reference, modules, inventory]
-last_updated: "2026-04-20"
-version: "2.4.0"
+last_updated: "2026-12-01"
+version: "2.9.0"
 ---
 
 # Module Inventory
 
-Complete reference of all 57 core modules in ZettelForge v2.4.0.
+Complete reference of the module layout in ZettelForge v2.9.0 (95 non-`__init__` Python modules across 112 files in `src/zettelforge/`, plus the web UI and npm MCP wrapper).
 
 ## Core API Layer
 
@@ -371,22 +371,28 @@ combined = (vector_norm * w_v) + (graph_norm * w_g)
 
 ### `mcp/` (directory)
 **Files:**
-- `server.py` — MCP server implementation
-- `__init__.py`
+- `server.py` — MCP stdio JSON-RPC 2.0 server implementation
+- `__main__.py` — `python -m zettelforge.mcp` entrypoint
+- `__init__.py` — Exports `TOOLS`, `run_stdio`
 
-**Tools:**
+**npm Wrapper (`packages/npm/`):**
+- `bin/cli.mjs` — Launches `uvx --from zettelforge zettelforge-mcp` with `python -m zettelforge.mcp` fallback (`npx --yes zettelforge`)
+
+**Tools (7):**
 - `zettelforge_remember`
 - `zettelforge_recall`
 - `zettelforge_synthesize`
 - `zettelforge_entity`
 - `zettelforge_graph`
 - `zettelforge_stats`
+- `zettelforge_sync` (enterprise extension)
 
 ## Integration Layer
 
 ### `integrations/` (directory)
 **Files:**
-- `langchain_retriever.py` — LangChain integration
+- `langchain_retriever.py` — LangChain retriever (`pip install zettelforge[langchain]`)
+- `crewai.py` — CrewAI `BaseTool` subclasses (`ZettelForgeRecallTool`, `ZettelForgeRememberTool`, `ZettelForgeSynthesizeTool`; `pip install zettelforge[crewai]`)
 - `__init__.py`
 
 ## Web Frontend Layer
@@ -400,7 +406,7 @@ combined = (vector_norm * w_v) + (graph_norm * w_g)
 
 **Authentication:** API key via `X-API-Key` header or `Authorization: Bearer`, with loopback allowlist for local-only deployments.
 
-### `web/ui/` (23 files)
+### `web/ui/`
 
 **Purpose:** Vanilla JS single-page application (no React, no npm, no build step).
 
@@ -422,63 +428,88 @@ combined = (vector_norm * w_v) + (graph_norm * w_g)
 - `ingest.js` — Manual/bulk ingestion with file upload
 - `entities.js` — Paginated entity browser with filters and sort
 - `history.js` — Session activity timeline with re-run and export
-- `configuration.js` — Feature flag toggles + YAML editor
+- `configuration.js` — Grouped settings form with enum dropdowns + YAML editor
 
-**Design System:** `colors_and_type.css` (286 lines of CSS custom properties), `fonts/Neuropol.otf`, SVG logo marks from the ZettelForge Design System archive.
+## Memory Lifecycle, Defenses, Graph Seam & OSINT (v2.5 – v2.9)
+
+### `memory_salience.py`, `memory_spacing.py`, `tiered_decay.py` (RFC-008)
+**Purpose:** Von Restorff salience scoring (`compute_salience_score`), spacing-effect reinforcement (`reinforce`, `memory_strength`), and `hot`/`warm`/`cold`/`frozen` lifecycle tier computation (`compute_tier`, `tier_distribution`).
+
+### `neo4j_knowledge_graph.py` & `scripts/neo4j_sync.py`
+**Purpose:** Opt-in Neo4j path-query seam (`pip install zettelforge[neo4j]`) for `find_shortest_path()` and standalone one-way SQLite → Neo4j mirror job (`--dry-run`, incremental upsert, `--rebuild`).
+
+### `enrichment_ledger.py` (RFC-018 Phase 0)
+**Purpose:** Durable SQLite enrichment job-metadata ledger tracking queued, in-flight, completed, and failed background jobs.
+
+### `prompt_injection_guard.py` (AGE-127)
+**Purpose:** Deterministic fail-closed prompt-injection and retrieval-poisoning guard wired into remember, recall, synthesis, extraction, and LLM prompt builders.
+
+### `memory_defense.py` (SEC-011 / MemSAD)
+**Purpose:** `MemoryAnomalyGate` write-time anomaly detection combining embedding similarity against domain calibration notes and character n-gram Jensen-Shannon divergence (`audit` / `block` / `quarantine`).
+
+### `pii_validator.py` (RFC-013)
+**Purpose:** Optional Microsoft Presidio PII scanning/redaction/blocking (`pip install zettelforge[pii]`) with a CTI indicator allowlist (`IP_ADDRESS`, `URL`, `DOMAIN_NAME`).
+
+### `lance_maintenance.py` & `scripts/compact_lance.py`
+**Purpose:** Background LanceDB version-pruning daemon and CLI compaction helper.
+
+### `telemetry.py` & `scripts/telemetry_*.py` (RFC-007)
+**Purpose:** Operational telemetry event collector, aggregator, and dashboard utilities.
+
+### `llm_providers/litellm_provider.py` (RFC-012)
+**Purpose:** Unified LiteLLM routing to 100+ cloud LLM providers (`pip install zettelforge[litellm]`).
+
+### `osint/` (RFC-016)
+**Purpose:** Opt-in passive/live OSINT enrichment layer (`pip install zettelforge[osint]`):
+- `executor.py`, `entity_resolver.py`, `ontology.py`, `investigation.py`, `transform_registry.py`
+- `collectors/infrastructure/` (`dns`, `whois`, `cert`, `bgp`, `port_scanner`)
+- `collectors/breach/` (`hibp`, `breach_directory`)
+- `collectors/financial/` (`wallet_collector`)
+- `collectors/people/` (`holehe`, `hunter`, `namechk`, `maigret` — temporarily disabled in v2.9.0)
+- `collectors/social/` & `collectors/tech/`
 
 ## Other Modules
 
-### `consolidation.py` (18K lines)
-**Purpose:** Memory consolidation.
-
-**Key Class:** `ConsolidationMiddleware`
+### `consolidation.py`
+**Purpose:** Memory consolidation (`ConsolidationMiddleware`).
 
 ### `governance_validator.py`
-**Purpose:** Data governance validation.
-
-**Key Class:** `GovernanceValidator`
-
-**Checks:**
-- Content length
-- TLP markings
-- Retention policies
+**Purpose:** Data governance validation (`GovernanceValidator`) enforcing content limits, TLP markings, PII checks, prompt-injection guard, and retention policies.
 
 ### `edition.py`
-**Purpose:** Edition detection (community vs enterprise).
-
-**Key Functions:**
-- `is_community()`
-- `is_enterprise()`
-- `edition_name()`
+**Purpose:** Edition detection (`is_community()`, `is_enterprise()`, `edition_name()`).
 
 ### `demo.py`
 **Purpose:** Interactive demonstration.
 
 ### `extensions.py`
-**Purpose:** Extension loading.
+**Purpose:** Optional extension package discovery (`zettelforge-enterprise`).
 
 ### `backend_factory.py`
-**Purpose:** Storage backend factory.
-
-**Key Function:** `get_storage_backend()`
+**Purpose:** Storage backend factory (`get_storage_backend()`).
 
 ## Module Dependency Graph
 
 ```
 memory_manager
 ├── storage_backend
-│   └── sqlite_backend
+│   └── sqlite_backend (+ enrichment_ledger)
+├── governance_validator
+│   ├── prompt_injection_guard
+│   ├── pii_validator
+│   └── memory_defense
+├── memory_salience / memory_spacing / tiered_decay
 ├── vector_retriever
 │   ├── vector_memory
 │   └── entity_indexer
 ├── graph_retriever
-│   └── knowledge_graph
+│   └── knowledge_graph (+ optional neo4j_knowledge_graph path seam)
 ├── blended_retriever
 │   ├── vector_retriever
 │   └── graph_retriever
 ├── synthesis_generator
 │   ├── vector_retriever
-│   └── llm_client
+│   └── llm_client (+ llm_providers: ollama, local, litellm, mock)
 ├── entity_indexer
 │   └── note_schema
 ├── note_constructor
@@ -490,11 +521,9 @@ memory_manager
 
 | Category | Count |
 |----------|-------|
-| Core modules | 57 |
-| Test files | 44 |
-| Detection rule modules | 12 |
-| LLM provider modules | 5 |
+| Python files in `src/zettelforge/` | 112 (95 non-`__init__` modules) |
+| Test files (`tests/**/test_*.py`) | 77 |
+| Subpackages | 8 (`detection`, `integrations`, `llm_providers`, `mcp`, `osint`, `scripts`, `sigma`, `yara`) |
+| LLM provider modules | 6 (`base`, `local`, `ollama`, `litellm`, `mock`, `registry`) |
 | Web UI views | 8 |
 | Web UI components | 6 |
-| Most lines | memory_manager.py (52K) |
-| Most imported | log.py (19 imports) |

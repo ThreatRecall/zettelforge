@@ -4,8 +4,8 @@ description: "Get started with ZettelForge in 5 minutes. Install via pip, store 
 diataxis_type: "tutorial"
 audience: "L1/L2 SOC Analyst"
 tags: [tutorial, quickstart, getting-started]
-last_updated: "2026-04-16"
-version: "2.2.0"
+last_updated: "2026-12-01"
+version: "2.9.0"
 ---
 
 # Quickstart: Your First Memory
@@ -20,42 +20,39 @@ version: "2.2.0"
 
 **Prerequisites**:
 
-- [ ] [Python 3.10+](https://www.python.org/downloads/) installed
+- [ ] [Python 3.11+](https://www.python.org/downloads/) installed
 
 ---
 
-## Step 1: Clone the Repository
+## Step 1: Install ZettelForge
+
+Install directly from PyPI (recommended):
+
+```bash
+pip install zettelforge
+```
+
+Or clone the repository for an editable install:
 
 ```bash
 git clone https://github.com/ThreatRecall/zettelforge.git
 cd zettelforge
-```
-
-You should see:
-
-```
-Cloning into 'zettelforge'...
-```
-
-## Step 2: Install ZettelForge
-
-```bash
 pip install -e .
 ```
 
 Expected output (last lines):
 
 ```
-Successfully installed zettelforge-2.0.0
+Successfully installed zettelforge-2.9.0
 ```
 
 > [!NOTE]
-> If you see permission errors, use `pip install --user -e .` or activate a virtual environment first with `python -m venv venv && source venv/bin/activate`.
+> Use a virtual environment (`python3.11 -m venv .venv && source .venv/bin/activate`) to keep dependencies isolated.
 
-## Step 3: Store Your First Memories
+## Step 2: Store Your First Memories
 
 > [!NOTE]
-> ZettelForge runs embeddings and LLM inference in-process by default. The embedding model (~130 MB) and LLM (~2.0 GB) download automatically on first use. No Ollama setup is required. If you prefer Ollama or a cloud provider, see the options below.
+> ZettelForge runs embeddings in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, ~130 MB ONNX model downloaded automatically on first use) and stores notes and the knowledge graph in SQLite + LanceDB with zero external servers. For `synthesize()` and background LLM NER, run Ollama locally (`ollama pull qwen3.5:9b && ollama serve`) or install an optional LLM extra (`zettelforge[local]`, `zettelforge[local-onnx]`, or `zettelforge[litellm]`).
 
 Open a Python shell or create a file called `quickstart.py`. Paste the following code and run it.
 
@@ -107,7 +104,7 @@ Note 3: note_i9j0k1l2 — created
 > [!NOTE]
 > Your note IDs will differ. The `created` status confirms each note was stored, entity-indexed, and added to the knowledge graph.
 
-## Step 5: Recall by Query
+## Step 3: Recall by Query
 
 ```python
 results = mm.recall("What tools does APT28 use?", domain="cti", k=5)
@@ -125,7 +122,7 @@ Expected output:
 
 The Cobalt Strike note appears first because graph retrieval prioritizes directly related entities.
 
-## Step 6: Recall by Actor Name
+## Step 4: Recall by Actor Name
 
 ```python
 lazarus_notes = mm.recall_actor("Lazarus Group", k=5)
@@ -142,7 +139,7 @@ Expected output:
 
 Alias resolution means "Lazarus Group" and "Hidden Cobra" return the same results.
 
-## Step 7: Synthesize an Answer
+## Step 5: Synthesize an Answer
 
 ```python
 result = mm.synthesize(
@@ -177,7 +174,7 @@ You now have a working ZettelForge instance with:
 
 - **3 stored notes** about APT28 and Lazarus Group activity
 - **Entity index entries** for actors (APT28, Lazarus), tools (X-Agent, Cobalt Strike), CVEs (CVE-2025-21298), and campaigns (Operation DreamJob)
-- **Knowledge graph edges** linking actors to tools, CVEs, and campaigns in TypeDB
+- **Knowledge graph edges** linking actors to tools, CVEs, and campaigns in SQLite
 - **Alias resolution** so "Fancy Bear" and "APT28" resolve to the same canonical entity
 
 ## Next Steps
@@ -190,14 +187,14 @@ You now have a working ZettelForge instance with:
 
 ## LLM Quick Reference
 
-This tutorial demonstrated the core ZettelForge (v2.5.0) workflow: `remember()` stores text as a MemoryNote, runs entity extraction (actors, tools, CVEs, campaigns), resolves aliases (e.g. "Fancy Bear" to canonical "apt28" using 36 seeded alias mappings), writes to LanceDB (768-dim nomic-embed-text-v1.5-Q vectors, IVF_PQ index) and TypeDB (STIX 2.1 entities and relations), checks for note supersession, and extracts causal triples for graph edges. `recall(query)` classifies intent (factual/temporal/relational/causal/exploratory) via IntentClassifier, then BlendedRetriever merges vector similarity from LanceDB with graph BFS from TypeDB using policy-weighted scores. `recall_actor(name)` (also `recall_cve(id)`, `recall_tool(name)`) performs direct entity-index lookup bypassing vector search. `synthesize(query, format)` retrieves notes and produces an LLM answer in one of four formats: direct_answer, synthesized_brief, timeline_analysis, relationship_map.
+This tutorial demonstrated the core ZettelForge (v2.9.0) workflow: `remember()` stores text as a `MemoryNote`, runs governance and prompt-injection/MemSAD checks, extracts entities (20 types including actors, tools, CVEs, campaigns, and Sigma rule IDs), resolves aliases (e.g. "Fancy Bear" to canonical "apt28" using 36 seeded alias mappings), computes Von Restorff salience, writes to SQLite + LanceDB (768-dim `nomic-ai/nomic-embed-text-v1.5-Q` vectors), checks for note supersession, and schedules background causal triple extraction and LLM NER. `recall(query)` classifies intent (`FACTUAL`/`TEMPORAL`/`RELATIONAL`/`CAUSAL`/`EXPLORATORY`) via `IntentClassifier`, then `BlendedRetriever` merges normalized vector similarity from LanceDB with graph BFS using policy weights, RFC-008 salience/tier multipliers, and cross-encoder reranking. `recall_actor(name)` (also `recall_cve(id)`, `recall_tool(name)`, `recall_technique(id)`) performs direct entity-index lookup bypassing vector search. `synthesize(query, format)` retrieves notes and produces an LLM answer in one of four formats: `direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`.
 
-**Installation options:** Core install is `pip install -e .` from the repo root. Optional extras add LLM provider backends: `pip install zettelforge[local]` for in-process GGUF (llama-cpp-python), `pip install zettelforge[local-onnx]` for in-process ONNX (onnxruntime-genai), `pip install zettelforge[litellm]` for LiteLLM routing to 100+ cloud providers (OpenAI, Anthropic, Google, Groq, etc.).
+**Installation options:** Core install is `pip install zettelforge` (requires Python 3.11+). Optional extras add LLM providers and integrations: `pip install zettelforge[local]` for in-process GGUF (`llama-cpp-python`), `pip install zettelforge[local-onnx]` for in-process ONNX (`onnxruntime-genai`), `pip install zettelforge[litellm]` for 100+ cloud providers, `pip install zettelforge[neo4j]` for opt-in Neo4j shortest-path queries, `pip install zettelforge[web]` for the Web UI, and `pip install zettelforge[osint]` for OSINT collectors.
 
 **Provider configuration** via `config.yaml` `llm:` section:
-- `provider: local` + `local_backend: llama-cpp-python` -- fully offline GGUF inference (default for new offline installs)
+- `provider: ollama` -- requires running `ollama serve` at `http://localhost:11434` (default)
+- `provider: local` + `local_backend: llama-cpp-python` -- fully offline GGUF inference
 - `provider: local` + `local_backend: onnxruntime-genai` -- ONNX models with AMD ROCm / Intel OpenVINO / Apple CoreML
-- `provider: ollama` -- requires running `ollama serve` at `http://localhost:11434` (default for new installs)
-- `provider: litellm` -- set `model: gpt-4o` (or any LiteLLM model name) and API key; routes to correct provider automatically
+- `provider: litellm` -- set `model: gpt-4o` (or any LiteLLM model name) and API key; routes to the provider automatically
 
-Prerequisites are Python 3.10+ and Docker (for TypeDB 3.x on port 1729). Embeddings run in-process via fastembed (nomic-embed-text-v1.5-Q, 768-dim). Models download automatically on first use. Ollama is optional as a fallback provider. TypeDB starts via `docker compose -f docker/docker-compose.yml up -d`. The MemoryManager constructor accepts optional `jsonl_path` and `lance_path` arguments; defaults store data in `~/.amem`. Governance policies (GOV-003, GOV-007, GOV-011, GOV-012) are enforced automatically on every `remember()` and `synthesize()` call.
+Prerequisites are Python 3.11+ (no Docker required for community SQLite + LanceDB; Docker is optional for Neo4j path-finding or enterprise TypeDB 3.x). Embeddings run in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768-dim). Default storage lives in `~/.amem` (override with `AMEM_DATA_DIR`). Governance policies (GOV-003, GOV-007, GOV-011, GOV-012, AGE-127) are enforced automatically.
