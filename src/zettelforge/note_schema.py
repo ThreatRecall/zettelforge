@@ -81,6 +81,13 @@ class DetectionMeta:
     fields: list[str] = dataclass_field(default_factory=list)
 
 
+class Tier(str):
+    HOT = "hot"
+    WARM = "warm"
+    COLD = "cold"
+    FROZEN = "frozen"
+
+
 class Metadata(BaseModel):
     """Note lifecycle and access metadata"""
 
@@ -98,6 +105,18 @@ class Metadata(BaseModel):
     stix_confidence: int = -1  # STIX confidence 0-100, -1 = unset
     vuln: VulnerabilityMeta | None = None  # Populated for CVE notes during OpenCTI sync
     detection: DetectionMeta | None = None  # Structured detection-rule metadata
+
+    # ── RFC-008: Memory Salience & Spacing Effect ──────────────────────────
+    # Salience (Von Restorff): how distinctive and high-signal this note is
+    salience_score: float = 0.5  # 0.0–1.0, default neutral
+    salience_breakdown: dict = Field(
+        default_factory=dict
+    )  # {distinctiveness, signal_weight, isolation}
+    last_salience_update: str | None = None  # ISO 8601, recomputed on entity update + weekly batch
+
+    # Spacing (Reinforcement): confirmed retrievals strengthen memory
+    reinforcement_counter: int = 0  # Times analyst confirmed retrieval was useful
+    memory_tier: str = Tier.WARM  # hot | warm | cold | frozen; drives retrieval priority
 
 
 class MemoryNote(BaseModel):

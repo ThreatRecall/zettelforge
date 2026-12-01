@@ -860,18 +860,34 @@ class MemoryManager:
         _graph_latency_ms = (time.perf_counter() - _graph_start) * 1000
 
         blender = BlendedRetriever()
+        rw_cfg = get_config().retrieval_weights
+        tier_multipliers = {
+            "hot": rw_cfg.tier_hot_multiplier,
+            "warm": rw_cfg.tier_warm_multiplier,
+            "cold": rw_cfg.tier_cold_multiplier,
+            "frozen": rw_cfg.tier_frozen_multiplier,
+        }
+        salience_scores = {n.id: n.metadata.salience_score for n, _ in vector_scored}
         results = blender.blend(
             vector_results=vector_scored,
             graph_results=graph_results,
             policy=policy,
             note_lookup=lambda nid: self.store.get_note_by_id(nid),
             k=k,
+            salience_scores=salience_scores,
+            tier_multipliers=tier_multipliers,
+            salience_weight=rw_cfg.salience_weight,
         )
 
-        # Fallback: if blending produced fewer results than vector alone, use
-        # the bare-note projection of the scored list.
-        if len(results) < len(vector_scored):
-            results = [note for note, _ in vector_scored[:k]]
+        # Fallback: if blending produced fewer results than eligible (non-excluded)
+        # vector candidates, use the bare-note projection of eligible vector results.
+        eligible_vector = [
+            note
+            for note, _ in vector_scored
+            if tier_multipliers.get(note.metadata.memory_tier or "warm", 0.5) != 0.0
+        ]
+        if len(results) < len(eligible_vector):
+            results = eligible_vector[:k]
 
         # Causal retrieval boost: traverse causal edges when intent is CAUSAL
         if intent.value == "causal":

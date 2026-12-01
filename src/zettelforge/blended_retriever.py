@@ -35,6 +35,45 @@ def _normalize_scores(scored_list: list[tuple]) -> list[tuple]:
     return [(note, (s - min_s) / (max_s - min_s)) for note, s in scored_list]
 
 
+DEFAULT_SALIENCE_WEIGHT = 0.5
+DEFAULT_TIER_MULTIPLIERS: dict[str, float] = {
+    "hot": 1.0,
+    "warm": 0.5,
+    "cold": 0.1,
+    "frozen": 0.0,
+}
+
+
+def _apply_salience_and_tier_boosts(
+    scores: dict[str, tuple],
+    salience_scores: dict[str, float] | None = None,
+    tier_multipliers: dict[str, float] | None = None,
+    salience_weight: float = DEFAULT_SALIENCE_WEIGHT,
+) -> list[tuple[float, MemoryNote]]:
+    """Apply RFC-008 Phase 3 salience boost and memory-tier multiplier post-fusion.
+
+    Excludes notes whose tier multiplier is 0.0 (e.g. ``frozen``).
+    """
+    active_multipliers = (
+        tier_multipliers if tier_multipliers is not None else DEFAULT_TIER_MULTIPLIERS
+    )
+    active_salience = salience_scores if salience_scores is not None else {}
+
+    final_scored: list[tuple[float, MemoryNote]] = []
+    for note_id, (base_score, note) in scores.items():
+        tier = getattr(note.metadata, "memory_tier", None) or "warm"
+        tier_mult = active_multipliers.get(tier, 0.5)
+        if tier_mult == 0.0:
+            continue
+
+        salience = active_salience.get(note_id, getattr(note.metadata, "salience_score", 0.5))
+        salience_boost = (salience - 0.5) * salience_weight
+        final_score = base_score * (1.0 + salience_boost) * tier_mult
+        final_scored.append((final_score, note))
+
+    return sorted(final_scored, key=lambda x: x[0], reverse=True)
+
+
 class BlendedRetriever:
     """Blend vector and graph retrieval results using normalized score fusion."""
 
@@ -45,6 +84,9 @@ class BlendedRetriever:
         policy: dict[str, float],
         note_lookup: Callable[[str], MemoryNote | None],
         k: int = 10,
+        salience_scores: dict[str, float] | None = None,
+        tier_multipliers: dict[str, float] | None = None,
+        salience_weight: float = DEFAULT_SALIENCE_WEIGHT,
     ) -> list[MemoryNote]:
         """
         Blend vector and graph results with normalized score fusion.
@@ -54,13 +96,24 @@ class BlendedRetriever:
         2. Normalize graph scores to [0,1] via min-max
         3. Combine with policy weights
         4. Notes found by BOTH sources get additive score bonus
-        5. Sort by combined score, return top-k
+        5. Apply RFC-008 salience boost and tier multiplier (excluding FROZEN notes)
+        6. Sort by combined score, return top-k
         """
         vector_weight = policy.get("vector", 0.5)
         graph_weight = policy.get("graph", 0.5)
 
-        # Normalize vector scores
-        norm_vector = _normalize_scores(vector_results)
+        active_multipliers = (
+            tier_multipliers if tier_multipliers is not None else DEFAULT_TIER_MULTIPLIERS
+        )
+        active_vector = [
+            (note, score)
+            for note, score in vector_results
+            if active_multipliers.get(getattr(note.metadata, "memory_tier", None) or "warm", 0.5)
+            != 0.0
+        ]
+
+        # Normalize vector scores (active candidates only)
+        norm_vector = _normalize_scores(active_vector)
 
         # Normalize graph scores
         graph_scored = [(gr.note_id, gr.score) for gr in graph_results]
@@ -86,7 +139,12 @@ class BlendedRetriever:
                 if note:
                     scores[note_id] = (graph_score, note)
 
-        ranked = sorted(scores.values(), key=lambda x: x[0], reverse=True)
+        ranked = _apply_salience_and_tier_boosts(
+            scores,
+            salience_scores=salience_scores,
+            tier_multipliers=tier_multipliers,
+            salience_weight=salience_weight,
+        )
         return [note for _, note in ranked[:k]]
 
     def blend_rrf(
@@ -96,14 +154,16 @@ class BlendedRetriever:
         note_lookup: Callable[[str], MemoryNote | None],
         k: int = 10,
         rrf_k: int = 60,
+        salience_scores: dict[str, float] | None = None,
+        tier_multipliers: dict[str, float] | None = None,
+        salience_weight: float = DEFAULT_SALIENCE_WEIGHT,
     ) -> list[MemoryNote]:
         """
         Reciprocal Rank Fusion (RRF) — rank-based fusion that is robust
         to score scale differences.
 
         RRF score = sum(1 / (k + rank)) across all signals.
-        This is the standard fusion method used in production retrieval
-        systems (Elastic, Vespa, etc.).
+        Salience and tier boosts are applied post-fusion as in blend().
         """
         scores: dict[str, tuple] = {}
 
@@ -124,5 +184,10 @@ class BlendedRetriever:
                 if note:
                     scores[gr.note_id] = (rrf_score, note)
 
-        ranked = sorted(scores.values(), key=lambda x: x[0], reverse=True)
+        ranked = _apply_salience_and_tier_boosts(
+            scores,
+            salience_scores=salience_scores,
+            tier_multipliers=tier_multipliers,
+            salience_weight=salience_weight,
+        )
         return [note for _, note in ranked[:k]]
