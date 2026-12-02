@@ -16,7 +16,7 @@ Reference: rfc/rfc-008-memory-salience-spacing-FULL-SPEC.md
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 
 from zettelforge.note_schema import MemoryNote, Tier
@@ -59,6 +59,27 @@ class DecayConfig:
     tier_update_schedule: str = "0 3 * * *"  # Daily 3am cron
 
 
+# ── Durable CTI protection predicate ─────────────────────────────────────────
+
+
+def is_protected_cti_note(note: MemoryNote) -> bool:
+    """Return True for authoritative or durable CTI notes that must cap at COLD.
+
+    Authoritative intelligence (epistemic tier A), durable CTI knowledge
+    (``persistence_semantics == "knowledge"``), CISA KEV vulnerabilities, and
+    ingested Sigma/YARA detection rules remain retrievable at COLD (10% weight)
+    rather than auto-freezing to FROZEN (excluded) after 90 days of inactivity.
+    """
+    meta = note.metadata
+    if (meta.tier or "").upper() == "A":
+        return True
+    if (meta.persistence_semantics or "").lower() == "knowledge":
+        return True
+    if meta.vuln is not None and meta.vuln.cisa_kev:
+        return True
+    return meta.detection is not None
+
+
 # ── Tier computation ─────────────────────────────────────────────────────────
 
 
@@ -66,8 +87,9 @@ def compute_tier(note: MemoryNote, config: DecayConfig) -> MemoryTier:
     """
     Derive the current memory tier for a note.
 
-    Priority order: FROZEN > HOT > WARM > COLD
-    A note is FROZEN if it exceeds age threshold OR has low relevance.
+    Priority order: FROZEN (or COLD if protected CTI) > HOT > WARM > COLD.
+    A note freezes if it exceeds the age threshold OR falls below the relevance
+    threshold, except protected durable CTI notes which cap at COLD.
     A note is HOT if it has enough confirmations AND is recent.
     """
     if not config.enabled:
@@ -77,11 +99,9 @@ def compute_tier(note: MemoryNote, config: DecayConfig) -> MemoryTier:
     counter = note.metadata.reinforcement_counter
     salience = note.metadata.salience_score
 
-    # Frozen check: age OR relevance
-    if age_days > config.frozen_threshold_days:
-        return MemoryTier.FROZEN
-    if salience < config.relevance_freeze_threshold:
-        return MemoryTier.FROZEN
+    # Frozen check: age OR relevance (capped at COLD for protected CTI notes)
+    if age_days > config.frozen_threshold_days or salience < config.relevance_freeze_threshold:
+        return MemoryTier.COLD if is_protected_cti_note(note) else MemoryTier.FROZEN
 
     # HOT: enough confirmations AND still recent
     if counter >= config.hot_threshold and age_days < config.hot_max_age_days:
@@ -149,12 +169,20 @@ def tier_distribution(notes: list[MemoryNote]) -> dict[str, int]:
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
+def _parse_utc_naive(timestamp: str) -> datetime:
+    """Parse an ISO 8601 timestamp (naive UTC or timezone-aware) into naive UTC."""
+    dt = datetime.fromisoformat(timestamp)
+    if dt.tzinfo is not None:
+        return dt.astimezone(UTC).replace(tzinfo=None)
+    return dt
+
+
 def _note_age_days(note: MemoryNote) -> float:
-    """Compute note age in days from last_accessed or created_at."""
+    """Compute note age in days from last_accessed or created_at (UTC-normalized)."""
     anchor = note.metadata.last_accessed or note.created_at
     try:
-        dt = datetime.fromisoformat(anchor)
-        age = datetime.utcnow() - dt
-        return age.total_seconds() / 86400.0
+        dt = _parse_utc_naive(anchor)
+        now = datetime.now(UTC).replace(tzinfo=None)
+        return max(0.0, (now - dt).total_seconds() / 86400.0)
     except (ValueError, TypeError):
         return 0.0

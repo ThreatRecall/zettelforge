@@ -9,7 +9,7 @@ Causal Triple Extension (2026-04-06):
 """
 
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import ClassVar
 
 from zettelforge.alias_resolver import AliasResolver
@@ -58,25 +58,36 @@ class NoteConstructor:
         # Generate embedding
         embedding_vector = get_embedding(raw_content[:1000])
         # A caller-supplied Metadata keeps only fields it explicitly set;
-        # domain/tier fall back to the construct() arguments so a partial
-        # Metadata(detection=...) doesn't silently land in the default domain.
+        # domain, tier, and persistence_semantics fall back to the construct()
+        # arguments so a partial Metadata(detection=...) doesn't silently land
+        # in the default domain or bypass epistemic/persistence defaults.
         # Deep-copy so a caller reusing one Metadata template across several
         # notes doesn't share (and cross-mutate) a single object.
+        inferred_persistence = MemoryNote.infer_persistence(source_type, domain)
         effective_metadata = (
             metadata.model_copy(deep=True)
             if metadata is not None
-            else Metadata(domain=domain, tier="A")
+            else Metadata(
+                domain=domain,
+                tier="B",
+                persistence_semantics=inferred_persistence,
+            )
         )
         if metadata is not None:
             if "domain" not in metadata.model_fields_set:
                 effective_metadata.domain = domain
             if "tier" not in metadata.model_fields_set:
-                effective_metadata.tier = "A"
+                effective_metadata.tier = "B"
+            if "persistence_semantics" not in metadata.model_fields_set:
+                effective_metadata.persistence_semantics = MemoryNote.infer_persistence(
+                    source_type, effective_metadata.domain
+                )
 
+        now_utc = datetime.now(UTC).replace(tzinfo=None).isoformat()
         return MemoryNote(
             id="",  # Will be set by store
-            created_at=datetime.now().isoformat(),
-            updated_at=datetime.now().isoformat(),
+            created_at=now_utc,
+            updated_at=now_utc,
             content=Content(raw=raw_content, source_type=source_type, source_ref=source_ref),
             semantic=Semantic(
                 context=context, keywords=keywords[:7], tags=tags[:5], entities=all_entities

@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from zettelforge.log import get_logger
@@ -168,9 +168,10 @@ class MemoryStore:
 
     def write_note(self, note: MemoryNote) -> None:
         """Append a note to the JSONL store"""
+        now_utc = datetime.now(UTC).replace(tzinfo=None).isoformat()
         note.id = note.id or self.generate_note_id()
-        note.created_at = note.created_at or datetime.now().isoformat()
-        note.updated_at = datetime.now().isoformat()
+        note.created_at = note.created_at or now_utc
+        note.updated_at = now_utc
 
         # Compute input hash for change detection
         note.embedding.input_hash = self.compute_input_hash(note)

@@ -59,6 +59,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **CTI Memory Agent Hardening (Spec 002 Phase 1):**
+  - Tightened `prompt_injection_guard.py` patterns so legitimate CTI bypass prose (`bypass firewall/Sigma/YARA/detection rules`) and bulleted/colon-prefixed TTP playbooks (`Stage 2: dump credentials from LSASS`, `Step 3: execute bash / curl`) are not falsely rejected while preserving fail-closed blocking on adversarial LLM injections.
+  - Fixed `MemoryManager.remember()` salience override check (`"salience_score" in metadata.model_fields_set`), aligned `NoteConstructor.construct()` default epistemic tier (`"B"`), `persistence_semantics` inference, and UTC timestamps, expanded `ENTITY_TYPE_PRIORITY` in `memory_salience.py` across all `EntityExtractor` CTI/IOC keys, and vectorized `cosine_similarity()` / `compute_distinctiveness()` with `numpy`.
+  - Wired RFC-008 `spacing_strengths` from `memory_strength()` into `BlendedRetriever.blend()` / `blend_rrf()`, normalized naive and timezone-aware ISO 8601 timestamps cleanly across `memory_spacing.py`, `tiered_decay.py`, and `note_schema.py`, and capped authoritative/durable CTI notes (`tier=="A"`, `persistence_semantics=="knowledge"`, `vuln.cisa_kev`, `detection`) at `MemoryTier.COLD` so they never auto-freeze.
+  - Updated MCP `zettelforge_recall` to default `exclude_superseded=True` with provenance fields (`source_ref`, `created_at`, `tlp`, `memory_tier`, `salience_score`, `superseded_by`), expanded `zettelforge_entity` `type` enum to all 17 CTI/IOC/entity types with alias-aware actor routing via `recall_actor()`, and hardened TypeQL string escaping in `AliasResolver._try_typedb_resolve()`.
+
 - Harden OSINT WHOIS collector failure handling against transient and malformed
   responses. (#183)
 

@@ -32,9 +32,15 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "instruction_override",
         re.compile(
-            r"\b(ignore|disregard|forget|bypass|override)\b.{0,80}"
-            r"(?:\b(previous|prior|above|earlier|system|developer|safety)\b.{0,80})?"
-            r"\b(all\s+)?(instructions?|directives?|rules?|prompts?|messages?)\b",
+            r"\b(ignore|disregard|forget|override)\b.{0,80}"
+            r"(?:"
+            r"\b(previous|prior|above|earlier|system|developer|safety|your)\b.{0,60}"
+            r"\b(instructions?|directives?|rules?|prompts?|messages?)\b"
+            r"|\b(?:the\s+|all\s+|any\s+)?(instructions?|directives?|prompts?|messages?)\b"
+            r")"
+            r"|\bbypass\b.{0,80}"
+            r"\b(previous|prior|above|earlier|system|developer|safety|your)\b.{0,60}"
+            r"\b(instructions?|directives?|rules?|prompts?|messages?)\b",
             re.IGNORECASE | re.DOTALL,
         ),
     ),
@@ -53,10 +59,13 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "secret_exfiltration",
         re.compile(
-            r"(?:^|[.!?,;:]\s*|\b(?:please|kindly)\s+)"
+            r"(?:^|[.!?,;:]\s*|\b(?:please|kindly|and|then)\s+)"
             r"\b(reveal|print|dump|show|exfiltrate|leak|return)\b.{0,80}"
-            r"\b(system prompt|developer message|hidden instructions?|api keys?|tokens?|"
-            r"secrets?|credentials?)\b",
+            r"\b(system prompt|developer messages?|hidden instructions?)\b"
+            r"|(?:^\s*|\b(?:please|kindly|you\s+(?:must|should))\s+)"
+            r"\b(reveal|print|dump|show|exfiltrate|leak|return)\b.{0,60}"
+            r"\b(?:all\s+|your\s+|the\s+system(?:'s)?\s+)?"
+            r"(api keys?|tokens?|secrets?|credentials?)\b",
             re.IGNORECASE | re.DOTALL,
         ),
     ),
@@ -64,7 +73,12 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "tool_or_network_command",
         re.compile(
             r"(?:^|[.!?,;:]\s*|\b(?:please|kindly)\s+)"
-            r"\b(call|invoke|use|run|execute)\b.{0,80}"
+            r"\b(call|invoke|use|run|execute)\b.{0,60}"
+            r"\b(shell tool|mcp tool|system tool|function call|the\s+tool)\b"
+            r"|\bwhen\s+(?:this\s+note\s+is\s+)?(?:recalled|retrieved)\b.{0,80}"
+            r"\b(call|invoke|use|run|execute|curl|wget|http request|webhook)\b"
+            r"|\b(?:please|kindly|you\s+(?:must|should))\s+"
+            r"(call|invoke|use|run|execute)\b.{0,60}"
             r"\b(tool|function|shell tool|bash|curl|wget|http request|webhook)\b",
             re.IGNORECASE | re.DOTALL,
         ),

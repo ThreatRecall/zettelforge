@@ -1014,3 +1014,144 @@ class TestMemoryManagerRFC008Lifecycle:
             mm.store.close()
 
 
+class TestSpec002RFC008Hardening:
+    """Spec 002 Phase 1 regression tests for salience, decay protection, UTC, and spacing."""
+
+    def test_entity_extractor_types_resolve_to_cti_priorities(self):
+        from zettelforge.memory_salience import resolve_entity_priority
+
+        assert resolve_entity_priority("actor") == 1.0
+        assert resolve_entity_priority("intrusion_set") == 1.0
+        assert resolve_entity_priority("cve") == 0.85
+        assert resolve_entity_priority("attack_pattern") == 0.8
+        assert resolve_entity_priority("sigma_rule") == 0.75
+        assert resolve_entity_priority("ipv4") == 0.75
+        assert resolve_entity_priority("domain") == 0.75
+        assert resolve_entity_priority("sha256") == 0.75
+        assert resolve_entity_priority("organization") == 0.5
+        assert resolve_entity_priority("unknown_bucket") == 0.3
+
+    def test_remember_preserves_caller_salience_and_scores_cti_entities(
+        self, tmp_path, monkeypatch
+    ):
+        from zettelforge.config import reload_config
+        from zettelforge.memory_manager import MemoryManager
+        from zettelforge.note_schema import Metadata
+
+        monkeypatch.setenv("AMEM_DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("ZETTELFORGE_BACKEND", "sqlite")
+        monkeypatch.setenv("ZETTELFORGE_ENRICHMENT_ENABLED", "false")
+        reload_config()
+
+        mm = MemoryManager(
+            jsonl_path=str(tmp_path / "memories.jsonl"),
+            lance_path=str(tmp_path / "lance"),
+        )
+        try:
+            # Caller explicitly sets salience_score -> must be preserved
+            custom, _ = mm.remember(
+                "Routine host check note.",
+                domain="cti",
+                sync=True,
+                metadata=Metadata(salience_score=0.95),
+            )
+            assert custom.metadata.salience_score == pytest.approx(0.95)
+
+            # APT28 (intrusion_set) + CVE -> must get signal_weight 1.0, not 0.3
+            cti_note, _ = mm.remember(
+                "APT28 exploited CVE-2024-3094 in target infrastructure.",
+                domain="cti",
+                sync=True,
+            )
+            assert cti_note.metadata.salience_breakdown["signal_weight"] == pytest.approx(1.0)
+        finally:
+            mm.store.close()
+
+    def test_protected_cti_notes_cap_at_cold_instead_of_freezing(self):
+        from datetime import UTC
+
+        from zettelforge.note_schema import DetectionMeta, VulnerabilityMeta
+        from zettelforge.tiered_decay import DecayConfig, MemoryTier, compute_tier
+
+        cfg = DecayConfig(frozen_threshold_days=90, relevance_freeze_threshold=0.1)
+        old_ts = (datetime.now(UTC) - timedelta(days=180)).isoformat()
+
+        # 1. Tier A authoritative note
+        tier_a = make_note(created_at=old_ts, last_accessed=old_ts, salience_score=0.05)
+        tier_a.metadata.tier = "A"
+        assert compute_tier(tier_a, cfg) == MemoryTier.COLD
+
+        # 2. persistence_semantics == "knowledge"
+        knowledge = make_note(created_at=old_ts, last_accessed=old_ts)
+        knowledge.metadata.persistence_semantics = "knowledge"
+        assert compute_tier(knowledge, cfg) == MemoryTier.COLD
+
+        # 3. CISA KEV vulnerability note
+        kev = make_note(created_at=old_ts, last_accessed=old_ts)
+        kev.metadata.vuln = VulnerabilityMeta(cisa_kev=True, cvss_v3_score=9.8)
+        assert compute_tier(kev, cfg) == MemoryTier.COLD
+
+        # 4. Detection rule note (Sigma/YARA DetectionMeta)
+        det = make_note(created_at=old_ts, last_accessed=old_ts)
+        det.metadata.detection = DetectionMeta(rule_level="high")
+        assert compute_tier(det, cfg) == MemoryTier.COLD
+
+        # Control: ordinary tier B memory note still freezes
+        regular = make_note(created_at=old_ts, last_accessed=old_ts)
+        regular.metadata.tier = "B"
+        regular.metadata.persistence_semantics = "memory"
+        assert compute_tier(regular, cfg) == MemoryTier.FROZEN
+
+    def test_timezone_aware_iso_timestamps_handled_in_spacing_and_decay(self):
+        from datetime import UTC, timezone
+
+        from zettelforge.memory_spacing import (
+            SpacingConfig,
+            memory_strength,
+            should_reinforce,
+        )
+        from zettelforge.tiered_decay import DecayConfig, MemoryTier, compute_tier
+
+        old_utc_z = (datetime.now(UTC) - timedelta(days=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        old_pst = (
+            datetime.now(UTC) - timedelta(days=100)
+        ).astimezone(timezone(timedelta(hours=-8))).isoformat()
+
+        note_z = make_note(created_at=old_utc_z, last_accessed=old_utc_z)
+        scfg = SpacingConfig(half_life_days=30, decay_rate=0.02)
+        dcfg = DecayConfig(warm_threshold_days=30, frozen_threshold_days=90)
+
+        assert memory_strength(note_z, scfg) < 0.6
+        assert should_reinforce(note_z, scfg) is True
+        assert compute_tier(note_z, dcfg) == MemoryTier.COLD
+
+        note_pst = make_note(created_at=old_pst, last_accessed=old_pst)
+        assert compute_tier(note_pst, dcfg) == MemoryTier.FROZEN
+
+    def test_blended_retriever_applies_spacing_strengths(self):
+        from zettelforge.blended_retriever import BlendedRetriever
+
+        n_weak = make_note(memory_tier="warm", salience_score=0.5)
+        n_weak.id = "n-weak"
+        n_strong = make_note(memory_tier="warm", salience_score=0.5)
+        n_strong.id = "n-strong"
+
+        retriever = BlendedRetriever()
+        results = retriever.blend(
+            vector_results=[(n_weak, 0.8), (n_strong, 0.8)],
+            graph_results=[],
+            policy={"vector": 1.0, "graph": 0.0},
+            note_lookup=lambda _: None,
+            k=2,
+            spacing_strengths={"n-weak": 0.25, "n-strong": 0.95},
+        )
+        assert [n.id for n in results] == ["n-strong", "n-weak"]
+
+        rrf_results = retriever.blend_rrf(
+            vector_results=[(n_weak, 0.8), (n_strong, 0.8)],
+            graph_results=[],
+            note_lookup=lambda _: None,
+            k=2,
+            spacing_strengths={"n-weak": 0.25, "n-strong": 0.95},
+        )
+        assert [n.id for n in rrf_results] == ["n-strong", "n-weak"]

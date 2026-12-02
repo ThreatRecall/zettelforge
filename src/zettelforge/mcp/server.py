@@ -61,8 +61,9 @@ def handle_tool_call(name: str, arguments: dict) -> dict:
         query = arguments.get("query", "")
         k = arguments.get("k", 10)
         domain = arguments.get("domain")
+        exclude_superseded = arguments.get("exclude_superseded", True)
         start = time.perf_counter()
-        results = mm.recall(query, domain=domain, k=k, exclude_superseded=False)
+        results = mm.recall(query, domain=domain, k=k, exclude_superseded=exclude_superseded)
         latency = time.perf_counter() - start
         return {
             "results": [
@@ -73,6 +74,12 @@ def handle_tool_call(name: str, arguments: dict) -> dict:
                     "entities": n.semantic.entities[:10],
                     "tier": n.metadata.tier,
                     "confidence": n.metadata.confidence,
+                    "source_ref": n.content.source_ref,
+                    "created_at": n.created_at,
+                    "tlp": n.metadata.tlp,
+                    "memory_tier": n.metadata.memory_tier,
+                    "salience_score": n.metadata.salience_score,
+                    "superseded_by": n.links.superseded_by,
                 }
                 for n in results
             ],
@@ -93,10 +100,21 @@ def handle_tool_call(name: str, arguments: dict) -> dict:
         entity_type = arguments.get("type", "actor")
         value = arguments.get("value", "")
         k = arguments.get("k", 5)
-        results = mm.recall_entity(entity_type, value, k=k)
+        if entity_type in ("actor", "intrusion_set"):
+            results = mm.recall_actor(value, k=k)
+        else:
+            results = mm.recall_entity(entity_type, value, k=k)
         return {
             "results": [
-                {"id": n.id, "content": n.content.raw[:300], "tier": n.metadata.tier}
+                {
+                    "id": n.id,
+                    "content": n.content.raw[:300],
+                    "tier": n.metadata.tier,
+                    "source_ref": n.content.source_ref,
+                    "created_at": n.created_at,
+                    "tlp": n.metadata.tlp,
+                    "memory_tier": n.metadata.memory_tier,
+                }
                 for n in results
             ],
             "count": len(results),
@@ -174,7 +192,7 @@ TOOLS = [
     },
     {
         "name": "zettelforge_recall",
-        "description": "Search ZettelForge memory using blended vector + graph retrieval. Returns ranked results with entities, confidence, and tier.",
+        "description": "Search ZettelForge memory using blended vector + graph retrieval. Returns ranked results with entities, confidence, tier, and provenance.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -184,6 +202,11 @@ TOOLS = [
                 },
                 "k": {"type": "integer", "description": "Max results to return", "default": 10},
                 "domain": {"type": "string", "description": "Filter by domain (optional)"},
+                "exclude_superseded": {
+                    "type": "boolean",
+                    "description": "Exclude notes superseded by newer intelligence (default: true)",
+                    "default": True,
+                },
             },
             "required": ["query"],
         },
@@ -212,18 +235,36 @@ TOOLS = [
     },
     {
         "name": "zettelforge_entity",
-        "description": "Fast entity lookup by type (actor, cve, tool, campaign, person, location). O(1) index lookup.",
+        "description": "Fast entity lookup by CTI, IOC, or conversational entity type. Actor/intrusion_set queries resolve aliases automatically.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "type": {
                     "type": "string",
                     "description": "Entity type",
-                    "enum": ["actor", "cve", "tool", "campaign", "person", "location"],
+                    "enum": [
+                        "actor",
+                        "intrusion_set",
+                        "cve",
+                        "tool",
+                        "campaign",
+                        "attack_pattern",
+                        "sigma_rule",
+                        "ipv4",
+                        "domain",
+                        "url",
+                        "md5",
+                        "sha1",
+                        "sha256",
+                        "email",
+                        "person",
+                        "location",
+                        "organization",
+                    ],
                 },
                 "value": {
                     "type": "string",
-                    "description": "Entity value (e.g., 'apt28', 'CVE-2024-3094')",
+                    "description": "Entity value (e.g., 'apt28', 'CVE-2024-3094', 'T1059')",
                 },
                 "k": {"type": "integer", "description": "Max results", "default": 5},
             },
