@@ -179,8 +179,11 @@ class TestEnrichmentStartupReplayAndStats:
     def test_startup_replays_orphans_dead_letters_exhausted_and_exposes_stats(
         self, tmp_path, monkeypatch
     ):
+        from zettelforge.config import get_config
+
         monkeypatch.setenv("ZETTELFORGE_BACKEND", "sqlite")
         monkeypatch.setenv("ZETTELFORGE_LLM_PROVIDER", "mock")
+        monkeypatch.setattr(get_config().enrichment, "enabled", True)
 
         db_path = str(tmp_path / "zettelforge.db")
         backend = SQLiteBackend(db_path=db_path)
@@ -354,8 +357,11 @@ class TestDevinPR229Regressions:
     def test_concurrent_managers_do_not_duplicate_active_enrichment_jobs(
         self, tmp_path, monkeypatch
     ):
+        from zettelforge.config import get_config
+
         monkeypatch.setenv("ZETTELFORGE_BACKEND", "sqlite")
         monkeypatch.setenv("ZETTELFORGE_LLM_PROVIDER", "mock")
+        monkeypatch.setattr(get_config().enrichment, "enabled", True)
 
         mm1 = MemoryManager(
             jsonl_path=str(tmp_path / "notes.jsonl"), lance_path=str(tmp_path / "lance")
@@ -391,8 +397,11 @@ class TestDevinPR229Regressions:
             mm1.store.close()
 
     def test_paged_crash_recovery_drains_backlog_larger_than_one_page(self, tmp_path, monkeypatch):
+        from zettelforge.config import get_config
+
         monkeypatch.setenv("ZETTELFORGE_BACKEND", "sqlite")
         monkeypatch.setenv("ZETTELFORGE_LLM_PROVIDER", "mock")
+        monkeypatch.setattr(get_config().enrichment, "enabled", True)
 
         db_path = str(tmp_path / "zettelforge.db")
         backend = SQLiteBackend(db_path=db_path)
