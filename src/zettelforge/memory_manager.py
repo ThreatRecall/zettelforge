@@ -872,7 +872,12 @@ class MemoryManager:
         # requires real similarity scores for min-max fusion. Without this,
         # commit 0e1c73 fails with ValueError: too many values to unpack.
         _vector_start = time.perf_counter()
-        vector_k = max(k * 2, k + 5) if (exclude_superseded or max_tlp) else k
+        if max_tlp:
+            vector_k = max(k * 5, 50)
+        elif exclude_superseded:
+            vector_k = max(k * 2, k + 5)
+        else:
+            vector_k = k
         vector_scored: list[tuple] = self.retriever.retrieve(
             query=query,
             domain=domain,
@@ -1237,6 +1242,38 @@ class MemoryManager:
                 fanout += 1
         return fanout
 
+    @staticmethod
+    def _entity_lookup_candidates(entity_type: str, entity_value: str) -> list[str]:
+        """Normalize an entity query value into canonical + spelling variants.
+
+        Refangs defanged IOCs (``hxxp``, ``[.]``, ``[@]``), compresses IPv6 /
+        normalizes CIDRs, and tries both space and hyphen variants so lookups
+        like ``"Volt Typhoon"`` match indexed ``"volt-typhoon"`` entries.
+        """
+        import contextlib
+        import ipaddress
+
+        from zettelforge.entity_indexer import EntityExtractor
+
+        refanged = EntityExtractor.refang_text(entity_value).strip().lower()
+        candidates: list[str] = []
+        if entity_type == "ipv6":
+            with contextlib.suppress(ValueError):
+                candidates.append(ipaddress.IPv6Address(refanged).compressed)
+        elif entity_type == "cidr":
+            with contextlib.suppress(ValueError):
+                candidates.append(str(ipaddress.ip_network(refanged, strict=False)))
+
+        for form in (
+            refanged,
+            refanged.replace(" ", "-"),
+            refanged.replace("-", " "),
+            entity_value.strip().lower(),
+        ):
+            if form and form not in candidates:
+                candidates.append(form)
+        return candidates
+
     def recall_entity(
         self,
         entity_type: str,
@@ -1253,12 +1290,28 @@ class MemoryManager:
         from zettelforge.governance_validator import tlp_allowed
 
         self.stats["entity_index_hits"] += 1
-        note_ids = self.store.get_note_ids_for_entity(entity_type, entity_value.lower())
-        # Fall back to legacy JSON indexer if backend returns nothing
+        lookup_values = self._entity_lookup_candidates(entity_type, entity_value)
+
+        note_ids: list[str] = []
+        seen_ids: set[str] = set()
+        for val in lookup_values:
+            for nid in self.store.get_note_ids_for_entity(entity_type, val):
+                if nid not in seen_ids:
+                    note_ids.append(nid)
+                    seen_ids.add(nid)
+
+        # Fall back to legacy JSON indexer only when scoped store has no hits;
+        # cap scan length so stale global index entries never flood get_note_by_id.
         if not note_ids:
-            note_ids = self.indexer.get_note_ids(entity_type, entity_value.lower())
+            for val in lookup_values:
+                for nid in self.indexer.get_note_ids(entity_type, val):
+                    if nid not in seen_ids:
+                        note_ids.append(nid)
+                        seen_ids.add(nid)
+
+        scan_limit = max(k * 4, 20) if max_tlp else k
         notes: list[MemoryNote] = []
-        for nid in note_ids:
+        for nid in note_ids[:scan_limit]:
             if len(notes) >= k:
                 break
             note = self.store.get_note_by_id(nid)
@@ -1280,7 +1333,7 @@ class MemoryManager:
 
         Searches legacy 'actor', STIX 'threat_actor', and STIX
         'intrusion_set' entity types using both the resolved canonical name
-        and the lowercased raw name.
+        and the lowercased raw name (including space/hyphen variants).
         """
         canonical = self.resolver.resolve("actor", actor_name).lower()
         raw_lower = actor_name.lower()

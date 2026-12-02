@@ -37,7 +37,7 @@ class AliasResolver:
     overrides in ``~/.amem/entity_aliases.json``.
     """
 
-    def __init__(self, alias_file: str | Path | None = None):
+    def __init__(self, alias_file: str | Path | None = None) -> None:
         from zettelforge.memory_store import get_default_data_dir
 
         resolved_path = (

@@ -366,7 +366,7 @@ class VectorRetriever:
         """
         from zettelforge.governance_validator import tlp_allowed
 
-        fetch_k = k * 3 if max_tlp else k
+        fetch_k = max(k * 5, 50) if max_tlp else k
         notes = self.retrieve(query=query, domain=domain, k=fetch_k)
         if max_tlp:
             notes = [n for n in notes if tlp_allowed(n.metadata.tlp, max_tlp)][:k]

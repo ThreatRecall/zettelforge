@@ -6,9 +6,12 @@ Implements LLM-based answer synthesis using retrieved notes.
 Supports multiple response formats: direct_answer, synthesized_brief, timeline_analysis, relationship_map.
 """
 
+from __future__ import annotations
+
 import hashlib
 import threading
 import time
+from typing import TYPE_CHECKING
 
 from zettelforge.governance_validator import (
     assert_tlp_cloud_egress_allowed,
@@ -19,6 +22,10 @@ from zettelforge.json_parse import extract_json
 from zettelforge.log import get_logger
 from zettelforge.ocsf import SEVERITY_HIGH, STATUS_FAILURE, log_api_activity
 from zettelforge.prompt_injection_guard import PromptInjectionError, assert_no_prompt_injection
+
+if TYPE_CHECKING:
+    from zettelforge.memory_manager import MemoryManager
+    from zettelforge.note_schema import MemoryNote
 
 _logger = get_logger("zettelforge.synthesis_generator")
 
@@ -111,11 +118,11 @@ class SynthesisGenerator:
     def _retrieve_notes(
         self,
         query: str,
-        memory_manager,
+        memory_manager: MemoryManager | None,
         k: int,
         tier_filter: list[str],
         max_tlp: str | None = None,
-    ):
+    ) -> list[MemoryNote]:
         """Retrieve notes via hybrid search (entity + vector)."""
         if memory_manager is None:
             return []

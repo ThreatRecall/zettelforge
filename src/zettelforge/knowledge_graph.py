@@ -69,13 +69,13 @@ def is_edge_temporally_valid(
             if ref_dt < _parse_utc_naive_ts(str(valid_from)):
                 return False
         except (ValueError, TypeError):
-            pass
+            _logger.debug("invalid_edge_valid_from", value=str(valid_from))
     if valid_until:
         try:
             if ref_dt > _parse_utc_naive_ts(str(valid_until)):
                 return False
         except (ValueError, TypeError):
-            pass
+            _logger.debug("invalid_edge_valid_until", value=str(valid_until))
     return True
 
 

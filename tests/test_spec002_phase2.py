@@ -203,7 +203,7 @@ class TestIOCRefangingAndExtraction:
         entities = extractor.extract_regex(raw)
 
         assert raw == original_copy
-        assert "https://c2.evil-domain.org/stage2" in entities["url"]
+        assert set(entities["url"]) == {"https://c2.evil-domain.org/stage2"}
         assert "c2.evil-domain.org" in entities["domain"]
         assert "185.220.101.4" in entities["ipv4"]
         assert "2606:4700:4700::1111" in entities["ipv6"]
@@ -214,6 +214,66 @@ class TestIOCRefangingAndExtraction:
         assert "ops@evil-domain.org" in entities["email"]
         assert "apt28_zebrocy_loader" in entities["yara_rule"]
         assert "apt28_implant" in entities["yara_rule"]
+
+        # IPv4-mapped IPv6 must not truncate to bogus ::ffff:192
+        mapped = extractor.extract_regex("Observed mapped address ::ffff:192.168.0.1 in logs.")
+        assert "::ffff:192" not in mapped["ipv6"]
+
+    def test_pr228_security_and_lookup_regressions(self, tmp_path, monkeypatch):
+        # 1. Mistyped TLP ceiling fails closed to CLEAR (blocks GREEN/AMBER/RED)
+        assert tlp_allowed("TLP:CLEAR", "TLP:TYPO") is True
+        assert tlp_allowed("TLP:GREEN", "TLP:TYPO") is False
+        assert tlp_allowed("TLP:RED", "TLP:TYPO") is False
+
+        # 2. Cloud fallback provider triggers TLP egress guard even when primary is local
+        from zettelforge.config import get_config
+        from zettelforge.note_schema import Embedding, Semantic
+
+        now = datetime.now(UTC).replace(tzinfo=None).isoformat()
+        red_note = MemoryNote(
+            id="n-red-fb",
+            created_at=now,
+            updated_at=now,
+            content=Content(raw="secret", source_type="report", source_ref="r"),
+            semantic=Semantic(context="s", keywords=[], tags=["cti"], entities=[]),
+            embedding=Embedding(vector=[0.0] * 4, model="test"),
+            metadata=Metadata(tlp="TLP:RED"),
+        )
+        cfg = get_config()
+        orig_fallback = cfg.llm.fallback
+        monkeypatch.setenv("ZETTELFORGE_LLM_PROVIDER", "local")
+        monkeypatch.delenv("ZETTELFORGE_CLOUD_MAX_TLP", raising=False)
+        cfg.llm.fallback = "litellm"
+        try:
+            with pytest.raises(TLPEgressViolationError):
+                assert_tlp_cloud_egress_allowed([red_note])
+        finally:
+            cfg.llm.fallback = orig_fallback
+
+        # 3. APT38 is NOT collapsed into Lazarus
+        resolver = AliasResolver(alias_file=str(tmp_path / "none.json"))
+        resolver._typedb_available = False
+        assert resolver.resolve("actor", "APT38") == "apt38"
+
+        # 4. Volt Typhoon (hyphenated in index) matches alias "Bronze Silhouette" + defanged IOC lookup
+        monkeypatch.setenv("ZETTELFORGE_BACKEND", "sqlite")
+        mm = MemoryManager(
+            jsonl_path=str(tmp_path / "notes.jsonl"), lance_path=str(tmp_path / "lance")
+        )
+        try:
+            n_vt, _ = mm.remember(
+                "Volt Typhoon contacted 185[.]220[.]101[.]9 over 2606:4700:4700:0000:0000:0000:0000:1111.",
+                domain="cti",
+                sync=True,
+            )
+            assert any(n.id == n_vt.id for n in mm.recall_actor("Bronze Silhouette", k=5))
+            assert any(n.id == n_vt.id for n in mm.recall_entity("ipv4", "185[.]220[.]101[.]9", k=5))
+            assert any(
+                n.id == n_vt.id
+                for n in mm.recall_entity("ipv6", "2606:4700:4700:0000:0000:0000:0000:1111", k=5)
+            )
+        finally:
+            mm.store.close()
 
     def test_non_routable_ip_detection_and_kg_hub_suppression(self, tmp_path, monkeypatch):
         assert EntityExtractor.is_non_routable_ip("10.0.0.1") is True
