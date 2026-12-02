@@ -388,14 +388,15 @@ class MemoryManager:
         # RFC-008: compute initial Von Restorff salience score on write unless
         # the caller explicitly supplied a salience_score in metadata.
         salience_cfg = get_config().salience
-        if salience_cfg.enabled and not (metadata and "salience_score" in metadata):
+        caller_set_salience = metadata is not None and "salience_score" in metadata.model_fields_set
+        if salience_cfg.enabled and not caller_set_salience:
             try:
                 from zettelforge.memory_salience import (
-                    ENTITY_TYPE_PRIORITY,
-                    compute_salience_score,
+                    SalienceConfig as _SalienceCfg,
                 )
                 from zettelforge.memory_salience import (
-                    SalienceConfig as _SalienceCfg,
+                    compute_salience_score,
+                    resolve_entity_priority,
                 )
 
                 mod_salience = _SalienceCfg(
@@ -407,11 +408,11 @@ class MemoryManager:
                     recompute_batch_size=salience_cfg.recompute_batch_size,
                 )
                 extracted = self.indexer.extractor.extract_all(note.content.raw)
-                best_entity_type = "general"
+                best_entity_type = "generic"
                 best_priority = -1.0
                 for etype, vals in extracted.items():
                     if vals:
-                        prio = ENTITY_TYPE_PRIORITY.get(etype.lower(), 0.3)
+                        prio = resolve_entity_priority(etype)
                         if prio > best_priority:
                             best_priority = prio
                             best_entity_type = etype
@@ -913,7 +914,8 @@ class MemoryManager:
         _graph_latency_ms = (time.perf_counter() - _graph_start) * 1000
 
         blender = BlendedRetriever()
-        rw_cfg = get_config().retrieval_weights
+        cfg = get_config()
+        rw_cfg = cfg.retrieval_weights
         tier_multipliers = {
             "hot": rw_cfg.tier_hot_multiplier,
             "warm": rw_cfg.tier_warm_multiplier,
@@ -921,6 +923,28 @@ class MemoryManager:
             "frozen": rw_cfg.tier_frozen_multiplier,
         }
         salience_scores = {n.id: n.metadata.salience_score for n, _ in vector_scored}
+
+        spacing_strengths: dict[str, float] | None = None
+        if cfg.spacing.enabled:
+            from zettelforge.memory_spacing import SpacingConfig as _SpacingCfg
+            from zettelforge.memory_spacing import memory_strength as _memory_strength
+
+            mod_spacing = _SpacingCfg(
+                enabled=cfg.spacing.enabled,
+                half_life_days=cfg.spacing.half_life_days,
+                reinforcement_factor=cfg.spacing.reinforcement_factor,
+                decay_rate=cfg.spacing.decay_rate,
+                implicit_confirm_window_hours=cfg.spacing.implicit_confirm_window_hours,
+                reinforcement_threshold=cfg.spacing.reinforcement_threshold,
+                max_strength=cfg.spacing.max_strength,
+            )
+            spacing_strengths = {n.id: _memory_strength(n, mod_spacing) for n, _ in vector_scored}
+            for gr in graph_results:
+                if gr.note_id not in spacing_strengths:
+                    g_note = self.store.get_note_by_id(gr.note_id)
+                    if g_note is not None:
+                        spacing_strengths[g_note.id] = _memory_strength(g_note, mod_spacing)
+
         results = blender.blend(
             vector_results=vector_scored,
             graph_results=graph_results,
@@ -930,6 +954,7 @@ class MemoryManager:
             salience_scores=salience_scores,
             tier_multipliers=tier_multipliers,
             salience_weight=rw_cfg.salience_weight,
+            spacing_strengths=spacing_strengths,
         )
 
         def _is_tier_eligible(candidate: MemoryNote) -> bool:

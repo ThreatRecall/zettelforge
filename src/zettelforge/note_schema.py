@@ -4,7 +4,7 @@ Roland Fleet Agentic Memory Architecture V1.0
 """
 
 from dataclasses import field as dataclass_field
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
 from pydantic.dataclasses import dataclass as pydantic_dataclass
@@ -135,22 +135,22 @@ class MemoryNote(BaseModel):
     links: Links = Field(default_factory=Links)
     metadata: Metadata = Field(default_factory=Metadata)
 
-    def increment_access(self):
-        """Track note access for maintenance decisions"""
+    def increment_access(self) -> None:
+        """Track note access for maintenance decisions."""
         self.metadata.access_count += 1
-        self.metadata.last_accessed = datetime.now().isoformat()
+        self.metadata.last_accessed = datetime.now(UTC).replace(tzinfo=None).isoformat()
 
-    def increment_evolution(self, evolved_by_note_id: str | None = None):
-        """Record evolution event"""
+    def increment_evolution(self, evolved_by_note_id: str | None = None) -> None:
+        """Record evolution event."""
         self.metadata.evolution_count += 1
         if evolved_by_note_id:
             self.evolved_by.append(evolved_by_note_id)
-        self.updated_at = datetime.now().isoformat()
+        self.updated_at = datetime.now(UTC).replace(tzinfo=None).isoformat()
         # Confidence decay: evolved notes lose confidence
         self.metadata.confidence = min(self.metadata.confidence, 0.95)
 
     def should_flag_for_review(self) -> bool:
-        """Check if note should be flagged for human review"""
+        """Check if note should be flagged for human review."""
         return self.metadata.confidence < 0.5 or self.metadata.evolution_count > 5
 
     def is_expired(self, ttl_days: dict[str, int] | None = None) -> bool:
@@ -176,12 +176,18 @@ class MemoryNote(BaseModel):
         if not anchor:
             return False
 
+        def _to_utc_naive(ts: str) -> datetime:
+            dt = datetime.fromisoformat(ts)
+            if dt.tzinfo is not None:
+                return dt.astimezone(UTC).replace(tzinfo=None)
+            return dt
+
         try:
-            anchor_dt = datetime.fromisoformat(anchor)
-            last_access = datetime.fromisoformat(self.updated_at) if self.updated_at else anchor_dt
+            anchor_dt = _to_utc_naive(anchor)
+            last_access = _to_utc_naive(self.updated_at) if self.updated_at else anchor_dt
             # TTL resets on access
             effective_anchor = max(anchor_dt, last_access)
-            age_days = (datetime.now() - effective_anchor).days
+            age_days = (datetime.now(UTC).replace(tzinfo=None) - effective_anchor).days
             return age_days > ttl
         except (ValueError, TypeError):
             return False

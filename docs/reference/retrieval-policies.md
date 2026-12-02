@@ -203,6 +203,7 @@ Module: `zettelforge.blended_retriever`
 | `salience_scores` | `dict[str, float] \| None` | Optional per-note salience overrides (falls back to `note.metadata.salience_score`, default `0.5`) |
 | `tier_multipliers` | `dict[str, float] \| None` | Optional tier multiplier map (defaults: `hot=1.0`, `warm=0.5`, `cold=0.1`, `frozen=0.0`) |
 | `salience_weight` | `float` | Scaling weight for `(salience - 0.5)` boost (default `0.5`, configured via `retrieval_weights.salience_weight`) |
+| `spacing_strengths` | `dict[str, float] \| None` | Optional per-note RFC-008 spacing strength multipliers from `memory_strength()` (defaults to `1.0` per note when omitted; populated by `MemoryManager.recall()` when `spacing.enabled` is true) |
 
 ### Normalized Score Fusion (`blend()`)
 
@@ -220,16 +221,18 @@ Module: `zettelforge.blended_retriever`
      graph_contrib  = norm_graph_score  * policy["graph"]
    Notes found by BOTH sources receive additive scores (both-source bonus).
 
-5. Apply RFC-008 post-fusion salience boost and tier multiplier:
+5. Apply RFC-008 post-fusion salience boost, tier multiplier, and spacing strength:
      salience_boost = (salience_score - 0.5) * salience_weight
-     final_score    = base_score * (1.0 + salience_boost) * tier_multiplier
+     final_score    = base_score * (1.0 + salience_boost) * tier_multiplier * spacing_strength
 
 6. Sort descending by final_score and return top k notes.
 ```
 
+> **Protected CTI decay floor:** Authoritative and durable CTI notes (`metadata.tier == "A"`, `metadata.persistence_semantics == "knowledge"`, `metadata.vuln.cisa_kev == True`, or `metadata.detection is not None`) are capped at `MemoryTier.COLD` (`0.1` multiplier) by `tiered_decay.compute_tier()` and never auto-freeze to `FROZEN` (`0.0`).
+
 ### Reciprocal Rank Fusion (`blend_rrf()`)
 
-`BlendedRetriever.blend_rrf()` provides rank-based fusion (`1 / (rrf_k + rank)`, default `rrf_k=60`) across eligible vector and graph hits, followed by the same RFC-008 salience boost and tier multiplier pass.
+`BlendedRetriever.blend_rrf()` provides rank-based fusion (`1 / (rrf_k + rank)`, default `rrf_k=60`) across eligible vector and graph hits, followed by the same RFC-008 salience boost, tier multiplier, and spacing strength pass.
 
 ### Method Signatures
 
@@ -245,6 +248,7 @@ class BlendedRetriever:
         salience_scores: dict[str, float] | None = None,
         tier_multipliers: dict[str, float] | None = None,
         salience_weight: float = 0.5,
+        spacing_strengths: dict[str, float] | None = None,
     ) -> list[MemoryNote]
 
     def blend_rrf(
@@ -257,6 +261,7 @@ class BlendedRetriever:
         salience_scores: dict[str, float] | None = None,
         tier_multipliers: dict[str, float] | None = None,
         salience_weight: float = 0.5,
+        spacing_strengths: dict[str, float] | None = None,
     ) -> list[MemoryNote]
 ```
 
@@ -326,4 +331,4 @@ ZettelForge's retrieval pipeline validates the query against the AGE-127 prompt-
 
 **GraphRetriever** runs BFS from alias-resolved query entities (`score = 1/(1+hops)`, default `max_depth=2`), skipping high-fanout entities above `retrieval.entity_max_fanout` (`25`).
 
-**BlendedRetriever** filters out `frozen` notes (tier multiplier `0.0`) before min-max normalizing vector and graph scores to `[0, 1]`, combines signals with policy weights (both-source hits receive additive scores), and applies the RFC-008 post-fusion formula `base_score * (1 + (salience - 0.5) * salience_weight) * tier_multiplier` (`hot=1.0`, `warm=0.5`, `cold=0.1`, `frozen=0.0`). `blend_rrf()` offers rank-based RRF fusion with the same post-fusion boosts. Final candidates (up to `rerank_max_candidates=8`, truncated to `rerank_doc_chars=256`) are reordered by `Xenova/ms-marco-MiniLM-L-6-v2` when `retrieval.rerank_enabled` is true.
+**BlendedRetriever** filters out `frozen` notes (tier multiplier `0.0`) before min-max normalizing vector and graph scores to `[0, 1]`, combines signals with policy weights (both-source hits receive additive scores), and applies the RFC-008 post-fusion formula `base_score * (1 + (salience - 0.5) * salience_weight) * tier_multiplier * spacing_strength` (`hot=1.0`, `warm=0.5`, `cold=0.1`, `frozen=0.0`; authoritative/durable CTI notes are capped at `cold`). `blend_rrf()` offers rank-based RRF fusion with the same post-fusion boosts. Final candidates (up to `rerank_max_candidates=8`, truncated to `rerank_doc_chars=256`) are reordered by `Xenova/ms-marco-MiniLM-L-6-v2` when `retrieval.rerank_enabled` is true.

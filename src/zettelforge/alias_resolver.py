@@ -13,6 +13,12 @@ _TYPEDB_TYPE_MAP = {
 }
 
 
+def _escape_typeql_string(value: str) -> str:
+    """Escape a string literal for safe interpolation inside TypeQL double quotes."""
+    cleaned = "".join(ch for ch in value if ch >= " " and ch != "\x7f")
+    return cleaned.replace("\\", "\\\\").replace('"', '\\"')
+
+
 class AliasResolver:
     """Resolves entity aliases to their canonical names.
 
@@ -75,10 +81,11 @@ class AliasResolver:
 
             from typedb.driver import TransactionType
 
+            safe_entity = _escape_typeql_string(entity_lower)
             tx = kg._driver.transaction(kg.database, TransactionType.READ)
             rows = list(
                 tx.query(
-                    f'match $a isa {typedb_type}, has name "{entity_lower}"; '
+                    f'match $a isa {typedb_type}, has name "{safe_entity}"; '
                     f"(canonical: $c, aliased: $a) isa alias-of; "
                     f"$c has name $n; select $n;"
                 ).resolve()

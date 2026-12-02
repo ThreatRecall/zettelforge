@@ -12,21 +12,50 @@ Reference: rfc/rfc-008-memory-salience-spacing-FULL-SPEC.md
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
-# CTI entity type priority — threat actors and malware always score high
-ENTITY_TYPE_PRIORITY = {
+import numpy as np
+
+# CTI entity type priority — covers both STIX canonical names and
+# EntityExtractor bucket names so threat actors, intrusion sets, CVEs,
+# detection rules, and IOCs never silently fall back to generic (0.3).
+ENTITY_TYPE_PRIORITY: dict[str, float] = {
     "threat_actor": 1.0,
+    "actor": 1.0,
+    "intrusion_set": 1.0,
     "malware": 0.9,
     "vulnerability": 0.85,
+    "cve": 0.85,
     "attack_pattern": 0.8,
     "infrastructure": 0.75,
+    "ipv4": 0.75,
+    "ipv6": 0.75,
+    "domain": 0.75,
+    "url": 0.75,
+    "md5": 0.75,
+    "sha1": 0.75,
+    "sha256": 0.75,
+    "email": 0.75,
+    "sigma_rule": 0.75,
+    "yara_rule": 0.75,
     "tool": 0.7,
     "campaign": 0.65,
     "industry": 0.5,
     "geopolitical": 0.5,
+    "organization": 0.5,
+    "location": 0.5,
     "generic": 0.3,
 }
+
+
+def resolve_entity_priority(entity_type: str) -> float:
+    """Resolve an entity type (STIX or EntityExtractor name) to its CTI priority."""
+    return ENTITY_TYPE_PRIORITY.get((entity_type or "").strip().lower(), 0.3)
+
+
+def _now_utc_iso() -> str:
+    """Return current UTC ISO timestamp without tzinfo for compatibility."""
+    return datetime.now(UTC).replace(tzinfo=None).isoformat()
 
 
 @dataclass
@@ -53,15 +82,16 @@ class SalienceScore:
 
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
-    """Compute cosine similarity between two vectors."""
+    """Compute cosine similarity between two vectors using numpy."""
     if not a or not b or len(a) != len(b):
         return 0.0
-    dot = sum(x * y for x, y in zip(a, b, strict=False))
-    norm_a = sum(x * x for x in a) ** 0.5
-    norm_b = sum(x * x for x in b) ** 0.5
-    if norm_a == 0 or norm_b == 0:
+    va = np.asarray(a, dtype=np.float64)
+    vb = np.asarray(b, dtype=np.float64)
+    norm_a = float(np.linalg.norm(va))
+    norm_b = float(np.linalg.norm(vb))
+    if norm_a == 0.0 or norm_b == 0.0:
         return 0.0
-    return float(dot / (norm_a * norm_b))
+    return float(np.dot(va, vb) / (norm_a * norm_b))
 
 
 def compute_distinctiveness(
@@ -70,24 +100,30 @@ def compute_distinctiveness(
     """
     How unique this note is relative to all others.
 
-    Uses cosine similarity: low average similarity = high distinctiveness.
+    Uses vectorized cosine similarity: low average similarity = high distinctiveness.
     Novel notes (rare IOCs, unique observations) score near 1.0.
     Common boilerplate notes score near 0.
     """
     if not all_embeddings or not note_embedding:
         return 0.5
 
-    similarities = [
-        cosine_similarity(note_embedding, emb)
-        for emb in all_embeddings
-        if emb is not None and len(emb) == len(note_embedding)
-    ]
-
-    if not similarities:
+    dim = len(note_embedding)
+    valid = [emb for emb in all_embeddings if emb is not None and len(emb) == dim]
+    if not valid:
         return 0.5
 
-    avg_similarity = sum(similarities) / len(similarities)
-    # Low average similarity = highly distinctive
+    vec = np.asarray(note_embedding, dtype=np.float64)
+    vec_norm = float(np.linalg.norm(vec))
+    if vec_norm == 0.0:
+        return 1.0
+
+    mat = np.asarray(valid, dtype=np.float64)
+    norms = np.linalg.norm(mat, axis=1)
+    dots = mat @ vec
+    # Match cosine_similarity() semantics: zero-norm reference vectors yield 0.0
+    denom = norms * vec_norm
+    sims = np.where(denom > 0.0, dots / np.where(denom > 0.0, denom, 1.0), 0.0)
+    avg_similarity = float(np.mean(sims))
     return 1.0 - avg_similarity
 
 
@@ -99,9 +135,9 @@ def compute_signal_weight(
     """
     Entity type priority × confidence × analyst flag.
 
-    Threat actors and malware always score high. Analyst-flagged notes get +0.2.
+    Threat actors and malware always score high. Analyst-flagged notes get +20%.
     """
-    base_priority = ENTITY_TYPE_PRIORITY.get(entity_type, 0.3)
+    base_priority = resolve_entity_priority(entity_type)
     analyst_bonus = 1.2 if analyst_flagged else 1.0
 
     score = base_priority * confidence * analyst_bonus
@@ -175,7 +211,7 @@ def compute_salience_score(
             distinctiveness=0.5,
             signal_weight=0.5,
             isolation=0.5,
-            computed_at=datetime.utcnow().isoformat(),
+            computed_at=_now_utc_iso(),
         )
 
     distinctiveness = compute_distinctiveness(note_embedding, all_embeddings)
@@ -194,5 +230,5 @@ def compute_salience_score(
         distinctiveness=distinctiveness,
         signal_weight=signal_weight,
         isolation=isolation,
-        computed_at=datetime.utcnow().isoformat(),
+        computed_at=_now_utc_iso(),
     )

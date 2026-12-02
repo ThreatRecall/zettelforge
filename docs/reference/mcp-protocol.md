@@ -4,8 +4,8 @@ description: "Complete reference for the ZettelForge MCP server: tool schemas, J
 diataxis_type: "reference"
 audience: "Tool integrators, MCP client developers, LLM agent framework authors"
 tags: [mcp, protocol, json-rpc, schema, server, reference]
-last_updated: "2026-04-27"
-version: "2.0.0"
+last_updated: "2026-12-01"
+version: "2.9.0"
 ---
 
 # MCP Protocol Reference
@@ -121,7 +121,7 @@ Store threat intelligence in memory. Extracts entities (actors, CVEs, tools, cam
 
 ### zettelforge_recall
 
-Search memory using blended vector + graph retrieval. Returns ranked results with entities, confidence scores, and tier metadata.
+Search memory using blended vector + graph retrieval. Returns ranked results with entities, confidence scores, tier metadata, and provenance. By default, notes superseded by newer intelligence are excluded (`exclude_superseded: true`).
 
 **Request**:
 
@@ -135,7 +135,8 @@ Search memory using blended vector + graph retrieval. Returns ranked results wit
     "arguments": {
       "query": "What tools does APT28 use?",
       "k": 10,
-      "domain": "cti"
+      "domain": "cti",
+      "exclude_superseded": true
     }
   }
 }
@@ -151,7 +152,7 @@ Search memory using blended vector + graph retrieval. Returns ranked results wit
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"results\": [\n    {\n      \"id\": \"note-123\",\n      \"content\": \"APT28 deployed Cobalt Strike beacons against NATO-aligned government networks in Q1 2026...\",\n      \"context\": \"actor:apt28 | tool:cobalt strike\",\n      \"entities\": [\"apt28\", \"cobalt strike\"],\n      \"tier\": \"verified\",\n      \"confidence\": 0.92\n    }\n  ],\n  \"count\": 1,\n  \"latency_ms\": 42\n}"
+        "text": "{\n  \"results\": [\n    {\n      \"id\": \"note-123\",\n      \"content\": \"APT28 deployed Cobalt Strike beacons against NATO-aligned government networks in Q1 2026...\",\n      \"context\": \"actor:apt28 | tool:cobalt strike\",\n      \"entities\": [\"apt28\", \"cobalt strike\"],\n      \"tier\": \"A\",\n      \"confidence\": 0.92,\n      \"source_ref\": \"report-2026-001\",\n      \"created_at\": \"2026-03-15T12:00:00\",\n      \"tlp\": \"TLP:AMBER\",\n      \"memory_tier\": \"hot\",\n      \"salience_score\": 0.84,\n      \"superseded_by\": null\n    }\n  ],\n  \"count\": 1,\n  \"latency_ms\": 42\n}"
       }
     ]
   }
@@ -165,6 +166,7 @@ Search memory using blended vector + graph retrieval. Returns ranked results wit
 | `query` | string | yes | — | Natural language search query |
 | `k` | integer | no | `10` | Maximum number of results |
 | `domain` | string | no | — | Optional domain filter |
+| `exclude_superseded` | boolean | no | `true` | Exclude notes superseded by newer intelligence |
 
 **Response fields**:
 
@@ -175,8 +177,14 @@ Search memory using blended vector + graph retrieval. Returns ranked results wit
 | `results[].content` | string | First 500 characters of note content |
 | `results[].context` | string | Semantic context string |
 | `results[].entities` | string[] | Up to 10 extracted entities |
-| `results[].tier` | string | Epistemic tier: `verified`, `reported`, `inferred` |
+| `results[].tier` | string | Epistemic tier (`A`, `B`, `C`, `D`) |
 | `results[].confidence` | number | Confidence score (0.0 to 1.0) |
+| `results[].source_ref` | string | Provenance reference from ingestion/MCP |
+| `results[].created_at` | string | UTC ISO 8601 creation timestamp |
+| `results[].tlp` | string | Traffic Light Protocol marking (e.g., `TLP:CLEAR`, `TLP:AMBER`) |
+| `results[].memory_tier` | string | RFC-008 lifecycle tier (`hot`, `warm`, `cold`, `frozen`) |
+| `results[].salience_score` | number | RFC-008 salience score (0.0 to 1.0) |
+| `results[].superseded_by` | string or null | Superseding note ID if superseded, otherwise `null` |
 | `count` | integer | Number of results returned |
 | `latency_ms` | integer | Query latency in milliseconds |
 
@@ -238,7 +246,7 @@ Generate a synthesized answer from ZettelForge memories using RAG (Retrieval-Aug
 
 ### zettelforge_entity
 
-Fast entity lookup by type. Uses an O(1) index for direct entity-to-note mapping.
+Fast entity lookup by CTI, IOC, or conversational entity type. Uses an O(1) index for direct entity-to-note mapping, and routes `actor` / `intrusion_set` queries through alias-aware `MemoryManager.recall_actor()`.
 
 **Request**:
 
@@ -268,7 +276,7 @@ Fast entity lookup by type. Uses an O(1) index for direct entity-to-note mapping
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"results\": [\n    {\n      \"id\": \"note-456\",\n      \"content\": \"CVE-2024-3094 is a critical backdoor in xz-utils discovered in March 2024...\",\n      \"tier\": \"verified\"\n    }\n  ],\n  \"count\": 1\n}"
+        "text": "{\n  \"results\": [\n    {\n      \"id\": \"note-456\",\n      \"content\": \"CVE-2024-3094 is a critical backdoor in xz-utils discovered in March 2024...\",\n      \"tier\": \"A\",\n      \"source_ref\": \"nvd-2024\",\n      \"created_at\": \"2026-03-29T00:00:00\",\n      \"tlp\": \"TLP:CLEAR\",\n      \"memory_tier\": \"hot\"\n    }\n  ],\n  \"count\": 1\n}"
       }
     ]
   }
@@ -279,8 +287,8 @@ Fast entity lookup by type. Uses an O(1) index for direct entity-to-note mapping
 
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `type` | string | yes | — | Entity type: `actor`, `cve`, `tool`, `campaign`, `person`, `location` |
-| `value` | string | yes | — | Entity value (e.g. `"apt28"`, `"CVE-2024-3094"`) |
+| `type` | string | yes | — | Entity type: `actor`, `intrusion_set`, `cve`, `tool`, `campaign`, `attack_pattern`, `sigma_rule`, `ipv4`, `domain`, `url`, `md5`, `sha1`, `sha256`, `email`, `person`, `location`, `organization` |
+| `value` | string | yes | — | Entity value (e.g. `"apt28"`, `"CVE-2024-3094"`, `"T1059"`) |
 | `k` | integer | no | `5` | Maximum results |
 
 **Response fields**:
@@ -290,7 +298,11 @@ Fast entity lookup by type. Uses an O(1) index for direct entity-to-note mapping
 | `results` | object[] | Notes referencing this entity |
 | `results[].id` | string | Note ID |
 | `results[].content` | string | First 300 characters of note content |
-| `results[].tier` | string | Epistemic tier |
+| `results[].tier` | string | Epistemic tier (`A`, `B`, `C`, `D`) |
+| `results[].source_ref` | string | Provenance reference |
+| `results[].created_at` | string | UTC ISO 8601 creation timestamp |
+| `results[].tlp` | string | Traffic Light Protocol marking |
+| `results[].memory_tier` | string | RFC-008 lifecycle tier (`hot`, `warm`, `cold`, `frozen`) |
 | `count` | integer | Number of results |
 
 ---

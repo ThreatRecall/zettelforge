@@ -137,3 +137,116 @@ def test_threatrecall_tool_name_is_rewritten(monkeypatch, reset_mcp_singleton):
     assert captured.get("called") is True
     assert "version" in result
     assert "total_notes" in result
+
+
+def test_mcp_recall_defaults_to_exclude_superseded_and_returns_provenance(reset_mcp_singleton):
+    """Spec 002 FR-009: zettelforge_recall defaults to exclude_superseded=True with provenance."""
+    import zettelforge.mcp.server as server
+    from zettelforge.note_schema import Content, Embedding, Links, MemoryNote, Metadata, Semantic
+
+    calls: list[dict] = []
+
+    sample = MemoryNote(
+        id="note_active_1",
+        created_at="2026-12-01T00:00:00",
+        updated_at="2026-12-01T00:00:00",
+        content=Content(raw="APT28 targets NATO", source_type="report", source_ref="cert-2026-1"),
+        semantic=Semantic(context="APT28 targeting", entities=["apt28"]),
+        embedding=Embedding(vector=[0.1] * 4, dimensions=4),
+        links=Links(superseded_by=None),
+        metadata=Metadata(tier="A", tlp="AMBER", memory_tier="hot", salience_score=0.88),
+    )
+
+    class _FakeMM:
+        def recall(
+            self,
+            query: str,
+            domain: str | None = None,
+            k: int = 10,
+            exclude_superseded: bool = True,
+        ) -> list[MemoryNote]:
+            calls.append(
+                {
+                    "query": query,
+                    "domain": domain,
+                    "k": k,
+                    "exclude_superseded": exclude_superseded,
+                }
+            )
+            return [sample]
+
+    server._mm = _FakeMM()  # type: ignore[assignment]
+
+    res_default = server.handle_tool_call("zettelforge_recall", {"query": "APT28"})
+    assert calls[-1]["exclude_superseded"] is True
+    item = res_default["results"][0]
+    assert item["source_ref"] == "cert-2026-1"
+    assert item["created_at"] == "2026-12-01T00:00:00"
+    assert item["tlp"] == "AMBER"
+    assert item["memory_tier"] == "hot"
+    assert item["salience_score"] == pytest.approx(0.88)
+    assert item["superseded_by"] is None
+
+    server.handle_tool_call(
+        "zettelforge_recall", {"query": "APT28", "exclude_superseded": False}
+    )
+    assert calls[-1]["exclude_superseded"] is False
+
+
+def test_mcp_entity_supports_cti_ioc_types_and_routes_actor_aliases(reset_mcp_singleton):
+    """Spec 002 FR-010: zettelforge_entity enum includes CTI/IOC types and uses recall_actor."""
+    import zettelforge.mcp.server as server
+    from zettelforge.note_schema import Content, Embedding, MemoryNote, Metadata, Semantic
+
+    entity_tool = next(t for t in server.TOOLS if t["name"] == "zettelforge_entity")
+    enum_types = set(entity_tool["inputSchema"]["properties"]["type"]["enum"])
+    for expected in (
+        "actor",
+        "intrusion_set",
+        "cve",
+        "attack_pattern",
+        "sigma_rule",
+        "ipv4",
+        "domain",
+        "url",
+        "sha256",
+        "organization",
+    ):
+        assert expected in enum_types
+
+    routed: list[tuple[str, str]] = []
+    sample = MemoryNote(
+        id="note_ent_1",
+        created_at="2026-12-01T00:00:00",
+        updated_at="2026-12-01T00:00:00",
+        content=Content(raw="Fancy Bear T1059", source_type="report", source_ref="feed-1"),
+        semantic=Semantic(context="ctx"),
+        embedding=Embedding(vector=[0.1] * 4, dimensions=4),
+        metadata=Metadata(tier="B", tlp="GREEN", memory_tier="warm"),
+    )
+
+    class _FakeMM:
+        def recall_actor(self, actor_name: str, k: int = 5) -> list[MemoryNote]:
+            routed.append(("recall_actor", actor_name))
+            return [sample]
+
+        def recall_entity(
+            self, entity_type: str, entity_value: str, k: int = 5
+        ) -> list[MemoryNote]:
+            routed.append(("recall_entity", f"{entity_type}:{entity_value}"))
+            return [sample]
+
+    server._mm = _FakeMM()  # type: ignore[assignment]
+
+    actor_res = server.handle_tool_call(
+        "zettelforge_entity", {"type": "actor", "value": "Fancy Bear"}
+    )
+    assert routed[-1] == ("recall_actor", "Fancy Bear")
+    assert actor_res["results"][0]["source_ref"] == "feed-1"
+    assert actor_res["results"][0]["tlp"] == "GREEN"
+
+    ttp_res = server.handle_tool_call(
+        "zettelforge_entity", {"type": "attack_pattern", "value": "T1059"}
+    )
+    assert routed[-1] == ("recall_entity", "attack_pattern:T1059")
+    assert ttp_res["count"] == 1

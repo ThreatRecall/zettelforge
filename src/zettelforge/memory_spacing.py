@@ -12,9 +12,22 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from zettelforge.note_schema import MemoryNote
+
+
+def _now_utc_naive() -> datetime:
+    """Return current UTC time as a naive datetime (no deprecated utcnow)."""
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def _parse_utc_naive(timestamp: str) -> datetime:
+    """Parse an ISO 8601 timestamp (naive UTC or timezone-aware) into naive UTC."""
+    dt = datetime.fromisoformat(timestamp)
+    if dt.tzinfo is not None:
+        return dt.astimezone(UTC).replace(tzinfo=None)
+    return dt
 
 
 @dataclass
@@ -41,7 +54,7 @@ def reinforce(note: MemoryNote) -> None:
     Cross-agent: any fleet agent's confirmation counts (all share ZettelForge).
     """
     note.metadata.reinforcement_counter += 1
-    note.metadata.last_accessed = datetime.utcnow().isoformat()
+    note.metadata.last_accessed = _now_utc_naive().isoformat()
     # memory_tier will be recomputed by tiered_decay on next retrieval
 
 
@@ -96,8 +109,8 @@ def should_reinforce(note: MemoryNote, config: SpacingConfig) -> bool:
         return True
 
     try:
-        last_access = datetime.fromisoformat(note.metadata.last_accessed)
-        age_days = (datetime.utcnow() - last_access).days
+        last_access = _parse_utc_naive(note.metadata.last_accessed)
+        age_days = max(0.0, (_now_utc_naive() - last_access).total_seconds() / 86400.0)
         return age_days >= interval_days
     except (ValueError, TypeError):
         return True
@@ -110,11 +123,11 @@ def spacing_interval_days(note: MemoryNote, config: SpacingConfig) -> float:
 
 
 def _note_age_days(note: MemoryNote) -> float:
-    """Compute note age in days from created_at."""
+    """Compute note age in days from created_at (UTC-normalized)."""
     try:
-        created = datetime.fromisoformat(note.created_at)
-        age = datetime.utcnow() - created
-        return age.total_seconds() / 86400.0
+        created = _parse_utc_naive(note.created_at)
+        age = _now_utc_naive() - created
+        return max(0.0, age.total_seconds() / 86400.0)
     except (ValueError, TypeError):
         return 0.0
 

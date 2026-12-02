@@ -49,8 +49,9 @@ def _apply_salience_and_tier_boosts(
     salience_scores: dict[str, float] | None = None,
     tier_multipliers: dict[str, float] | None = None,
     salience_weight: float = DEFAULT_SALIENCE_WEIGHT,
+    spacing_strengths: dict[str, float] | None = None,
 ) -> list[tuple[float, MemoryNote]]:
-    """Apply RFC-008 Phase 3 salience boost and memory-tier multiplier post-fusion.
+    """Apply RFC-008 Phase 3 salience boost, tier multiplier, and spacing strength post-fusion.
 
     Excludes notes whose tier multiplier is 0.0 (e.g. ``frozen``).
     """
@@ -58,6 +59,7 @@ def _apply_salience_and_tier_boosts(
         tier_multipliers if tier_multipliers is not None else DEFAULT_TIER_MULTIPLIERS
     )
     active_salience = salience_scores if salience_scores is not None else {}
+    active_spacing = spacing_strengths if spacing_strengths is not None else {}
 
     final_scored: list[tuple[float, MemoryNote]] = []
     for note_id, (base_score, note) in scores.items():
@@ -68,7 +70,8 @@ def _apply_salience_and_tier_boosts(
 
         salience = active_salience.get(note_id, getattr(note.metadata, "salience_score", 0.5))
         salience_boost = (salience - 0.5) * salience_weight
-        final_score = base_score * (1.0 + salience_boost) * tier_mult
+        spacing_mult = active_spacing.get(note_id, 1.0)
+        final_score = base_score * (1.0 + salience_boost) * tier_mult * spacing_mult
         final_scored.append((final_score, note))
 
     return sorted(final_scored, key=lambda x: x[0], reverse=True)
@@ -87,6 +90,7 @@ class BlendedRetriever:
         salience_scores: dict[str, float] | None = None,
         tier_multipliers: dict[str, float] | None = None,
         salience_weight: float = DEFAULT_SALIENCE_WEIGHT,
+        spacing_strengths: dict[str, float] | None = None,
     ) -> list[MemoryNote]:
         """
         Blend vector and graph results with normalized score fusion.
@@ -96,7 +100,7 @@ class BlendedRetriever:
         2. Normalize graph scores to [0,1] via min-max
         3. Combine with policy weights
         4. Notes found by BOTH sources get additive score bonus
-        5. Apply RFC-008 salience boost and tier multiplier (excluding FROZEN notes)
+        5. Apply RFC-008 salience boost, tier multiplier, and spacing strength (excluding FROZEN notes)
         6. Sort by combined score, return top-k
         """
         vector_weight = policy.get("vector", 0.5)
@@ -159,6 +163,7 @@ class BlendedRetriever:
             salience_scores=salience_scores,
             tier_multipliers=tier_multipliers,
             salience_weight=salience_weight,
+            spacing_strengths=spacing_strengths,
         )
         return [note for _, note in ranked[:k]]
 
@@ -172,13 +177,14 @@ class BlendedRetriever:
         salience_scores: dict[str, float] | None = None,
         tier_multipliers: dict[str, float] | None = None,
         salience_weight: float = DEFAULT_SALIENCE_WEIGHT,
+        spacing_strengths: dict[str, float] | None = None,
     ) -> list[MemoryNote]:
         """
         Reciprocal Rank Fusion (RRF) — rank-based fusion that is robust
         to score scale differences.
 
         RRF score = sum(1 / (k + rank)) across all signals.
-        Salience and tier boosts are applied post-fusion as in blend().
+        Salience, tier, and spacing boosts are applied post-fusion as in blend().
         """
         active_multipliers = (
             tier_multipliers if tier_multipliers is not None else DEFAULT_TIER_MULTIPLIERS
@@ -229,5 +235,6 @@ class BlendedRetriever:
             salience_scores=salience_scores,
             tier_multipliers=tier_multipliers,
             salience_weight=salience_weight,
+            spacing_strengths=spacing_strengths,
         )
         return [note for _, note in ranked[:k]]
