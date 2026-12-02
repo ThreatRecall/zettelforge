@@ -888,7 +888,12 @@ class SQLiteBackend(StorageBackend):
         entity_type: str,
         entity_value: str,
         relationship: str | None = None,
+        *,
+        include_expired: bool = False,
+        at_time: datetime | str | None = None,
     ) -> list[dict]:
+        from zettelforge.knowledge_graph import is_edge_temporally_valid
+
         with self._write_lock:
             self._check_open()
             # Resolve node_id
@@ -919,6 +924,9 @@ class SQLiteBackend(StorageBackend):
 
         neighbors = []
         for erow in erows:
+            edge_props = json.loads(erow["properties"] or "{}")
+            if not include_expired and not is_edge_temporally_valid(edge_props, at_time=at_time):
+                continue
             neighbors.append(
                 {
                     "node": {
@@ -928,7 +936,7 @@ class SQLiteBackend(StorageBackend):
                         "properties": json.loads(erow["to_props"] or "{}"),
                     },
                     "relationship": erow["relationship"],
-                    "edge_properties": json.loads(erow["properties"] or "{}"),
+                    "edge_properties": edge_props,
                     "note_id": erow["note_id"],
                 }
             )
@@ -939,8 +947,13 @@ class SQLiteBackend(StorageBackend):
         start_type: str,
         start_value: str,
         max_depth: int = 2,
+        *,
+        include_expired: bool = False,
+        at_time: datetime | str | None = None,
     ) -> list[list[dict]]:
         """BFS/DFS traversal up to max_depth.  Returns list of paths."""
+        from zettelforge.knowledge_graph import is_edge_temporally_valid
+
         with self._write_lock:
             self._check_open()
             cur = self._conn.execute(
@@ -963,7 +976,7 @@ class SQLiteBackend(StorageBackend):
             with self._write_lock:
                 self._check_open()
                 edges_cur = self._conn.execute(
-                    "SELECT e.to_node_id, e.relationship, "
+                    "SELECT e.to_node_id, e.relationship, e.properties, "
                     "nf.entity_type AS from_type, nf.entity_value AS from_value, "
                     "nt.entity_type AS to_type, nt.entity_value AS to_value "
                     "FROM kg_edges e "
@@ -974,6 +987,11 @@ class SQLiteBackend(StorageBackend):
                 )
                 erows = edges_cur.fetchall()
             for erow in erows:
+                edge_props = json.loads(erow["properties"] or "{}")
+                if not include_expired and not is_edge_temporally_valid(
+                    edge_props, at_time=at_time
+                ):
+                    continue
                 step = {
                     "from_type": erow["from_type"],
                     "from_value": erow["from_value"],

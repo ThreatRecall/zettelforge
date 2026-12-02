@@ -62,8 +62,16 @@ def handle_tool_call(name: str, arguments: dict) -> dict:
         k = arguments.get("k", 10)
         domain = arguments.get("domain")
         exclude_superseded = arguments.get("exclude_superseded", True)
+        max_tlp = arguments.get("max_tlp")
         start = time.perf_counter()
-        results = mm.recall(query, domain=domain, k=k, exclude_superseded=exclude_superseded)
+        recall_kwargs = {
+            "domain": domain,
+            "k": k,
+            "exclude_superseded": exclude_superseded,
+        }
+        if max_tlp is not None:
+            recall_kwargs["max_tlp"] = max_tlp
+        results = mm.recall(query, **recall_kwargs)
         latency = time.perf_counter() - start
         return {
             "results": [
@@ -90,20 +98,30 @@ def handle_tool_call(name: str, arguments: dict) -> dict:
     elif name == "zettelforge_synthesize":
         query = arguments.get("query", "")
         fmt = arguments.get("format", "direct_answer")
-        result = mm.synthesize(query, format=fmt, k=10)
+        max_tlp = arguments.get("max_tlp")
+        synth_kwargs = {"format": fmt, "k": 10}
+        if max_tlp is not None:
+            synth_kwargs["max_tlp"] = max_tlp
+        result = mm.synthesize(query, **synth_kwargs)
+        meta = result.get("metadata", {})
         return {
             "synthesis": result.get("synthesis", {}),
-            "sources_count": result.get("metadata", {}).get("sources_count", 0),
+            "sources_count": meta.get("sources_count", 0),
+            "tlp": meta.get("tlp", ""),
         }
 
     elif name == "zettelforge_entity":
         entity_type = arguments.get("type", "actor")
         value = arguments.get("value", "")
         k = arguments.get("k", 5)
+        max_tlp = arguments.get("max_tlp")
+        entity_kwargs = {"k": k}
+        if max_tlp is not None:
+            entity_kwargs["max_tlp"] = max_tlp
         if entity_type in ("actor", "intrusion_set"):
-            results = mm.recall_actor(value, k=k)
+            results = mm.recall_actor(value, **entity_kwargs)
         else:
-            results = mm.recall_entity(entity_type, value, k=k)
+            results = mm.recall_entity(entity_type, value, **entity_kwargs)
         return {
             "results": [
                 {
@@ -207,6 +225,10 @@ TOOLS = [
                     "description": "Exclude notes superseded by newer intelligence (default: true)",
                     "default": True,
                 },
+                "max_tlp": {
+                    "type": "string",
+                    "description": "Optional maximum TLP sensitivity (TLP:CLEAR, TLP:GREEN, TLP:AMBER, TLP:AMBER+STRICT, TLP:RED)",
+                },
             },
             "required": ["query"],
         },
@@ -229,6 +251,10 @@ TOOLS = [
                         "relationship_map",
                     ],
                 },
+                "max_tlp": {
+                    "type": "string",
+                    "description": "Optional maximum TLP sensitivity for source notes",
+                },
             },
             "required": ["query"],
         },
@@ -250,7 +276,11 @@ TOOLS = [
                         "campaign",
                         "attack_pattern",
                         "sigma_rule",
+                        "yara_rule",
                         "ipv4",
+                        "ipv6",
+                        "cidr",
+                        "asn",
                         "domain",
                         "url",
                         "md5",
@@ -267,6 +297,10 @@ TOOLS = [
                     "description": "Entity value (e.g., 'apt28', 'CVE-2024-3094', 'T1059')",
                 },
                 "k": {"type": "integer", "description": "Max results", "default": 5},
+                "max_tlp": {
+                    "type": "string",
+                    "description": "Optional maximum TLP sensitivity",
+                },
             },
             "required": ["type", "value"],
         },

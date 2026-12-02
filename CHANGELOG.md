@@ -37,6 +37,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entities for both explicitly labeled references (`sigma:...` / `Sigma Rule:`
   UUIDs) and SigmaHQ-style bare rule IDs with metadata-suffix false-positive
   guards. (#185)
+- **CTI Governance, Bundled Aliases, IOC Refanging & Temporal Edges (Spec 002 Phase 2):**
+  - End-to-end Traffic Light Protocol (`TLP:CLEAR` .. `TLP:RED`) read filtering (`max_tlp`) across `MemoryManager.recall()`, `recall_entity()`, `recall_actor()`, `get_context()`, `synthesize()`, and MCP tools, plus high-water-mark TLP annotation on synthesis responses and a fail-closed cloud-LLM TLP egress guard (`TLPEgressViolationError`) blocking `TLP:AMBER+STRICT`/`TLP:RED` notes on `litellm` unless explicitly overridden via `ZETTELFORGE_CLOUD_MAX_TLP` / `governance.cloud_max_tlp`.
+  - Bundled MITRE ATT&CK / MISP threat-actor and tool alias table (`src/zettelforge/data/cti_aliases.json`, 100+ mappings) loaded automatically beneath `~/.amem/entity_aliases.json` overrides for zero-config SQLite deployments.
+  - IOC refanging (`hxxp://`, `[.]`, `[@]`, `[:]`) during extraction without mutating raw note content, new `ipv6`, `cidr`, `asn`, and `yara_rule` extractors, and non-routable IP (RFC 1918 / loopback / documentation) hub suppression in knowledge graph updates.
+  - Temporal edge validity enforcement (`valid_from`, `valid_until`, `revoked`) across `SQLiteBackend`, `KnowledgeGraph`, `GraphRetriever`, and `MemoryManager.traverse_graph()`.
 - **Architecture Decision Records, RFC-019, and Code Quality CI.** Adds
   ADRs 0001–0004 (`docs/adr/`) (#186), RFC-019 threat analyst engine primitives
   (#193), and a report-only Code Quality workflow running `mypy` + `ruff` into

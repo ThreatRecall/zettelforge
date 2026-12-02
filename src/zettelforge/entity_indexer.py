@@ -12,6 +12,7 @@ Conversational Entity Extension (RFC-001):
 import atexit
 import contextlib
 import fcntl
+import ipaddress
 import json
 import os
 import re
@@ -93,6 +94,19 @@ class EntityExtractor:
         "ipv4": re.compile(
             r"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\b",
         ),
+        "ipv6": re.compile(
+            r"(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![0-9a-fA-F:/])",
+        ),
+        "cidr": re.compile(
+            r"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)/(?:3[0-2]|[12]?\d)\b"
+            r"|(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}/(?:12[0-8]|1[01]\d|[1-9]?\d)\b",
+        ),
+        "asn": re.compile(r"\b(AS[1-9]\d{0,9})\b", re.IGNORECASE),
+        "yara_rule": re.compile(
+            r"\byara(?:\s+rule)?:\s*([a-zA-Z0-9][a-zA-Z0-9_-]+[a-zA-Z0-9])\b"
+            r"|\brule\s+([A-Za-z_][A-Za-z0-9_]{2,})\s*(?::\s*[A-Za-z0-9_\s]+)?\{",
+            re.IGNORECASE,
+        ),
         "domain": re.compile(
             r"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)"
             r"+(?:com|net|org|io|co|info|biz|gov|mil|edu|int|ru|cn|de|uk|fr|jp|br|in|au|us|ca"
@@ -108,6 +122,18 @@ class EntityExtractor:
         "email": re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b"),
     }
 
+    # Defanged IOC normalization rules (applied to a temporary copy during extraction)
+    _REFANG_RULES: ClassVar[tuple[tuple[re.Pattern[str], str], ...]] = (
+        (re.compile(r"\bh(?:xx|\[tt\])ps(?:\[:\]|:)//", re.IGNORECASE), "https://"),
+        (re.compile(r"\bh(?:xx|\[tt\])p(?:\[:\]|:)//", re.IGNORECASE), "http://"),
+        (re.compile(r"\bhttp\[s\](?:\[:\]|:)//", re.IGNORECASE), "https://"),
+        (re.compile(r"\b(https?)\[:\]//", re.IGNORECASE), r"\1://"),
+        (re.compile(r"\bfxp(?:\[:\]|:)//", re.IGNORECASE), "ftp://"),
+        (re.compile(r"\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)", re.IGNORECASE), "."),
+        (re.compile(r"\[@\]|\(@\)|\{@\}|\[at\]|\(at\)", re.IGNORECASE), "@"),
+        (re.compile(r"\[:\]"), ":"),
+    )
+
     # All entity types the system recognizes
     ENTITY_TYPES: ClassVar[list[str]] = [
         # CTI (regex)
@@ -118,8 +144,12 @@ class EntityExtractor:
         "campaign",
         "attack_pattern",
         "sigma_rule",
+        "yara_rule",
         # IOC / STIX Cyber Observables (regex)
         "ipv4",
+        "ipv6",
+        "cidr",
+        "asn",
         "domain",
         "url",
         "md5",
@@ -340,15 +370,42 @@ class EntityExtractor:
 
         return [c for c in candidates if c.lower() not in fp_hashes]
 
+    @classmethod
+    def refang_text(cls, text: str) -> str:
+        """Return a refanged copy of ``text`` without mutating the original.
+
+        Converts common CTI defanging forms (``hxxp://``, ``[.]``, ``[@]``,
+        ``[:]``) back into canonical observable forms for regex extraction.
+        """
+        refanged = text
+        for pattern, replacement in cls._REFANG_RULES:
+            refanged = pattern.sub(replacement, refanged)
+        return refanged
+
+    @staticmethod
+    def is_non_routable_ip(ip_value: str) -> bool:
+        """Return True for RFC 1918, loopback, link-local, or documentation IPs.
+
+        Used to prevent private/internal addresses (e.g., ``10.0.0.1``,
+        ``192.168.1.1``, ``127.0.0.1``, ``::1``, ``192.0.2.1``) from becoming
+        cross-incident hubs in the knowledge graph.
+        """
+        try:
+            addr = ipaddress.ip_address(ip_value.strip())
+        except ValueError:
+            return False
+        return not addr.is_global
+
     def extract_regex(self, text: str) -> dict[str, list[str]]:
         """Extract CTI + IOC + conversational entities using regex. Fast, no LLM."""
         results: dict[str, list[str]] = {}
+        scan_text = self.refang_text(text)
 
         # Hash IOC types that need false-positive filtering
         hash_types = {"md5", "sha1", "sha256"}
 
         for entity_type, pattern in self.REGEX_PATTERNS.items():
-            matches = pattern.findall(text)
+            matches = pattern.findall(scan_text)
             # Multi-group patterns (alternations) yield tuples with one
             # non-empty group per match; single-group patterns yield strings.
             flattened = (
@@ -356,7 +413,27 @@ class EntityExtractor:
             )
             normalized = list(set(m.lower().replace(" ", "-") for m in flattened if m))
             if entity_type in hash_types:
-                normalized = self._filter_false_positive_hashes(normalized, text)
+                normalized = self._filter_false_positive_hashes(normalized, scan_text)
+            elif entity_type == "ipv6":
+                valid_v6: list[str] = []
+                for cand in normalized:
+                    if cand == "::":
+                        continue
+                    try:
+                        addr = ipaddress.IPv6Address(cand)
+                        valid_v6.append(addr.compressed)
+                    except ValueError:
+                        continue
+                normalized = list(dict.fromkeys(valid_v6))
+            elif entity_type == "cidr":
+                valid_cidrs: list[str] = []
+                for cand in normalized:
+                    try:
+                        net = ipaddress.ip_network(cand, strict=False)
+                        valid_cidrs.append(str(net))
+                    except ValueError:
+                        continue
+                normalized = list(dict.fromkeys(valid_cidrs))
             results[entity_type] = normalized
 
         # Person names from dialogue format

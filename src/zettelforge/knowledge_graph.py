@@ -19,7 +19,7 @@ import os
 import threading
 import uuid
 from collections import deque
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,6 +29,54 @@ if TYPE_CHECKING:
     from zettelforge.neo4j_knowledge_graph import Neo4jKnowledgeGraph
 
 _logger = get_logger("zettelforge.knowledge_graph")
+
+
+def _parse_utc_naive_ts(value: str | datetime) -> datetime:
+    """Parse an ISO 8601 timestamp string or datetime into naive UTC."""
+    dt = value if isinstance(value, datetime) else datetime.fromisoformat(value)
+    if dt.tzinfo is not None:
+        return dt.astimezone(UTC).replace(tzinfo=None)
+    return dt
+
+
+def is_edge_temporally_valid(
+    properties: dict | None,
+    *,
+    at_time: datetime | str | None = None,
+) -> bool:
+    """Return False if an edge is revoked or outside its [valid_from, valid_until] window.
+
+    Edges without ``revoked``, ``valid_from``, or ``valid_until`` properties
+    remain unconditionally valid for backward compatibility.
+    """
+    if not properties or not isinstance(properties, dict):
+        return True
+    if properties.get("revoked") is True:
+        return False
+
+    valid_from = properties.get("valid_from")
+    valid_until = properties.get("valid_until")
+    if not valid_from and not valid_until:
+        return True
+
+    ref_dt = (
+        _parse_utc_naive_ts(at_time)
+        if at_time is not None
+        else datetime.now(UTC).replace(tzinfo=None)
+    )
+    if valid_from:
+        try:
+            if ref_dt < _parse_utc_naive_ts(str(valid_from)):
+                return False
+        except (ValueError, TypeError):
+            pass
+    if valid_until:
+        try:
+            if ref_dt > _parse_utc_naive_ts(str(valid_until)):
+                return False
+        except (ValueError, TypeError):
+            pass
+    return True
 
 
 # Pre-v2.5.1 writers (now removed from the codebase, but persisted on disk
@@ -384,7 +432,13 @@ class KnowledgeGraph:
         return list(self._edges_from.get(node_id, []))
 
     def get_neighbors(
-        self, entity_type: str, entity_value: str, relationship: str | None = None
+        self,
+        entity_type: str,
+        entity_value: str,
+        relationship: str | None = None,
+        *,
+        include_expired: bool = False,
+        at_time: datetime | str | None = None,
     ) -> list[dict]:
         """Get all adjacent nodes (outgoing edges) for a given node."""
         node_id = self._node_index.get(entity_type, {}).get(entity_value)
@@ -394,6 +448,10 @@ class KnowledgeGraph:
         neighbors = []
         for edge in self._edges_from.get(node_id, []):
             if relationship and edge["relationship"] != relationship:
+                continue
+            if not include_expired and not is_edge_temporally_valid(
+                edge.get("properties"), at_time=at_time
+            ):
                 continue
             to_node = self._nodes.get(edge["to_node_id"])
             if to_node:
@@ -406,7 +464,15 @@ class KnowledgeGraph:
                 )
         return neighbors
 
-    def traverse(self, start_type: str, start_value: str, max_depth: int = 2) -> list[dict]:
+    def traverse(
+        self,
+        start_type: str,
+        start_value: str,
+        max_depth: int = 2,
+        *,
+        include_expired: bool = False,
+        at_time: datetime | str | None = None,
+    ) -> list[dict]:
         """Traverse the graph up to max_depth."""
         start_node_id = self._node_index.get(start_type, {}).get(start_value)
         if not start_node_id:
@@ -421,6 +487,10 @@ class KnowledgeGraph:
             visited.add(current_id)
 
             for edge in self._edges_from.get(current_id, []):
+                if not include_expired and not is_edge_temporally_valid(
+                    edge.get("properties"), at_time=at_time
+                ):
+                    continue
                 to_id = edge["to_node_id"]
                 rel = edge["relationship"]
                 to_node = self._nodes.get(to_id)

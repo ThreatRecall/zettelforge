@@ -10,6 +10,11 @@ import hashlib
 import threading
 import time
 
+from zettelforge.governance_validator import (
+    assert_tlp_cloud_egress_allowed,
+    max_tlp_marking,
+    tlp_allowed,
+)
 from zettelforge.json_parse import extract_json
 from zettelforge.log import get_logger
 from zettelforge.ocsf import SEVERITY_HIGH, STATUS_FAILURE, log_api_activity
@@ -47,6 +52,7 @@ class SynthesisGenerator:
         format: str = "direct_answer",
         k: int = 10,
         tier_filter: list[str] | None = None,
+        max_tlp: str | None = None,
     ) -> dict:
         """
         Synthesize an answer from retrieved notes.
@@ -56,7 +62,8 @@ class SynthesisGenerator:
             memory_manager: MemoryManager instance
             format: Response format (direct_answer, synthesized_brief, timeline_analysis, relationship_map)
             k: Number of notes to retrieve
-            tier_filter: Tier filter (A, B, C) - defaults to ["A", "B"]
+            tier_filter: Tier filter (A, B, C) - defaults to ["A", "B", "C"]
+            max_tlp: Optional maximum TLP sensitivity allowed for retrieved source notes
 
         Returns:
             Synthesis result dictionary with answer, sources, metadata
@@ -65,8 +72,14 @@ class SynthesisGenerator:
         assert_no_prompt_injection(query, field="synthesis.query")
         tier_filter = tier_filter or ["A", "B", "C"]  # Include all tiers by default
 
-        # Retrieve notes
-        notes = self._retrieve_notes(query, memory_manager, k, tier_filter)
+        # Retrieve notes (respecting max_tlp when specified)
+        notes = self._retrieve_notes(query, memory_manager, k, tier_filter, max_tlp=max_tlp)
+
+        # Enforce cloud-LLM TLP egress policy before sending note content to LLM
+        assert_tlp_cloud_egress_allowed(notes)
+
+        # Compute high-water-mark TLP across all source notes used
+        high_water_tlp = max_tlp_marking(n.metadata.tlp for n in notes) if notes else "TLP:CLEAR"
 
         # Build context
         context = self._build_context(notes)
@@ -90,11 +103,19 @@ class SynthesisGenerator:
                 "confidence_threshold": self.confidence_threshold,
                 "sources_count": len(notes),
                 "tier_filter": tier_filter,
+                "tlp": high_water_tlp,
             },
             "sources": [self._note_to_source(n) for n in notes[:10]],
         }
 
-    def _retrieve_notes(self, query: str, memory_manager, k: int, tier_filter: list[str]):
+    def _retrieve_notes(
+        self,
+        query: str,
+        memory_manager,
+        k: int,
+        tier_filter: list[str],
+        max_tlp: str | None = None,
+    ):
         """Retrieve notes via hybrid search (entity + vector)."""
         if memory_manager is None:
             return []
@@ -109,19 +130,29 @@ class SynthesisGenerator:
 
         for etype, elist in entities.items():
             for evalue in elist:
-                entity_notes = memory_manager.recall_entity(etype, evalue, k=5)
+                try:
+                    entity_notes = memory_manager.recall_entity(etype, evalue, k=5, max_tlp=max_tlp)
+                except TypeError:
+                    entity_notes = memory_manager.recall_entity(etype, evalue, k=5)
                 notes.extend(entity_notes)
 
         # Second: Fall back to vector recall for semantic similarity
         if len(notes) < k:
-            vector_results = memory_manager.recall(query, k=k * 2)
+            try:
+                vector_results = memory_manager.recall(query, k=k * 2, max_tlp=max_tlp)
+            except TypeError:
+                vector_results = memory_manager.recall(query, k=k * 2)
             notes.extend(vector_results)
 
-        # Deduplicate and filter by tier
+        # Deduplicate and filter by tier and TLP
         seen_ids = set()
         unique_notes = []
         for n in notes:
-            if n.id not in seen_ids and n.metadata.tier in tier_filter:
+            if (
+                n.id not in seen_ids
+                and n.metadata.tier in tier_filter
+                and tlp_allowed(n.metadata.tlp, max_tlp)
+            ):
                 seen_ids.add(n.id)
                 unique_notes.append(n)
 
@@ -287,6 +318,7 @@ Format as valid JSON matching the specified schema."""
             "relevance_score": min(1.0, note.metadata.confidence),
             "quote": note.content.raw[:200] if note.content.raw else "",
             "tier": note.metadata.tier,
+            "tlp": note.metadata.tlp,
         }
 
     def _estimate_tokens(self, text: str) -> int:

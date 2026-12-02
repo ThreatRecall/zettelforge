@@ -189,3 +189,163 @@ class GovernanceViolationError(Exception):
     """Raised when a governance rule is violated."""
 
     pass
+
+
+class TLPEgressViolationError(GovernanceViolationError):
+    """Raised when restricted TLP notes would be sent to a cloud LLM provider."""
+
+    def __init__(self, message: str, *, note_ids: list[str], highest_tlp: str, max_allowed: str):
+        super().__init__(message)
+        self.note_ids = note_ids
+        self.highest_tlp = highest_tlp
+        self.max_allowed = max_allowed
+
+
+# ── Traffic Light Protocol (TLP 2.0 + v1 WHITE compat) ───────────────────────
+
+_TLP_RANK: dict[str, int] = {
+    "": 0,
+    "CLEAR": 0,
+    "WHITE": 0,
+    "GREEN": 1,
+    "AMBER": 2,
+    "AMBER+STRICT": 3,
+    "AMBER_STRICT": 3,
+    "RED": 4,
+}
+
+_RANK_TO_CANONICAL_TLP: dict[int, str] = {
+    0: "TLP:CLEAR",
+    1: "TLP:GREEN",
+    2: "TLP:AMBER",
+    3: "TLP:AMBER+STRICT",
+    4: "TLP:RED",
+}
+
+_CLOUD_LLM_PROVIDERS: frozenset[str] = frozenset({"litellm"})
+_DEFAULT_CLOUD_MAX_TLP: str = "TLP:AMBER"
+
+
+def _strip_tlp_prefix(tlp: str | None) -> str:
+    raw = (tlp or "").strip().upper()
+    if raw.startswith("TLP:"):
+        raw = raw[4:].strip()
+    return raw.replace(" ", "")
+
+
+def tlp_rank(tlp: str | None) -> int:
+    """Return numeric TLP sensitivity rank ``0..4``.
+
+    Empty / unmarked / ``CLEAR`` / ``WHITE`` map to ``0``; ``GREEN`` -> ``1``;
+    ``AMBER`` -> ``2``; ``AMBER+STRICT`` -> ``3``; ``RED`` -> ``4``.
+    Unknown non-empty markings fail closed at rank ``4`` (``TLP:RED``).
+    """
+    key = _strip_tlp_prefix(tlp)
+    if key in _TLP_RANK:
+        return _TLP_RANK[key]
+    return 4
+
+
+def normalize_tlp(tlp: str | None) -> str:
+    """Normalize a TLP string to canonical TLP 2.0 form (or ``""`` if empty)."""
+    key = _strip_tlp_prefix(tlp)
+    if not key:
+        return ""
+    return _RANK_TO_CANONICAL_TLP[tlp_rank(key)]
+
+
+def tlp_allowed(note_tlp: str | None, max_tlp: str | None) -> bool:
+    """Return True when ``note_tlp`` does not exceed ``max_tlp``.
+
+    If ``max_tlp`` is None or empty, no caller TLP filter is active and all
+    notes are allowed.
+    """
+    if max_tlp is None or not str(max_tlp).strip():
+        return True
+    return tlp_rank(note_tlp) <= tlp_rank(max_tlp)
+
+
+def max_tlp_marking(markings: Any) -> str:
+    """Return the high-water-mark canonical TLP across an iterable of markings."""
+    highest = 0
+    for m in markings:
+        rank = tlp_rank(m)
+        if rank > highest:
+            highest = rank
+    return _RANK_TO_CANONICAL_TLP[highest]
+
+
+def get_cloud_max_tlp() -> str:
+    """Return the configured maximum TLP permitted for cloud LLM egress."""
+    import os
+
+    env_val = os.environ.get("ZETTELFORGE_CLOUD_MAX_TLP", "").strip()
+    if env_val:
+        return normalize_tlp(env_val) or _DEFAULT_CLOUD_MAX_TLP
+    try:
+        from zettelforge.config import get_config
+
+        cfg_val = getattr(get_config().governance, "cloud_max_tlp", "")
+        if cfg_val:
+            return normalize_tlp(cfg_val) or _DEFAULT_CLOUD_MAX_TLP
+    except Exception:
+        _logger.debug("cloud_max_tlp_config_lookup_failed", exc_info=True)
+    return _DEFAULT_CLOUD_MAX_TLP
+
+
+def assert_tlp_cloud_egress_allowed(
+    notes: list[Any],
+    *,
+    provider: str | None = None,
+    max_cloud_tlp: str | None = None,
+) -> None:
+    """Fail closed if restricted TLP notes would be sent to a cloud LLM provider.
+
+    Local providers (``local``, ``ollama``, ``mock``) are self-hosted and always
+    permitted. Cloud providers (``litellm``) block notes exceeding
+    ``max_cloud_tlp`` (default ``TLP:AMBER``, so ``TLP:AMBER+STRICT`` and
+    ``TLP:RED`` are refused unless explicitly overridden).
+    """
+    if not notes:
+        return
+
+    active_provider = provider
+    if active_provider is None:
+        from zettelforge.llm_client import get_llm_provider
+
+        active_provider = get_llm_provider()
+
+    if (active_provider or "").strip().lower() not in _CLOUD_LLM_PROVIDERS:
+        return
+
+    ceiling = normalize_tlp(max_cloud_tlp) if max_cloud_tlp else get_cloud_max_tlp()
+    ceiling_rank = tlp_rank(ceiling)
+
+    blocked_ids: list[str] = []
+    highest_rank = 0
+    for note in notes:
+        meta = getattr(note, "metadata", None)
+        note_tlp = getattr(meta, "tlp", "") if meta is not None else ""
+        rank = tlp_rank(note_tlp)
+        if rank > ceiling_rank:
+            blocked_ids.append(str(getattr(note, "id", "")))
+            highest_rank = max(highest_rank, rank)
+
+    if blocked_ids:
+        highest_str = _RANK_TO_CANONICAL_TLP[highest_rank]
+        _logger.warning(
+            "tlp_cloud_egress_blocked",
+            provider=active_provider,
+            highest_tlp=highest_str,
+            max_cloud_tlp=ceiling,
+            blocked_count=len(blocked_ids),
+        )
+        raise TLPEgressViolationError(
+            f"Blocked cloud LLM egress via '{active_provider}': "
+            f"{len(blocked_ids)} note(s) marked up to {highest_str} exceed "
+            f"cloud limit {ceiling}. Use a local LLM provider or explicitly "
+            f"set ZETTELFORGE_CLOUD_MAX_TLP.",
+            note_ids=blocked_ids,
+            highest_tlp=highest_str,
+            max_allowed=ceiling,
+        )

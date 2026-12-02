@@ -30,6 +30,8 @@ ENTITY_TYPE_PRIORITY: dict[str, float] = {
     "infrastructure": 0.75,
     "ipv4": 0.75,
     "ipv6": 0.75,
+    "cidr": 0.75,
+    "asn": 0.75,
     "domain": 0.75,
     "url": 0.75,
     "md5": 0.75,

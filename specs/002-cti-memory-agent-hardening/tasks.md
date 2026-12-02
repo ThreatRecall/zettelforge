@@ -34,13 +34,13 @@
 
 ---
 
-## Phase 2 (PR 2 — Planned Follow-Up)
+## Phase 2 (PR 2 — Complete)
 
-- [ ] **T201**: Implement TLP hierarchy helpers and `max_tlp` filtering across `MemoryManager.recall()`, `synthesize()`, `get_context()`, and MCP tools (FR-012).
-- [ ] **T202**: Implement cloud-LLM TLP egress guard for `litellm` and high-water-mark TLP annotation on `synthesize()` output (FR-013, FR-014).
-- [ ] **T203**: Ship bundled `src/zettelforge/data/cti_aliases.json` (36+ threat-actor/tool mappings) loaded beneath `~/.amem/entity_aliases.json` (FR-015).
-- [ ] **T204**: Add IOC refanging (`hxxp`, `[.]`, `[@]`), `ipv6`/`cidr`/`asn`/`yara_rule` extraction, and RFC 1918/loopback hub suppression in `entity_indexer.py` (FR-016).
-- [ ] **T205**: Enforce temporal validity (`valid_from`/`valid_until`/`revoked`) during graph traversal and retrieval (FR-017).
+- [x] **T201**: Implement TLP hierarchy helpers and `max_tlp` filtering across `MemoryManager.recall()`, `synthesize()`, `get_context()`, and MCP tools (FR-012).
+- [x] **T202**: Implement cloud-LLM TLP egress guard for `litellm` and high-water-mark TLP annotation on `synthesize()` output (FR-013, FR-014).
+- [x] **T203**: Ship bundled `src/zettelforge/data/cti_aliases.json` (100+ threat-actor/tool mappings) loaded beneath `~/.amem/entity_aliases.json` (FR-015).
+- [x] **T204**: Add IOC refanging (`hxxp`, `[.]`, `[@]`), `ipv6`/`cidr`/`asn`/`yara_rule` extraction, and RFC 1918/loopback hub suppression in `entity_indexer.py` (FR-016).
+- [x] **T205**: Enforce temporal validity (`valid_from`/`valid_until`/`revoked`) during graph traversal and retrieval (FR-017).
 
 ---
 

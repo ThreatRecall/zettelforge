@@ -317,6 +317,7 @@ class GovernanceConfig:
     pii: PIIConfig = field(default_factory=PIIConfig)
     limits: LimitsConfig = field(default_factory=LimitsConfig)
     memory_defense: MemoryDefenseConfig = field(default_factory=MemoryDefenseConfig)
+    cloud_max_tlp: str = "TLP:AMBER"
 
 
 @dataclass
