@@ -250,3 +250,35 @@ def test_mcp_entity_supports_cti_ioc_types_and_routes_actor_aliases(reset_mcp_si
     )
     assert routed[-1] == ("recall_entity", "attack_pattern:T1059")
     assert ttp_res["count"] == 1
+
+
+def test_recall_actor_resolves_alias_and_exclude_superseded_does_not_crowd_out(
+    tmp_path, monkeypatch
+):
+    """End-to-end check on real SQLite MemoryManager for Codex/Devin PR #227 findings."""
+    from zettelforge.memory_manager import MemoryManager
+
+    monkeypatch.setenv("ZETTELFORGE_BACKEND", "sqlite")
+    mm = MemoryManager(
+        jsonl_path=str(tmp_path / "notes.jsonl"), lance_path=str(tmp_path / "lance")
+    )
+    try:
+        n1, _ = mm.remember("APT28 deployed Zebrocy against European ministries.", domain="cti", sync=True)
+        # Alias "Fancy Bear" should resolve to canonical "apt28" and find n1
+        hits = mm.recall_actor("Fancy Bear", k=5)
+        assert any(n.id == n1.id for n in hits)
+
+        # Supersede n1 with n2, then verify recall(k=1, exclude_superseded=True) returns n2
+        n2, _ = mm.remember(
+            "APT28 replaced Zebrocy with HeadLace in European ministries.",
+            domain="cti",
+            sync=True,
+        )
+        n1.links.superseded_by = n2.id
+        mm.store.rewrite_note(n1)
+
+        active = mm.recall("APT28 Zebrocy European ministries", domain="cti", k=1, exclude_superseded=True)
+        assert len(active) == 1
+        assert active[0].id == n2.id
+    finally:
+        mm.store.close()

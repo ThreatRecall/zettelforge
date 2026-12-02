@@ -418,12 +418,13 @@ class SQLiteBackend(StorageBackend):
     # ── Note Operations ─────────────────────────────────────────────────
 
     def write_note(self, note: MemoryNote) -> None:
+        now_utc = datetime.now(UTC).replace(tzinfo=None).isoformat()
         if not note.id:
-            note.id = f"note_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
+            note.id = f"note_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
         if not note.created_at:
-            note.created_at = datetime.now().isoformat()
+            note.created_at = now_utc
         if not note.updated_at:
-            note.updated_at = datetime.now().isoformat()
+            note.updated_at = now_utc
 
         row = _note_to_row(note)
         values = [row[c] for c in _NOTE_COLUMNS]
@@ -434,7 +435,7 @@ class SQLiteBackend(StorageBackend):
         log_file_activity(self.db_path, "Create", actor="SQLiteBackend.write_note", note_id=note.id)
 
     def rewrite_note(self, note: MemoryNote) -> None:
-        note.updated_at = datetime.now().isoformat()
+        note.updated_at = datetime.now(UTC).replace(tzinfo=None).isoformat()
         row = _note_to_row(note)
         values = [row[c] for c in _NOTE_COLUMNS]
         with self._write_lock:

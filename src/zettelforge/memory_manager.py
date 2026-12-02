@@ -864,13 +864,16 @@ class MemoryManager:
         # requires real similarity scores for min-max fusion. Without this,
         # commit 0e1c73 fails with ValueError: too many values to unpack.
         _vector_start = time.perf_counter()
+        vector_k = max(k * 2, k + 5) if exclude_superseded else k
         vector_scored: list[tuple] = self.retriever.retrieve(
             query=query,
             domain=domain,
-            k=k,
+            k=vector_k,
             include_links=include_links,
             return_scores=True,
         )
+        if exclude_superseded:
+            vector_scored = [(n, s) for n, s in vector_scored if not n.links.superseded_by]
         _vector_latency_ms = (time.perf_counter() - _vector_start) * 1000
 
         # Temporal boost: for temporal queries, prioritize notes containing dates from the query
@@ -911,6 +914,13 @@ class MemoryManager:
         graph_retriever = GraphRetriever(StoreGraphSource(self.store))
         _graph_start = time.perf_counter()
         graph_results = graph_retriever.retrieve_note_ids(query_entities=resolved, max_depth=2)
+        if exclude_superseded and graph_results:
+            filtered_graph = []
+            for gr in graph_results:
+                g_note = self.store.get_note_by_id(gr.note_id)
+                if g_note is not None and not g_note.links.superseded_by:
+                    filtered_graph.append(gr)
+            graph_results = filtered_graph
         _graph_latency_ms = (time.perf_counter() - _graph_start) * 1000
 
         blender = BlendedRetriever()
@@ -960,10 +970,10 @@ class MemoryManager:
         def _is_tier_eligible(candidate: MemoryNote) -> bool:
             return tier_multipliers.get(candidate.metadata.memory_tier or "warm", 0.5) != 0.0
 
-        # Fallback: if blending produced fewer results than eligible (non-excluded)
-        # vector candidates, use the bare-note projection of eligible vector results.
+        # Fallback: if blending produced fewer results than expected eligible
+        # vector candidates (up to k), use the bare-note projection of eligible vector results.
         eligible_vector = [note for note, _ in vector_scored if _is_tier_eligible(note)]
-        if len(results) < len(eligible_vector):
+        if len(results) < min(k, len(eligible_vector)):
             results = eligible_vector[:k]
 
         # Causal retrieval boost: traverse causal edges when intent is CAUSAL
@@ -1226,22 +1236,27 @@ class MemoryManager:
         return self.recall_entity("cve", cve_id.upper(), k)
 
     def recall_actor(self, actor_name: str, k: int = 5) -> list[MemoryNote]:
-        """Fast lookup by threat actor name.
+        """Fast lookup by threat actor name with automatic alias resolution.
 
         Searches legacy 'actor', STIX 'threat_actor', and STIX
-        'intrusion_set' entity types. APT/UNC/FIN-style designations are
-        extracted as intrusion_set, but older stores may still have actor.
+        'intrusion_set' entity types using both the resolved canonical name
+        and the lowercased raw name.
         """
-        results = []
-        seen = set()
-        for entity_type in ("actor", "threat_actor", "intrusion_set"):
-            if len(results) >= k:
-                break
-            entity_results = self.recall_entity(entity_type, actor_name.lower(), k - len(results))
-            for note in entity_results:
-                if note.id not in seen:
-                    results.append(note)
-                    seen.add(note.id)
+        canonical = self.resolver.resolve("actor", actor_name).lower()
+        raw_lower = actor_name.lower()
+        lookup_names = [canonical] if canonical == raw_lower else [canonical, raw_lower]
+
+        results: list[MemoryNote] = []
+        seen: set[str] = set()
+        for name in lookup_names:
+            for entity_type in ("actor", "threat_actor", "intrusion_set"):
+                if len(results) >= k:
+                    break
+                entity_results = self.recall_entity(entity_type, name, k - len(results))
+                for note in entity_results:
+                    if note.id not in seen:
+                        results.append(note)
+                        seen.add(note.id)
         return results
 
     def recall_technique(self, technique_id: str, k: int = 25) -> list[MemoryNote]:
