@@ -472,8 +472,11 @@ class KnowledgeGraph:
         *,
         include_expired: bool = False,
         at_time: datetime | str | None = None,
+        max_tlp: str | None = None,
     ) -> list[dict]:
         """Traverse the graph up to max_depth."""
+        from zettelforge.governance_validator import tlp_allowed
+
         start_node_id = self._node_index.get(start_type, {}).get(start_value)
         if not start_node_id:
             return []
@@ -481,15 +484,18 @@ class KnowledgeGraph:
         visited = set()
         results = []
 
-        def _dfs(current_id, depth, path):
+        def _dfs(current_id: str, depth: int, path: list[dict]) -> None:
             if depth > max_depth or current_id in visited:
                 return
             visited.add(current_id)
 
             for edge in self._edges_from.get(current_id, []):
+                edge_props = edge.get("properties") or {}
                 if not include_expired and not is_edge_temporally_valid(
-                    edge.get("properties"), at_time=at_time
+                    edge_props, at_time=at_time
                 ):
+                    continue
+                if max_tlp and not tlp_allowed(str(edge_props.get("tlp") or ""), max_tlp):
                     continue
                 to_id = edge["to_node_id"]
                 rel = edge["relationship"]
@@ -577,7 +583,14 @@ class KnowledgeGraph:
         return None
 
     def get_causal_edges(
-        self, entity_type: str, entity_value: str, max_depth: int = 3, max_visited: int = 50
+        self,
+        entity_type: str,
+        entity_value: str,
+        max_depth: int = 3,
+        max_visited: int = 50,
+        *,
+        include_expired: bool = False,
+        at_time: datetime | str | None = None,
     ) -> list[dict]:
         """BFS over OUTGOING causal edges — traces forward from cause to effects."""
         node_id = self._node_index.get(entity_type, {}).get(entity_value.lower())
@@ -596,6 +609,10 @@ class KnowledgeGraph:
 
             for edge in self._edges_from.get(current_id, []):
                 if edge.get("edge_type") == "causal":
+                    if not include_expired and not is_edge_temporally_valid(
+                        edge.get("properties"), at_time=at_time
+                    ):
+                        continue
                     causal_edges.append(edge)
                     to_id = edge["to_node_id"]
                     if to_id not in visited:
@@ -604,7 +621,14 @@ class KnowledgeGraph:
         return causal_edges
 
     def get_incoming_causal(
-        self, entity_type: str, entity_value: str, max_depth: int = 3, max_visited: int = 50
+        self,
+        entity_type: str,
+        entity_value: str,
+        max_depth: int = 3,
+        max_visited: int = 50,
+        *,
+        include_expired: bool = False,
+        at_time: datetime | str | None = None,
     ) -> list[dict]:
         """BFS over INCOMING causal edges — traces back to root causes ('why' queries)."""
         node_id = self._node_index.get(entity_type, {}).get(entity_value.lower())
@@ -623,6 +647,10 @@ class KnowledgeGraph:
 
             for edge in self._edges_to.get(current_id, []):
                 if edge.get("edge_type") == "causal":
+                    if not include_expired and not is_edge_temporally_valid(
+                        edge.get("properties"), at_time=at_time
+                    ):
+                        continue
                     causal_edges.append(edge)
                     from_id = edge["from_node_id"]
                     if from_id not in visited:

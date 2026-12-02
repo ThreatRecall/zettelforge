@@ -357,6 +357,7 @@ Traverse the STIX 2.1 knowledge graph starting from a given entity. Shows relati
 | `type` | string | yes | — | Starting entity type |
 | `value` | string | yes | — | Starting entity value |
 | `max_depth` | integer | no | `2` | Maximum traversal depth |
+| `max_tlp` | string | no | — | Optional maximum TLP sensitivity for traversed graph edges |
 
 **Response fields**:
 

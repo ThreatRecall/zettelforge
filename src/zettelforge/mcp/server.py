@@ -142,7 +142,11 @@ def handle_tool_call(name: str, arguments: dict) -> dict:
         entity_type = arguments.get("type", "actor")
         value = arguments.get("value", "")
         max_depth = arguments.get("max_depth", 2)
-        paths = mm.traverse_graph(entity_type, value, max_depth=max_depth)
+        max_tlp = arguments.get("max_tlp")
+        graph_kwargs: dict = {"max_depth": max_depth}
+        if max_tlp is not None:
+            graph_kwargs["max_tlp"] = max_tlp
+        paths = mm.traverse_graph(entity_type, value, **graph_kwargs)
         return {
             "paths": [
                 [
@@ -317,6 +321,10 @@ TOOLS = [
                     "type": "integer",
                     "description": "Max traversal depth",
                     "default": 2,
+                },
+                "max_tlp": {
+                    "type": "string",
+                    "description": "Optional maximum TLP sensitivity for traversed graph edges",
                 },
             },
             "required": ["type", "value"],

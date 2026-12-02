@@ -384,14 +384,18 @@ class EntityExtractor:
 
     @staticmethod
     def is_non_routable_ip(ip_value: str) -> bool:
-        """Return True for RFC 1918, loopback, link-local, or documentation IPs.
+        """Return True for RFC 1918, loopback, link-local, or documentation IPs/CIDRs.
 
-        Used to prevent private/internal addresses (e.g., ``10.0.0.1``,
-        ``192.168.1.1``, ``127.0.0.1``, ``::1``, ``192.0.2.1``) from becoming
-        cross-incident hubs in the knowledge graph.
+        Used to prevent private/internal addresses and ranges (e.g., ``10.0.0.1``,
+        ``10.0.0.0/8``, ``192.168.1.1``, ``127.0.0.1``, ``::1``, ``192.0.2.0/24``)
+        from becoming cross-incident hubs in the knowledge graph.
         """
+        stripped = ip_value.strip()
         try:
-            addr = ipaddress.ip_address(ip_value.strip())
+            if "/" in stripped:
+                net = ipaddress.ip_network(stripped, strict=False)
+                return not net.is_global
+            addr = ipaddress.ip_address(stripped)
         except ValueError:
             return False
         return not addr.is_global

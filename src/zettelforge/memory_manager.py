@@ -933,7 +933,8 @@ class MemoryManager:
         graph_results = graph_retriever.retrieve_note_ids(
             query_entities=resolved,
             max_depth=2,
-            include_expired_edges=include_expired,
+            include_expired_edges=False,
+            max_tlp=max_tlp,
         )
         if (exclude_superseded or max_tlp) and graph_results:
             filtered_graph = []
@@ -1009,12 +1010,26 @@ class MemoryManager:
                 for evalue in elist:
                     # Forward (what does X cause?) + backward (why did X happen?)
                     all_causal = []
-                    all_causal.extend(
-                        self.store.get_causal_edges(etype, evalue, max_depth=3, max_visited=50)
-                    )
-                    all_causal.extend(
-                        self.store.get_incoming_causal(etype, evalue, max_depth=3, max_visited=50)
-                    )
+                    try:
+                        all_causal.extend(
+                            self.store.get_causal_edges(
+                                etype, evalue, max_depth=3, max_visited=50, max_tlp=max_tlp
+                            )
+                        )
+                        all_causal.extend(
+                            self.store.get_incoming_causal(
+                                etype, evalue, max_depth=3, max_visited=50, max_tlp=max_tlp
+                            )
+                        )
+                    except TypeError:
+                        all_causal.extend(
+                            self.store.get_causal_edges(etype, evalue, max_depth=3, max_visited=50)
+                        )
+                        all_causal.extend(
+                            self.store.get_incoming_causal(
+                                etype, evalue, max_depth=3, max_visited=50
+                            )
+                        )
                     for edge in all_causal:
                         # Check both endpoints for note references
                         for endpoint in ("to_node_id", "from_node_id"):
@@ -1044,7 +1059,7 @@ class MemoryManager:
         for etype, values in resolved.items():
             for evalue in values:
                 if evalue:
-                    entity_notes = self.recall_entity(etype, evalue, k=3)
+                    entity_notes = self.recall_entity(etype, evalue, k=3, max_tlp=max_tlp)
                     for en in entity_notes:
                         if en.id not in result_ids and _is_tier_eligible(en):
                             results.append(en)
@@ -1386,22 +1401,29 @@ class MemoryManager:
             "entity_index": self.indexer.stats(),
         }
 
-    def _update_knowledge_graph(self, note: MemoryNote, resolved_entities: dict[str, list[str]]):
+    def _update_knowledge_graph(
+        self, note: MemoryNote, resolved_entities: dict[str, list[str]]
+    ) -> None:
         from zettelforge.entity_indexer import EntityExtractor
 
         now = datetime.now().isoformat()
-        edge_props = {"first_observed": now, "confidence": note.metadata.confidence}
+        edge_props = {
+            "first_observed": now,
+            "confidence": note.metadata.confidence,
+            "tlp": note.metadata.tlp,
+            "note_id": note.id,
+        }
 
         # 1. Add Note node
         self.store.add_kg_node(
             "note", note.id, {"content": note.content.raw[:200], "domain": note.metadata.domain}
         )
 
-        # 2. Add Entity Nodes and MENTIONED_IN edges (suppress non-routable IP hubs)
+        # 2. Add Entity Nodes and MENTIONED_IN edges (suppress non-routable IP/CIDR hubs)
         all_entities = []
         for etype, elist in resolved_entities.items():
             for evalue in elist:
-                if etype in ("ipv4", "ipv6") and EntityExtractor.is_non_routable_ip(evalue):
+                if etype in ("ipv4", "ipv6", "cidr") and EntityExtractor.is_non_routable_ip(evalue):
                     continue
                 all_entities.append((etype, evalue))
                 self.store.add_kg_edge(
@@ -1970,6 +1992,9 @@ class MemoryManager:
         entity_value: str,
         max_depth: int = 3,
         direction: str = "forward",
+        *,
+        include_expired: bool = False,
+        max_tlp: str | None = None,
     ) -> list[dict]:
         """Trace causal provenance chain from an entity.
 
@@ -1986,11 +2011,31 @@ class MemoryManager:
             raise ValueError(f"direction must be 'forward' or 'backward', got '{direction}'")
 
         if direction == "backward":
-            causal_edges = self.store.get_incoming_causal(
-                entity_type, canonical, max_depth=max_depth
-            )
+            try:
+                causal_edges = self.store.get_incoming_causal(
+                    entity_type,
+                    canonical,
+                    max_depth=max_depth,
+                    include_expired=include_expired,
+                    max_tlp=max_tlp,
+                )
+            except TypeError:
+                causal_edges = self.store.get_incoming_causal(
+                    entity_type, canonical, max_depth=max_depth
+                )
         else:
-            causal_edges = self.store.get_causal_edges(entity_type, canonical, max_depth=max_depth)
+            try:
+                causal_edges = self.store.get_causal_edges(
+                    entity_type,
+                    canonical,
+                    max_depth=max_depth,
+                    include_expired=include_expired,
+                    max_tlp=max_tlp,
+                )
+            except TypeError:
+                causal_edges = self.store.get_causal_edges(
+                    entity_type, canonical, max_depth=max_depth
+                )
 
         chain = []
         for edge in causal_edges:
@@ -2009,12 +2054,27 @@ class MemoryManager:
             )
         return chain
 
-    def get_entity_relationships(self, entity_type: str, entity_value: str) -> list[dict]:
+    def get_entity_relationships(
+        self,
+        entity_type: str,
+        entity_value: str,
+        *,
+        include_expired: bool = False,
+        max_tlp: str | None = None,
+    ) -> list[dict]:
         """Get direct relationships for an entity from the knowledge graph."""
         # Resolve alias if necessary
         canonical = self.resolver.resolve(entity_type, entity_value)
 
-        return self.store.get_kg_neighbors(entity_type, canonical)
+        try:
+            return self.store.get_kg_neighbors(
+                entity_type,
+                canonical,
+                include_expired=include_expired,
+                max_tlp=max_tlp,
+            )
+        except TypeError:
+            return self.store.get_kg_neighbors(entity_type, canonical)
 
     def traverse_graph(
         self,
@@ -2023,6 +2083,7 @@ class MemoryManager:
         max_depth: int = 2,
         *,
         include_expired: bool = False,
+        max_tlp: str | None = None,
     ) -> list[dict]:
         """Traverse relationships from a starting entity.
 
@@ -2040,7 +2101,11 @@ class MemoryManager:
 
         try:
             return self.store.traverse_kg(
-                start_type, canonical, max_depth, include_expired=include_expired
+                start_type,
+                canonical,
+                max_depth,
+                include_expired=include_expired,
+                max_tlp=max_tlp,
             )
         except TypeError:
             return self.store.traverse_kg(start_type, canonical, max_depth)

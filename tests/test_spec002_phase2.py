@@ -122,7 +122,9 @@ class TestTLPHierarchyAndEgress:
             )
 
             # Unfiltered recall returns both; max_tlp="TLP:GREEN" excludes TLP:RED
-            green_only = mm.recall("APT28 targeting advisory", domain="cti", k=5, max_tlp="TLP:GREEN")
+            green_only = mm.recall(
+                "APT28 targeting advisory", domain="cti", k=5, max_tlp="TLP:GREEN"
+            )
             green_ids = {n.id for n in green_only}
             assert n_green.id in green_ids
             assert n_red.id not in green_ids
@@ -195,7 +197,7 @@ class TestIOCRefangingAndExtraction:
             "Beacon contacted hxxps://c2[.]evil-domain[.]org/stage2 and "
             "185[.]220[.]101[.]4 via 2606:4700:4700::1111 in 198.51.100.0/24 "
             "under AS13335. Operator email: ops[@]evil-domain[.]org. "
-            "Matched yara:apt28_zebrocy_loader and rule APT28_Implant { strings: $a = \"x\" }. "
+            'Matched yara:apt28_zebrocy_loader and rule APT28_Implant { strings: $a = "x" }. '
             "Timestamp 12:34:56 and C++ std::vector should not produce IPv6."
         )
         original_copy = str(raw)
@@ -204,7 +206,7 @@ class TestIOCRefangingAndExtraction:
 
         assert raw == original_copy
         assert set(entities["url"]) == {"https://c2.evil-domain.org/stage2"}
-        assert "c2.evil-domain.org" in entities["domain"]
+        assert set(entities["domain"]) == {"c2.evil-domain.org", "evil-domain.org"}
         assert "185.220.101.4" in entities["ipv4"]
         assert "2606:4700:4700::1111" in entities["ipv6"]
         assert "12:34:56" not in entities["ipv6"]
@@ -267,7 +269,9 @@ class TestIOCRefangingAndExtraction:
                 sync=True,
             )
             assert any(n.id == n_vt.id for n in mm.recall_actor("Bronze Silhouette", k=5))
-            assert any(n.id == n_vt.id for n in mm.recall_entity("ipv4", "185[.]220[.]101[.]9", k=5))
+            assert any(
+                n.id == n_vt.id for n in mm.recall_entity("ipv4", "185[.]220[.]101[.]9", k=5)
+            )
             assert any(
                 n.id == n_vt.id
                 for n in mm.recall_entity("ipv6", "2606:4700:4700:0000:0000:0000:0000:1111", k=5)
@@ -381,3 +385,144 @@ class TestTemporalEdgeValidity:
         active_paths = kg.traverse("actor", "apt29", max_depth=1)
         assert [p[0]["to_value"] for p in active_paths] == ["wellmess"]
         assert len(kg.traverse("actor", "apt29", max_depth=1, include_expired=True)) == 3
+
+    def test_codex_p2_graph_tlp_causal_temporal_cidr_and_entity_aug(self, tmp_path, monkeypatch):
+        from zettelforge.mcp import server as mcp_server
+
+        # 1. Non-routable CIDRs suppressed from KG hubs
+        assert EntityExtractor.is_non_routable_ip("10.0.0.0/8") is True
+        assert EntityExtractor.is_non_routable_ip("192.168.0.0/16") is True
+        assert EntityExtractor.is_non_routable_ip("198.51.100.0/24") is True
+        assert EntityExtractor.is_non_routable_ip("185.220.101.0/24") is False
+
+        monkeypatch.setenv("ZETTELFORGE_BACKEND", "sqlite")
+        mm = MemoryManager(
+            jsonl_path=str(tmp_path / "notes.jsonl"), lance_path=str(tmp_path / "lance")
+        )
+        try:
+            mm.remember(
+                "Observed internal scan from 10.0.0.0/8 toward external subnet 185.220.101.0/24.",
+                domain="cti",
+                sync=True,
+            )
+            assert mm.store.get_kg_node("cidr", "10.0.0.0/8") is None
+            assert mm.store.get_kg_node("cidr", "185.220.101.0/24") is not None
+
+            # 2. Graph traversal enforces max_tlp on edges (including MCP zettelforge_graph)
+            mm.remember(
+                "APT28 deployed Cobalt Strike in a secret operation.",
+                domain="cti",
+                metadata=Metadata(domain="cti", tlp="TLP:RED"),
+                sync=True,
+            )
+            mm.remember(
+                "APT28 deployed Mimikatz in a public report.",
+                domain="cti",
+                metadata=Metadata(domain="cti", tlp="TLP:GREEN"),
+                sync=True,
+            )
+            green_paths = mm.traverse_graph(
+                "intrusion_set", "apt28", max_depth=1, max_tlp="TLP:GREEN"
+            )
+            green_targets = {p[0]["to_value"] for p in green_paths}
+            assert "mimikatz" in green_targets
+            assert "cobalt-strike" not in green_targets
+
+            red_paths = mm.traverse_graph("intrusion_set", "apt28", max_depth=1, max_tlp="TLP:RED")
+            red_targets = {p[0]["to_value"] for p in red_paths}
+            assert {"mimikatz", "cobalt-strike"} <= red_targets
+
+            monkeypatch.setattr(mcp_server, "_mm", mm)
+            mcp_green = mcp_server.handle_tool_call(
+                "zettelforge_graph",
+                {
+                    "type": "intrusion_set",
+                    "value": "apt28",
+                    "max_depth": 1,
+                    "max_tlp": "TLP:GREEN",
+                },
+            )
+            mcp_targets = {step["to"] for path in mcp_green["paths"] for step in path}
+            assert "mimikatz" in mcp_targets
+            assert "cobalt-strike" not in mcp_targets
+
+            # 3. Causal graph traversals enforce temporal validity
+            past = (datetime.now(UTC) - timedelta(days=3)).isoformat()
+            mm.store.add_kg_edge(
+                "actor",
+                "apt28",
+                "tool",
+                "active_effect",
+                "CAUSED",
+                properties={"edge_type": "causal"},
+            )
+            mm.store.add_kg_edge(
+                "actor",
+                "apt28",
+                "tool",
+                "revoked_effect",
+                "CAUSED",
+                properties={"edge_type": "causal", "revoked": True},
+            )
+            mm.store.add_kg_edge(
+                "actor",
+                "apt28",
+                "tool",
+                "expired_effect",
+                "CAUSED",
+                properties={"edge_type": "causal", "valid_until": past},
+            )
+            fwd = mm.provenance_chain("actor", "apt28", direction="forward")
+            assert [s["to_entity"] for s in fwd] == ["tool:active_effect"]
+
+            bwd_revoked = mm.provenance_chain("tool", "revoked_effect", direction="backward")
+            assert bwd_revoked == []
+
+            # 4. Entity-augmented recall passes max_tlp so >3 RED notes do not crowd out GREEN
+            for i in range(4):
+                mm.remember(
+                    f"Classified APT29 operation detail {i}.",
+                    domain="cti",
+                    metadata=Metadata(domain="cti", tlp="TLP:RED"),
+                    sync=True,
+                )
+            green_apt29, _ = mm.remember(
+                "Public APT29 advisory note.",
+                domain="cti",
+                metadata=Metadata(domain="cti", tlp="TLP:GREEN"),
+                sync=True,
+            )
+            recalled = mm.recall("APT29 advisory", k=5, max_tlp="TLP:GREEN")
+            assert any(n.id == green_apt29.id for n in recalled)
+            assert all(n.metadata.tlp != "TLP:RED" for n in recalled)
+
+            # 5. Note-TTL include_expired=True does NOT traverse revoked edges
+            from zettelforge.note_schema import Embedding, Semantic
+
+            now_iso = datetime.now(UTC).replace(tzinfo=None).isoformat()
+            revoked_note = MemoryNote(
+                id="note-only-via-revoked-edge",
+                created_at=now_iso,
+                updated_at=now_iso,
+                content=Content(
+                    raw="Target reachable only through revoked graph edge.",
+                    source_type="report",
+                    source_ref="test",
+                ),
+                semantic=Semantic(context="isolated", keywords=[], tags=["cti"], entities=[]),
+                embedding=Embedding(vector=[0.0] * 4, model="test"),
+                metadata=Metadata(domain="cti", tlp="TLP:CLEAR"),
+            )
+            mm.store.write_note(revoked_note)
+            mm.store.add_kg_edge(
+                "intrusion_set",
+                "lazarus",
+                "note",
+                revoked_note.id,
+                "MENTIONED_IN",
+                properties={"revoked": True},
+            )
+            recalled_with_ttl = mm.recall("Lazarus", k=5, include_expired=True)
+            assert all(n.id != revoked_note.id for n in recalled_with_ttl)
+        finally:
+            mm.store.close()
