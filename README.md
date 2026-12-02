@@ -19,7 +19,7 @@ It extracts CVEs, threat actors, IOCs, and ATT&CK techniques from analyst notes 
 
 **[Star](https://github.com/ThreatRecall/zettelforge) · [`pip install zettelforge`](https://pypi.org/project/zettelforge/) · [Docs](https://docs.threatrecall.ai/) · [ThreatRecall (hosted)](https://threatrecall.ai) · [Changelog](CHANGELOG.md)**
 
-> **v2.9.0** (2026-12-01): Ships **RFC-008 Memory Salience, Spacing Effects & Tiered Decay** (Von Restorff salience scoring, reinforcement counter, HOT/WARM/COLD/FROZEN tiers), an opt-in **Neo4j path-query backend** (`pip install zettelforge[neo4j]`) with standalone sync job, a zero-config **npm MCP wrapper** (`npx --yes zettelforge`), typed `DetectionMeta` + Sigma rule ID extraction, and Python 3.11+ security dependency updates. [Full changelog](CHANGELOG.md)
+> **v2.9.0** (2026-12-02): Ships **RFC-008 Memory Salience, Spacing Effects & Tiered Decay** (Von Restorff salience scoring, spacing reinforcement, HOT/WARM/COLD/FROZEN tiers), **Spec 002 CTI Hardening** (end-to-end TLP 2.0 filtering + fail-closed cloud-LLM egress guard, 3-way Vector + Graph + SQLite FTS5 BM25 hybrid retrieval, 106 bundled MITRE ATT&CK/MISP aliases, non-mutating IOC refanging + IPv6/CIDR/ASN/YARA extractors, temporal edge validity, crash-safe enrichment replay, and strict citation verification), an opt-in **Neo4j path-query backend** (`pip install zettelforge[neo4j]`), a zero-config **npm MCP wrapper** (`npx --yes zettelforge`), typed `DetectionMeta` + Sigma rule ID extraction, and Python 3.11+ security updates. [Full changelog](CHANGELOG.md)
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ThreatRecall/zettelforge/master/docs/assets/demo.gif" width="720" alt="ZettelForge demo -- CTI agentic memory in action">
@@ -29,31 +29,35 @@ It extracts CVEs, threat actors, IOCs, and ATT&CK techniques from analyst notes 
 
 ## Upgrading to 2.9.0
 
-Use **Python 3.11 or newer** and a fresh virtual environment. This security
-update temporarily disables Maigret username discovery until upstream supports
-patched dependencies; other OSINT collectors remain available. See the
+Use **Python 3.11 or newer** and a fresh virtual environment. No manual database
+migration is required — new SQLite columns and the CTI-friendly FTS5 index
+backfill automatically on open. This security update temporarily disables
+Maigret username discovery until upstream supports patched dependencies; other
+OSINT collectors remain available. See the
 [security and upgrade notes](docs/security-update-2.9.0.md).
 
 ## The problem
 
 Every SOC loses analysts. When they leave, investigation context, actor attribution, and environment-specific false-positive patterns go with them. Their replacements re-open the same tickets, re-read the same reports, and re-build the same mental models from scratch.
 
-General-purpose AI memory systems don't fix this for security teams. They can't tell APT28 from Fancy Bear, don't know that CVE-2024-3094 is the XZ Utils backdoor, can't parse Sigma or YARA, and have no concept of MITRE ATT&CK technique IDs. When a CTI analyst gives them a year of intel reports, they get back fuzzy semantic search over chat history.
+General-purpose AI memory systems don't fix this for security teams. They can't tell APT28 from Fancy Bear, don't know that CVE-2024-3094 is the XZ Utils backdoor, can't parse Sigma or YARA, and have no concept of MITRE ATT&CK technique IDs or TLP sharing boundaries. When a CTI analyst gives them a year of intel reports, they get back fuzzy semantic search over chat history.
 
-ZettelForge was built for analysts who think in threat graphs. It extracts CVEs, threat actors, IOCs, and ATT&CK techniques automatically, resolves aliases across naming conventions, builds a knowledge graph with causal relationships, and retrieves memories using intent-aware blended search -- all in-process, with no external API dependency.
+ZettelForge was built for analysts who think in threat graphs. It extracts CVEs, threat actors, IOCs (including defanged indicators), and ATT&CK techniques automatically, resolves aliases across naming conventions, builds a temporally validated STIX 2.1 knowledge graph with causal relationships, enforces TLP 2.0 boundaries, and retrieves memories using 3-way intent-aware hybrid search -- all in-process, with no external API dependency.
 
 > Memory augmentation closes 33% of the gap between small and large models on CTI tasks ([CTI-REALM, Microsoft 2026](https://www.microsoft.com/en-us/security/blog/2026/03/20/cti-realm-a-new-benchmark-for-end-to-end-detection-rule-generation-with-ai-agents/), using GPT-4 as the large-model baseline). See [full benchmark report](benchmarks/BENCHMARK_REPORT.md) for methodology and comparisons.
 
 | Capability | ZettelForge | Mem0 | Graphiti | Cognee |
 |---|---|---|---|---|
-| CTI entity extraction (CVEs, actors, IOCs) | Yes | No | No | No |
-| STIX 2.1 ontology | Yes | No | No | No |
-| Threat actor alias resolution | Yes (APT28 = Fancy Bear) | No | No | No |
+| CTI entity extraction & IOC refanging (24 types) | Yes | No | No | No |
+| STIX 2.1 ontology & temporal edge validity | Yes | No | Partial | No |
+| Threat actor alias resolution | Yes (106 bundled MITRE/MISP aliases) | No | No | No |
+| 3-way hybrid search (Vector + Graph + CTI FTS5 BM25) | Yes | No | No | No |
+| TLP 2.0 read filtering & fail-closed cloud egress guard | Yes | No | No | No |
 | Knowledge graph with causal triples | Yes | No | Yes | Yes |
 | Intent-classified retrieval (5 types) | Yes | No | No | No |
 | In-process / no external API required | Yes | No | No | No |
 | Audit logs in OCSF schema | Yes | No | No | No |
-| MCP server (Claude Code) | Yes | No | No | No |
+| MCP server (Claude Code / Desktop) | Yes | No | No | No |
 
 ## Data Pipeline
 <p align="center">
@@ -67,23 +71,27 @@ ZettelForge was built for analysts who think in threat graphs. It extracts CVEs,
 
 ## Features
 
-**Entity Extraction** -- Automatically identifies CVEs, threat actors, intrusion sets, tools, campaigns, ATT&CK techniques, Sigma rule IDs (`sigma_rule`), IOCs (IPs, domains, hashes, URLs, emails), people, locations, organizations, events, activities, and temporal references (20 types). Regex + LLM NER with STIX 2.1 types throughout.
+**Entity Extraction & IOC Refanging** -- Automatically identifies 24 entity types across regex (18 CTI/IOC types) and LLM NER (6 conversational types): CVEs, intrusion sets, threat actors, tools, campaigns, ATT&CK techniques, Sigma rule IDs (`sigma_rule`), YARA rules (`yara_rule`), IOCs (`ipv4`, `ipv6`, `cidr`, `asn`, `domain`, `url`, `md5`, `sha1`, `sha256`, `email`), people, locations, organizations, events, activities, and temporal references. Common defanged observables (`hxxp://`, `[.]`, `[@]`, `[:]`) are refanged during extraction without mutating raw note text, and STIX 2.1 types are preserved throughout.
 
-**Knowledge Graph & Opt-in Neo4j Path-Finding** -- Entities become nodes, co-occurrence becomes edges. LLM infers causal triples ("APT28 *uses* Cobalt Strike"). Temporal edges and supersession track how intelligence evolves. SQLite is the zero-config system of record; optionally enable Neo4j (`pip install zettelforge[neo4j]`, `ZETTELFORGE_NEO4J_PATHFINDING=true`) with the standalone sync job (`python -m zettelforge.scripts.neo4j_sync`) for ~20x faster undirected shortest-path queries.
+**TLP 2.0 Governance & Fail-Closed Cloud Egress Guard** -- Enforces Traffic Light Protocol ceilings (`TLP:CLEAR` through `TLP:RED`, fail-closed on unknown markings or ceilings) across `recall()`, `recall_entity()`, `recall_actor()`, `get_context()`, `synthesize()`, `traverse_graph()`, `get_entity_relationships()`, `provenance_chain()`, and MCP tools. Synthesis responses carry high-water-mark TLP annotations, and `TLPEgressViolationError` blocks `TLP:AMBER+STRICT` and `TLP:RED` notes from leaving the host via cloud LLM providers (including fallback providers such as `litellm`) unless explicitly overridden via `ZETTELFORGE_CLOUD_MAX_TLP`.
 
-**Alias Resolution** -- APT28, Fancy Bear, Sofacy, STRONTIUM all resolve to the same actor node. Works automatically on store and recall.
+**Knowledge Graph, Temporal Validity & Opt-in Neo4j Path-Finding** -- Entities become nodes, co-occurrence becomes edges, and non-routable IP/CIDR ranges (RFC 1918, loopback, link-local, documentation) are suppressed so internal addresses never become cross-incident hubs. Edges carry TLP provenance and enforce temporal validity (`valid_from`, `valid_until`, `revoked`) across standard and causal traversals. SQLite is the zero-config system of record; optionally enable Neo4j (`pip install zettelforge[neo4j]`, `ZETTELFORGE_NEO4J_PATHFINDING=true`) with the standalone sync job (`python -m zettelforge.scripts.neo4j_sync`) for ~20x faster undirected shortest-path queries.
 
-**Blended Retrieval + Salience, Spacing & Tiered Decay (RFC-008)** -- Vector similarity (768-dim fastembed, ONNX) + graph traversal (BFS over knowledge graph edges), weighted by intent classification (5 intent types: factual, temporal, relational, causal, exploratory), then ranked with Von Restorff salience scoring, spacing-effect reinforcement (`reinforce_note()`), HOT/WARM/COLD/FROZEN lifecycle tiers (`refresh_memory_tiers()`), and cross-encoder reranking.
+**Bundled MITRE ATT&CK / MISP Alias Resolution** -- Ships with 106 bundled threat-actor and tool alias mappings (`src/zettelforge/data/cti_aliases.json`) so APT28, Fancy Bear, Sofacy, and STRONTIUM resolve to the same canonical node automatically on store and recall in zero-config SQLite mode. Customize or override locally via `~/.amem/entity_aliases.json`.
+
+**3-Way Hybrid Retrieval + Salience, Spacing & Tiered Decay (RFC-008)** -- Fuses three retrieval channels weighted by 5-type intent classification (factual, temporal, relational, causal, exploratory): 768-dim fastembed vector similarity (ONNX), BFS knowledge-graph traversal, and a synchronized CTI-friendly SQLite FTS5 BM25 index (`unicode61 tokenchars '._-:/\'` preserving Windows registry paths, mutexes, CLI flags, filenames, and hashes, with automatic local FTS5 fallback when vector retrieval stalls or errors). Results are ranked with Von Restorff salience scoring, spacing-effect reinforcement (`reinforce_note()`), HOT/WARM/COLD/FROZEN lifecycle tiers (`refresh_memory_tiers()`), and cross-encoder reranking. Authoritative/durable CTI notes (Tier A, CISA KEV, detection rules, and `knowledge` semantics) are capped at `COLD` and never auto-frozen.
 
 **Memory Evolution** -- With `evolve=True`, new intel is compared to existing memory. LLM decides ADD, UPDATE, DELETE, or NOOP. Stale intel gets superseded. Contradictions get resolved. Duplicates get skipped.
 
-**Write-Time & Prompt-Injection Defenses** -- Deterministic prompt-injection guardrails (AGE-127) across remember/recall/synthesis boundaries, plus MemSAD-inspired write-time memory anomaly defense (`audit` / `block` / `quarantine`) and optional Microsoft Presidio PII detection (`pip install zettelforge[pii]`).
+**Write-Time, Prompt-Injection & Citation Defenses** -- CTI-calibrated deterministic prompt-injection guardrails (AGE-127) across remember/recall/synthesis boundaries (allowing legitimate analyst prose like `bypass firewall/Sigma rules` and TTP playbooks while blocking adversarial injections), MemSAD-inspired write-time memory anomaly defense (`audit` / `block` / `quarantine`), optional Microsoft Presidio PII detection (`pip install zettelforge[pii]`), and strict synthesis citation grounding (`SynthesisValidator.verify_citations()`) checking both structured source lists and inline `[note_...]` text citations.
+
+**Crash-Safe Enrichment Ledger** -- Background causal extraction, LLM NER, and neighbor evolution jobs are tracked in the SQLite RFC-018 enrichment ledger (`enrichment_jobs`). On startup, `replay_orphaned_enrichment_jobs()` recovers abandoned `queued`/`running` jobs with atomic durable worker ownership claims (preventing duplicate execution across concurrent managers), oldest-first paging across large backlogs, bounded retries (`dead_lettered` / `cancelled`), and live ledger health in `get_stats()`.
 
 **Passive & Live OSINT Enrichment** -- Opt-in RFC-016 OSINT executor (`pip install zettelforge[osint]`) enriches domains, IPs, ASNs, netblocks, emails, aliases, and crypto wallets into the knowledge graph with canonical entity resolution.
 
-**RAG Synthesis** -- Synthesize answers across all stored memories with `direct_answer`, `synthesized_brief`, `timeline_analysis`, or `relationship_map` formats.
+**RAG Synthesis** -- Synthesize answers across all stored memories with `direct_answer`, `synthesized_brief`, `timeline_analysis`, or `relationship_map` formats, high-water-mark TLP markings, and verified source citations.
 
-**In-process by architecture** -- fastembed (ONNX) for embeddings, llama-cpp-python or onnxruntime-genai for optional local LLM inference, SQLite + LanceDB for storage, and Ollama on localhost by default (or 100+ providers via `pip install zettelforge[litellm]`). No external API keys are required. Outbound network access may occur on first run when embedding/LLM models are downloaded; after models are preloaded, it can run fully offline (including on air-gapped hosts).
+**In-process by architecture** -- fastembed (ONNX) for embeddings, llama-cpp-python or onnxruntime-genai for optional local LLM inference, SQLite (WAL + FTS5) + LanceDB for storage, and Ollama on localhost by default (or 100+ providers via `pip install zettelforge[litellm]`). No external API keys are required. Outbound network access may occur on first run when embedding/LLM models are downloaded; after models are preloaded, it can run fully offline (including on air-gapped hosts).
 
 **Audit logging in OCSF schema** -- Every operation emits a structured event in the Open Cybersecurity Schema Framework format. What you do with the log stream (SIEM, WORM store, nothing) is up to you.
 
@@ -97,17 +105,26 @@ pip install zettelforge
 
 ```python
 from zettelforge import MemoryManager
+from zettelforge.note_schema import Metadata
 
 mm = MemoryManager()
 
-# Store CTI -- entities (CVEs, actors, ATT&CK IDs, IOCs) extracted via regex
-mm.remember("APT28 uses Cobalt Strike for lateral movement via T1021")
+# Store CTI -- entities (CVEs, actors, ATT&CK IDs, defanged IOCs) extracted via regex
+mm.remember("APT28 uses Cobalt Strike for lateral movement via T1021 and C2 hxxps://c2[.]example[.]org/stage2")
 mm.remember("APT28 (Fancy Bear) targets NATO defense contractors with spear-phishing")
-mm.remember("CVE-2024-3094 is the XZ Utils backdoor (CVSS 10.0) affecting sshd")
+mm.remember(
+    r"Implant creates mutex Global\CobaltMutex_9f2 before beacon check-in",
+    domain="cti",
+    metadata=Metadata(domain="cti", tlp="TLP:GREEN"),
+)
 
-# Recall blends vector + graph search; alias resolution kicks in (Fancy Bear -> APT28)
-for note in mm.recall("What tools does Fancy Bear use?", k=3):
-    print(f"[{note.metadata.tier}] {note.content.raw}")
+# 3-way hybrid recall (vector + graph + FTS5 BM25) with alias resolution and TLP filtering
+for note in mm.recall("What tools does Fancy Bear use?", k=3, max_tlp="TLP:AMBER"):
+    print(f"[{note.metadata.tier} | {note.metadata.tlp}] {note.content.raw}")
+
+# Exact CTI artifact lookup powered by synchronized SQLite FTS5 BM25
+for note in mm.recall(r"Global\CobaltMutex_9f2", k=3):
+    print(note.content.raw)
 ```
 
 That works on a fresh `pip install` with no external services. Embeddings run in-process via fastembed (~80MB ONNX model downloaded on first call). `MemoryManager()` writes to `~/.amem/` by default; override with `AMEM_DATA_DIR` or via config. A runnable copy lives at [`examples/quickstart.py`](examples/quickstart.py).
@@ -119,9 +136,9 @@ ollama pull qwen3.5:9b && ollama serve
 ```
 
 ```python
-# With Ollama running, synthesize() returns a real summary across stored notes
-answer = mm.synthesize("Summarize known APT28 TTPs")
-print(answer["synthesis"]["answer"])
+# With Ollama running, synthesize() returns a TLP-annotated summary across stored notes
+answer = mm.synthesize("Summarize known APT28 TTPs", max_tlp="TLP:AMBER")
+print(answer["metadata"]["tlp"], answer["synthesis"]["answer"])
 # Background LLM NER also enriches stored notes with additional entities
 ```
 
@@ -143,20 +160,21 @@ mm.remember(
 
 Every `remember()` call triggers a pipeline:
 
-1. **Governance & Security Validation** -- input validation, AGE-127 prompt-injection guard, optional Presidio PII scan, and MemSAD write-time anomaly scoring
-2. **Entity Extraction** -- regex + LLM NER identifies CVEs, intrusion sets, threat actors, tools, campaigns, ATT&CK techniques, Sigma rule IDs, IOCs (IPv4, domain, URL, MD5/SHA1/SHA256, email), people, locations, organizations, events, activities, and temporal references (20 types)
-3. **Knowledge Graph & Salience Update** -- entities become nodes, co-occurrence becomes edges, Von Restorff salience score is computed, and LLM infers causal triples
-4. **Vector Embedding** -- 768-dim fastembed (ONNX, in-process, 7ms/embed) stored in LanceDB
+1. **Governance & Security Validation** -- input validation, CTI-calibrated AGE-127 prompt-injection guard, optional Presidio PII scan, and MemSAD write-time anomaly scoring
+2. **Entity Extraction & IOC Refanging** -- non-mutating IOC refanging + regex and LLM NER extract 24 entity types (CVEs, intrusion sets, threat actors, tools, campaigns, ATT&CK techniques, Sigma/YARA rules, IPv4/IPv6/CIDR/ASN, domains, URLs, MD5/SHA1/SHA256, emails, people, locations, organizations, events, activities, temporal references) and resolve aliases against the bundled MITRE/MISP table
+3. **Knowledge Graph & Salience Update** -- entities become nodes (suppressing non-routable IP/CIDR hubs), edges record TLP provenance and temporal bounds, Von Restorff salience score is computed, and LLM infers causal triples
+4. **Vector + Lexical Indexing** -- 768-dim fastembed (ONNX, in-process, 7ms/embed) stored in LanceDB alongside an O(1)-maintained CTI-friendly SQLite FTS5 BM25 index
 5. **Supersession Check** -- entity overlap detection marks stale notes as superseded
-6. **Dual-Stream Write** -- fast path returns in ~45ms; causal enrichment and LLM NER are tracked in the SQLite enrichment ledger and deferred to a background worker
+6. **Dual-Stream Write & Crash-Safe Ledger** -- fast path returns in ~45ms; causal enrichment and LLM NER are recorded with durable worker ownership in the SQLite enrichment ledger, deferred to a background worker, and automatically replayed on startup after crashes (when `ZETTELFORGE_ENRICHMENT_ENABLED=true`)
 
-Every `recall()` call blends two retrieval strategies:
+Every `recall()` call blends three retrieval channels:
 
-1. **Vector similarity** -- semantic search over embeddings
-2. **Graph traversal** -- BFS over knowledge graph edges, scored by hop distance
-3. **Intent routing** -- query classified as factual/temporal/relational/causal/exploratory, weights adjusted per type
-4. **Salience & Tiered Decay (RFC-008)** -- post-fusion salience boost and HOT/WARM/COLD/FROZEN tier multipliers (frozen notes excluded)
-5. **Cross-encoder reranking** -- ms-marco-MiniLM reorders final results by relevance
+1. **Vector similarity** -- semantic search over fastembed embeddings in LanceDB
+2. **Graph traversal** -- BFS over knowledge-graph edges filtered by temporal validity (`valid_from`/`valid_until`/`revoked`) and `max_tlp`, scored by hop distance
+3. **Lexical BM25 (SQLite FTS5)** -- exact-token CTI artifact matching (mutexes, registry paths, CLI flags, hashes, filenames), with automatic local FTS5 fallback if vector retrieval stalls or fails
+4. **Intent routing** -- query classified as factual/temporal/relational/causal/exploratory, weights adjusted per channel
+5. **Salience, Spacing & Tiered Decay (RFC-008)** -- post-fusion salience boost, spacing-effect memory strength, and HOT/WARM/COLD/FROZEN tier multipliers (frozen notes excluded; durable CTI notes capped at COLD)
+6. **Cross-encoder reranking & governance filtering** -- ms-marco-MiniLM reorders top candidates, with superseded-note exclusion (`exclude_superseded=True`) and TLP 2.0 ceiling enforcement (`max_tlp`)
 
 ## Use ZettelForge in Claude Desktop / Claude Code in 60 seconds
 
@@ -214,7 +232,7 @@ claude
 # Inside the session, ask: "What tools do you have available from zettelforge?"
 ```
 
-Seven tools are exposed: `zettelforge_remember`, `zettelforge_recall`, `zettelforge_synthesize`, `zettelforge_entity`, `zettelforge_graph`, `zettelforge_stats`, and `zettelforge_sync` (requires enterprise package). See the [MCP protocol reference](docs/reference/mcp-protocol.md) for full schemas, JSON-RPC request/response examples, error codes, and the lazy-singleton lifecycle. For troubleshooting, virtualenv paths, and manual tool testing, see [set-up-mcp-server](docs/how-to/set-up-mcp-server.md).
+Seven tools are exposed: `zettelforge_remember`, `zettelforge_recall` (excludes superseded notes by default and returns full provenance metadata), `zettelforge_synthesize` (returns high-water-mark `tlp`), `zettelforge_entity` (21 entity types with alias-aware actor routing), `zettelforge_graph`, `zettelforge_stats`, and `zettelforge_sync` (requires enterprise package). All read and graph tools (`zettelforge_recall`, `zettelforge_entity`, `zettelforge_synthesize`, `zettelforge_graph`) accept an optional `max_tlp` ceiling. See the [MCP protocol reference](docs/reference/mcp-protocol.md) for full schemas, JSON-RPC request/response examples, error codes, and the lazy-singleton lifecycle. For troubleshooting, virtualenv paths, and manual tool testing, see [set-up-mcp-server](docs/how-to/set-up-mcp-server.md).
 
 ## Benchmarks
 
@@ -292,6 +310,8 @@ SaaS deploys in minutes with no infrastructure to maintain. Self-hosted ships as
 | `AMEM_DATA_DIR` | `~/.amem` | Data directory |
 | `ZETTELFORGE_BACKEND` | `sqlite` | SQLite community backend. TypeDB available via enterprise extension. |
 | `ZETTELFORGE_LLM_PROVIDER` | `ollama` | `ollama` (default), `local` (`llama-cpp-python` or `onnxruntime-genai`), `litellm`, or `mock` |
+| `ZETTELFORGE_CLOUD_MAX_TLP` | `TLP:AMBER` | Maximum TLP sensitivity allowed on cloud LLM providers (`TLP:AMBER+STRICT`/`TLP:RED` blocked fail-closed) |
+| `ZETTELFORGE_ENRICHMENT_ENABLED` | `true` | Enable/disable background enrichment worker and startup replay of orphaned ledger jobs |
 | `ZETTELFORGE_NEO4J_PATHFINDING` | `false` | Route `find_shortest_path()` to Neo4j (`pip install zettelforge[neo4j]`); storage stays SQLite |
 
 See [config.default.yaml](config.default.yaml) and the [Configuration Reference](docs/reference/configuration.md) for all options.
