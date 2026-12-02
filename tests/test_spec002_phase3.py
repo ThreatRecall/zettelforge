@@ -299,3 +299,133 @@ class TestSynthesisCitationVerification:
         )
         assert is_grounded3 is False
         assert bad_ids3 == ["note_injected"]
+
+
+class TestDevinPR229Regressions:
+    """Regression coverage for Devin Review findings on PR #229."""
+
+    def test_fts_sentence_ending_artifact_and_o1_rowid_map(self, tmp_path):
+        db_path = str(tmp_path / "fts_norm.db")
+        backend = SQLiteBackend(db_path=db_path)
+        backend.initialize()
+        try:
+            # Artifact appears ONLY at the end of a sentence with trailing period
+            note = _make_note(
+                "n-sentence-end",
+                r"The process created Global\Mutex_1.",
+            )
+            note.semantic.context = "mutex creation event"
+            backend.write_note(note)
+
+            # Both bare and period-suffixed queries must match
+            bare_hits = backend.search_lexical(r"Global\Mutex_1", k=5)
+            assert [n.id for n, _ in bare_hits] == ["n-sentence-end"]
+            punct_hits = backend.search_lexical(r"Global\Mutex_1.", k=5)
+            assert [n.id for n, _ in punct_hits] == ["n-sentence-end"]
+
+            # Verify O(1) notes_fts_map preserves stable rowid across rewrites
+            with backend._write_lock:
+                orig_rowid = backend._conn.execute(
+                    "SELECT fts_rowid FROM notes_fts_map WHERE note_id = ?",
+                    (note.id,),
+                ).fetchone()[0]
+            note.content.raw = r"Updated implant dropped svchost_dropper.exe."
+            backend.rewrite_note(note)
+            with backend._write_lock:
+                new_rowid = backend._conn.execute(
+                    "SELECT fts_rowid FROM notes_fts_map WHERE note_id = ?",
+                    (note.id,),
+                ).fetchone()[0]
+            assert new_rowid == orig_rowid
+            assert [n.id for n, _ in backend.search_lexical("svchost_dropper.exe", k=5)] == [
+                "n-sentence-end"
+            ]
+
+            assert backend.delete_note(note.id) is True
+            with backend._write_lock:
+                remaining = backend._conn.execute(
+                    "SELECT count(*) FROM notes_fts_map WHERE note_id = ?",
+                    (note.id,),
+                ).fetchone()[0]
+            assert remaining == 0
+        finally:
+            backend.close()
+
+    def test_concurrent_managers_do_not_duplicate_active_enrichment_jobs(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("ZETTELFORGE_BACKEND", "sqlite")
+        monkeypatch.setenv("ZETTELFORGE_LLM_PROVIDER", "mock")
+
+        mm1 = MemoryManager(
+            jsonl_path=str(tmp_path / "notes.jsonl"), lance_path=str(tmp_path / "lance")
+        )
+        try:
+            note = _make_note("note-owned-live", "APT28 active job test.")
+            mm1.store.write_note(note)
+            live_job = EnrichmentJobRecord(
+                job_id="job-live-owned",
+                note_id=note.id,
+                job_type="llm_ner",
+                state="running",
+                attempt_count=1,
+                created_at=datetime.now(UTC).isoformat(),
+                domain="cti",
+                content_len=len(note.content.raw),
+            )
+            mm1.store.create_enrichment_job(live_job, owner_id=mm1._worker_id)
+
+            # Opening a second manager against the same DB must NOT steal mm1's active job
+            mm2 = MemoryManager(
+                jsonl_path=str(tmp_path / "notes.jsonl"), lance_path=str(tmp_path / "lance")
+            )
+            try:
+                assert mm2.flush(timeout=5.0) is True
+                jobs = {j["job_id"]: j for j in mm2.store.list_enrichment_jobs(limit=20)}
+                assert jobs["job-live-owned"]["owner_id"] == mm1._worker_id
+                assert jobs["job-live-owned"]["attempt_count"] == 1
+                assert jobs["job-live-owned"]["state"] == "running"
+            finally:
+                mm2.store.close()
+        finally:
+            mm1.store.close()
+
+    def test_paged_crash_recovery_drains_backlog_larger_than_one_page(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("ZETTELFORGE_BACKEND", "sqlite")
+        monkeypatch.setenv("ZETTELFORGE_LLM_PROVIDER", "mock")
+
+        db_path = str(tmp_path / "zettelforge.db")
+        backend = SQLiteBackend(db_path=db_path)
+        backend.initialize()
+        note = _make_note("note-backlog-1", "Short general note.", domain="general")
+        backend.write_note(note)
+
+        # Seed 230 abandoned queued jobs (> default page size 200)
+        total_jobs = 230
+        now_iso = datetime.now(UTC).isoformat()
+        for i in range(total_jobs):
+            backend.create_enrichment_job(
+                EnrichmentJobRecord(
+                    job_id=f"job-backlog-{i:03d}",
+                    note_id=note.id,
+                    job_type="causal_extraction",
+                    state="queued",
+                    attempt_count=0,
+                    created_at=now_iso,
+                    domain="general",
+                    content_len=10,
+                )
+            )
+        backend.close()
+
+        mm = MemoryManager(
+            jsonl_path=str(tmp_path / "notes.jsonl"), lance_path=str(tmp_path / "lance")
+        )
+        try:
+            assert mm.flush(timeout=15.0) is True
+            counts = mm.store.count_enrichment_jobs_by_state()
+            assert counts.get("queued", 0) == 0
+            assert counts.get("running", 0) == 0
+            assert counts.get("succeeded", 0) == total_jobs
+        finally:
+            mm.store.close()

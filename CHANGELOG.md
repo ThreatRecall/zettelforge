@@ -45,7 +45,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - **SQLite FTS5 BM25 Hybrid Retrieval, Enrichment Replay & Citation Verification (Spec 002 Phase 3):**
   - Synchronized CTI-friendly SQLite FTS5 virtual table (`notes_fts` with `unicode61 tokenchars '._-:/\'`) and `SQLiteBackend.search_lexical()` BM25 search wired into 3-way fusion in `BlendedRetriever.blend()` / `blend_rrf()` and `MemoryManager.recall()`.
   - Automatic startup replay of orphaned `queued`/`running` RFC-018 `enrichment_jobs` (`MemoryManager.replay_orphaned_enrichment_jobs()`, bounded retries transitioning exhausted jobs to `dead_lettered` and missing-note jobs to `cancelled`) plus `enrichment_ledger` and `enrichment_queue_depth` health stats in `MemoryManager.get_stats()`.
-  - Strict citation grounding in `SynthesisValidator.verify_citations()` and `validate_response()` flagging any cited source ID not present in the retrieved note set.
+  - Strict citation grounding in `SynthesisValidator.verify_citations()` and `validate_response()` flagging any cited source ID not present in the retrieved note set. (#229)
 - **Architecture Decision Records, RFC-019, and Code Quality CI.** Adds
   ADRs 0001–0004 (`docs/adr/`) (#186), RFC-019 threat analyst engine primitives
   (#193), and a report-only Code Quality workflow running `mypy` + `ruff` into

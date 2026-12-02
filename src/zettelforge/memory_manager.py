@@ -10,11 +10,13 @@ With zettelforge-enterprise: TypeDB backend, deeper traversal, extended synthesi
 
 import atexit
 import concurrent.futures
+import os
 import queue
 import re
 import threading
 import time
 import uuid
+import weakref
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -54,6 +56,26 @@ from zettelforge.vector_retriever import VectorRetriever
 # ── Reranker singletons (one per configured model) ──────────────────────────
 _rerankers: dict[str, object] = {}
 _reranker_lock = threading.Lock()
+
+# Process-wide registry of live MemoryManager enrichment worker IDs so concurrent
+# managers sharing the same SQLite database never claim each other's active jobs.
+_ACTIVE_WORKER_IDS: set[str] = set()
+_ACTIVE_WORKER_IDS_LOCK = threading.Lock()
+
+
+def _register_worker_id(worker_id: str) -> None:
+    with _ACTIVE_WORKER_IDS_LOCK:
+        _ACTIVE_WORKER_IDS.add(worker_id)
+
+
+def _unregister_worker_id(worker_id: str) -> None:
+    with _ACTIVE_WORKER_IDS_LOCK:
+        _ACTIVE_WORKER_IDS.discard(worker_id)
+
+
+def _get_active_worker_ids() -> set[str]:
+    with _ACTIVE_WORKER_IDS_LOCK:
+        return set(_ACTIVE_WORKER_IDS)
 
 
 def _has_valid_memory_defense_vector(note: Any) -> bool:
@@ -166,6 +188,11 @@ class MemoryManager:
         self._telemetry_retrieved_notes: list | None = None
 
         # Dual-stream enrichment: background worker for LLM causal extraction
+        self._worker_id: str = f"pid:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        _register_worker_id(self._worker_id)
+        self._worker_finalizer = weakref.finalize(self, _unregister_worker_id, self._worker_id)
+        self._has_unreplayed_orphans: bool = False
+        self._replay_lock = threading.Lock()
         self._enrichment_queue: queue.Queue = queue.Queue(maxsize=500)
         self._pending_enrichment: set = set()
         self._enrichment_worker = threading.Thread(
@@ -1434,62 +1461,116 @@ class MemoryManager:
             "enrichment_queue_depth": self._enrichment_queue.qsize(),
         }
 
-    def replay_orphaned_enrichment_jobs(self, *, max_attempts: int = 3) -> dict[str, int]:
-        """Recover orphaned ``queued``/``running`` ledger jobs after a crash/restart.
+    def replay_orphaned_enrichment_jobs(
+        self,
+        *,
+        max_attempts: int = 3,
+        batch_size: int = 200,
+    ) -> dict[str, int]:
+        """Recover abandoned ``queued``/``running`` ledger jobs after a crash/restart.
 
-        Jobs that have reached ``max_attempts`` are moved to ``dead_lettered``;
-        jobs whose target note no longer exists are ``cancelled``; remaining
-        orphans are re-enqueued onto the in-process worker queue without
-        creating duplicate ledger rows.
+        Uses durable ownership claims (``claim_enrichment_jobs``) so concurrent
+        ``MemoryManager`` instances sharing the same SQLite database never
+        execute the same job twice. Pages through arbitrarily large backlogs
+        oldest-first, dead-lettering jobs that reached ``max_attempts``,
+        cancelling jobs whose target note was deleted, and re-enqueuing valid
+        orphans as queue capacity permits.
         """
         summary = {"replayed": 0, "dead_lettered": 0, "cancelled": 0}
+        claim_jobs = getattr(self.store, "claim_enrichment_jobs", None)
         list_jobs = getattr(self.store, "list_enrichment_jobs", None)
-        if not callable(list_jobs):
+        if not callable(claim_jobs) and not callable(list_jobs):
+            self._has_unreplayed_orphans = False
             return summary
 
         mark_terminal = getattr(self.store, "mark_enrichment_job_terminal", None)
-        orphans: list[dict[str, Any]] = []
-        for state in ("queued", "running"):
-            try:
-                orphans.extend(list_jobs(state=state, limit=200))
-            except Exception:
-                self._logger.debug("enrichment_replay_list_failed", state=state, exc_info=True)
-                return summary
+        release_claim = getattr(self.store, "release_enrichment_job_claim", None)
 
-        for row in orphans:
-            job_id = str(row.get("job_id") or "")
-            note_id = str(row.get("note_id") or "")
-            attempts = int(row.get("attempt_count") or 0)
-            if not job_id or not note_id:
-                continue
+        with self._replay_lock:
+            queue_full = False
+            has_more = False
+            while True:
+                if callable(claim_jobs):
+                    try:
+                        batch, has_more = claim_jobs(
+                            self._worker_id,
+                            active_owners=_get_active_worker_ids(),
+                            limit=batch_size,
+                        )
+                    except BackendClosedError:
+                        self._has_unreplayed_orphans = False
+                        return summary
+                    except Exception:
+                        self._logger.debug("enrichment_replay_claim_failed", exc_info=True)
+                        return summary
+                else:
+                    batch = []
+                    has_more = False
+                    for state in ("queued", "running"):
+                        try:
+                            batch.extend(list_jobs(state=state, limit=batch_size))
+                        except Exception:
+                            self._logger.debug(
+                                "enrichment_replay_list_failed", state=state, exc_info=True
+                            )
+                            return summary
 
-            if attempts >= max_attempts:
-                if callable(mark_terminal):
-                    mark_terminal(job_id, "dead_lettered", error_code="max_attempts_exceeded")
-                summary["dead_lettered"] += 1
-                continue
+                if not batch:
+                    self._has_unreplayed_orphans = False
+                    break
 
-            note = self.store.get_note_by_id(note_id)
-            if note is None:
-                if callable(mark_terminal):
-                    mark_terminal(job_id, "cancelled", error_code="note_missing")
-                summary["cancelled"] += 1
-                continue
+                for idx, row in enumerate(batch):
+                    job_id = str(row.get("job_id") or "")
+                    note_id = str(row.get("note_id") or "")
+                    attempts = int(row.get("attempt_count") or 0)
+                    if not job_id or not note_id:
+                        continue
 
-            job = _EnrichmentJob(
-                note_id=note_id,
-                domain=str(row.get("domain") or note.metadata.domain),
-                content_len=int(row.get("content_len") or len(note.content.raw)),
-                job_type=str(row.get("job_type") or "causal_extraction"),
-                job_id=job_id,
-            )
-            try:
-                self._enrichment_queue.put_nowait(job)
-                self._pending_enrichment.add(note_id)
-                summary["replayed"] += 1
-            except queue.Full:
-                self._logger.warning("enrichment_replay_queue_full", job_id=job_id, note_id=note_id)
-                break
+                    if attempts >= max_attempts:
+                        if callable(mark_terminal):
+                            mark_terminal(
+                                job_id, "dead_lettered", error_code="max_attempts_exceeded"
+                            )
+                        summary["dead_lettered"] += 1
+                        continue
+
+                    note = self.store.get_note_by_id(note_id)
+                    if note is None:
+                        if callable(mark_terminal):
+                            mark_terminal(job_id, "cancelled", error_code="note_missing")
+                        summary["cancelled"] += 1
+                        continue
+
+                    job = _EnrichmentJob(
+                        note_id=note_id,
+                        domain=str(row.get("domain") or note.metadata.domain),
+                        content_len=int(row.get("content_len") or len(note.content.raw)),
+                        job_type=str(row.get("job_type") or "causal_extraction"),
+                        job_id=job_id,
+                    )
+                    try:
+                        self._enrichment_queue.put_nowait(job)
+                        self._pending_enrichment.add(note_id)
+                        summary["replayed"] += 1
+                    except queue.Full:
+                        # Release claims for this and any remaining rows in the
+                        # batch so they can be picked up once queue space frees.
+                        if callable(release_claim):
+                            for rem in batch[idx:]:
+                                rem_id = str(rem.get("job_id") or "")
+                                if rem_id:
+                                    release_claim(rem_id, owner_id=self._worker_id)
+                        queue_full = True
+                        self._has_unreplayed_orphans = True
+                        self._logger.warning(
+                            "enrichment_replay_queue_full", job_id=job_id, note_id=note_id
+                        )
+                        break
+
+                if queue_full or not has_more or not callable(claim_jobs):
+                    if not queue_full:
+                        self._has_unreplayed_orphans = False
+                    break
 
         if any(summary.values()):
             self._logger.info("enrichment_jobs_replayed", **summary)
@@ -1654,7 +1735,10 @@ class MemoryManager:
         )
         create_job = getattr(self.store, "create_enrichment_job", None)
         if create_job is not None:
-            create_job(record)
+            try:
+                create_job(record, owner_id=self._worker_id)
+            except TypeError:
+                create_job(record)
         try:
             self._enrichment_queue.put_nowait(job)
             self._pending_enrichment.add(job.note_id)
@@ -1666,10 +1750,16 @@ class MemoryManager:
             self._logger.warning(queue_full_event, note_id=job.note_id)
             return False
 
-    def _mark_enrichment_job_running(self, job: _EnrichmentJob) -> None:
+    def _mark_enrichment_job_running(self, job: _EnrichmentJob) -> bool:
         mark_running = getattr(self.store, "mark_enrichment_job_running", None)
         if mark_running is not None:
-            mark_running(job.job_id)
+            try:
+                claimed = mark_running(job.job_id, owner_id=self._worker_id)
+                return True if claimed is None else bool(claimed)
+            except TypeError:
+                mark_running(job.job_id)
+                return True
+        return True
 
     def _mark_enrichment_job_terminal(
         self,
@@ -1684,57 +1774,75 @@ class MemoryManager:
 
     def _enrichment_loop(self) -> None:
         """Background worker: process enrichment jobs until process exits."""
-        while True:
-            job = None
-            try:
-                job = self._enrichment_queue.get(timeout=1.0)
-                if job.defer:
-                    # Batch-deferred job — skip for now, will be swept later
-                    self._mark_enrichment_job_terminal(job, "cancelled", error_code="deferred")
+        try:
+            while True:
+                job = None
+                try:
+                    job = self._enrichment_queue.get(timeout=1.0)
+                    if job.defer:
+                        # Batch-deferred job — skip for now, will be swept later
+                        self._mark_enrichment_job_terminal(job, "cancelled", error_code="deferred")
+                        continue
+                    if not self._mark_enrichment_job_running(job):
+                        # Another manager claimed or completed this job; skip duplicate work.
+                        self._pending_enrichment.discard(job.note_id)
+                        continue
+                    if job.job_type == "neighbor_evolution":
+                        self._run_evolution(job)
+                    elif job.job_type == "llm_ner":
+                        self._run_llm_ner(job)
+                    else:
+                        self._run_enrichment(job)
+                    if job.ledger_error_code:
+                        self._mark_enrichment_job_terminal(
+                            job, "failed", error_code=job.ledger_error_code
+                        )
+                    else:
+                        self._mark_enrichment_job_terminal(job, "succeeded")
+                except queue.Empty:
+                    if self._has_unreplayed_orphans:
+                        self.replay_orphaned_enrichment_jobs()
                     continue
-                self._mark_enrichment_job_running(job)
-                if job.job_type == "neighbor_evolution":
-                    self._run_evolution(job)
-                elif job.job_type == "llm_ner":
-                    self._run_llm_ner(job)
-                else:
-                    self._run_enrichment(job)
-                if job.ledger_error_code:
-                    self._mark_enrichment_job_terminal(
-                        job, "failed", error_code=job.ledger_error_code
-                    )
-                else:
-                    self._mark_enrichment_job_terminal(job, "succeeded")
-            except queue.Empty:
-                continue
-            except BackendClosedError:
-                # Storage backend has shut down — exit the worker cleanly.
-                return
-            except Exception:
-                if job is not None:
-                    self._mark_enrichment_job_terminal(job, "failed", error_code="worker_error")
-                self._logger.error("enrichment_worker_error", exc_info=True)
-            finally:
-                if job is not None:
-                    self._enrichment_queue.task_done()
+                except BackendClosedError:
+                    # Storage backend has shut down — exit the worker cleanly.
+                    return
+                except Exception:
+                    if job is not None:
+                        self._mark_enrichment_job_terminal(job, "failed", error_code="worker_error")
+                    self._logger.error("enrichment_worker_error", exc_info=True)
+                finally:
+                    if job is not None:
+                        self._enrichment_queue.task_done()
+                        if self._has_unreplayed_orphans and self._enrichment_queue.qsize() < max(
+                            1, self._enrichment_queue.maxsize // 2
+                        ):
+                            self.replay_orphaned_enrichment_jobs()
+        finally:
+            _unregister_worker_id(self._worker_id)
 
     def flush(self, timeout: float | None = None) -> bool:
-        """Wait until queued and in-flight enrichment jobs complete.
+        """Wait until queued, replayed, and in-flight enrichment jobs complete.
 
         Returns ``True`` when all jobs are done. If ``timeout`` is provided
         and expires first, returns ``False``.
         """
         deadline = None if timeout is None else time.monotonic() + timeout
-        with self._enrichment_queue.all_tasks_done:
-            while self._enrichment_queue.unfinished_tasks:
-                if deadline is None:
-                    self._enrichment_queue.all_tasks_done.wait()
-                    continue
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return False
-                self._enrichment_queue.all_tasks_done.wait(remaining)
-        return True
+        while True:
+            if self._has_unreplayed_orphans:
+                self.replay_orphaned_enrichment_jobs()
+            with self._enrichment_queue.all_tasks_done:
+                while self._enrichment_queue.unfinished_tasks:
+                    if deadline is None:
+                        self._enrichment_queue.all_tasks_done.wait()
+                        continue
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return False
+                    self._enrichment_queue.all_tasks_done.wait(remaining)
+            if not self._has_unreplayed_orphans:
+                return True
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
 
     def _run_enrichment(self, job: _EnrichmentJob) -> None:
         """Execute slow-path LLM causal triple extraction for one note."""

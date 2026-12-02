@@ -11,6 +11,8 @@ WARNING-3: synchronous=NORMAL means the last transaction before an OS crash
 
 import contextlib
 import json
+import os
+import re
 import sqlite3
 import threading
 import uuid
@@ -139,7 +141,8 @@ CREATE TABLE IF NOT EXISTS enrichment_jobs (
     started_at TEXT,
     finished_at TEXT,
     domain TEXT DEFAULT '',
-    content_len INTEGER DEFAULT 0
+    content_len INTEGER DEFAULT 0,
+    owner_id TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_enrichment_jobs_state
     ON enrichment_jobs(state);
@@ -358,6 +361,19 @@ class SQLiteBackend(StorageBackend):
         if self._conn is None:
             raise BackendClosedError(f"SQLiteBackend({self.db_path}) is closed")
 
+    _FTS_SCHEMA_VERSION = "2"
+    # Strip trailing prose delimiters (e.g., sentence-ending periods or single
+    # colons) while preserving internal artifact punctuation (e.g., svchost.exe,
+    # 185.220.101.4, Global\Mutex_1, --silent-boot, 2001:db8::).
+    _FTS_TRAILING_DELIM_RE = re.compile(r"""(?<!:):(?=\s|$|[)\]}"'])|[.,;!?]+(?=\s|$|[)\]}"'])""")
+
+    @classmethod
+    def _normalize_fts_text(cls, text: str) -> str:
+        """Normalize prose boundary delimiters consistently for FTS5 index & query."""
+        if not text:
+            return ""
+        return cls._FTS_TRAILING_DELIM_RE.sub("", text)
+
     def _init_fts(self, conn: sqlite3.Connection) -> bool:
         """Create and backfill the CTI-friendly FTS5 virtual table if supported."""
         try:
@@ -373,49 +389,121 @@ class SQLiteBackend(StorageBackend):
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS notes_fts_map (
+                    note_id TEXT PRIMARY KEY,
+                    fts_rowid INTEGER UNIQUE NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS notes_fts_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+                """
+            )
+            meta_row = conn.execute(
+                "SELECT value FROM notes_fts_meta WHERE key = 'schema_version'"
+            ).fetchone()
+            current_ver = meta_row[0] if meta_row is not None else ""
+            note_count = conn.execute("SELECT count(*) FROM notes").fetchone()[0]
             fts_count = conn.execute("SELECT count(*) FROM notes_fts").fetchone()[0]
-            if fts_count == 0:
-                note_count = conn.execute("SELECT count(*) FROM notes").fetchone()[0]
+            map_count = conn.execute("SELECT count(*) FROM notes_fts_map").fetchone()[0]
+
+            needs_rebuild = (
+                current_ver != self._FTS_SCHEMA_VERSION
+                or fts_count != note_count
+                or map_count != note_count
+            )
+            if needs_rebuild:
+                conn.execute("DELETE FROM notes_fts")
+                conn.execute("DELETE FROM notes_fts_map")
                 if note_count > 0:
-                    conn.execute(
-                        """
-                        INSERT INTO notes_fts (note_id, content_raw, context, keywords, entities)
-                        SELECT id, content_raw, context, keywords, entities FROM notes
-                        """
-                    )
+                    rows = conn.execute(
+                        "SELECT id, content_raw, context, keywords, entities FROM notes"
+                    ).fetchall()
+                    for r in rows:
+                        cur = conn.execute(
+                            "INSERT INTO notes_fts "
+                            "(note_id, content_raw, context, keywords, entities) "
+                            "VALUES (?, ?, ?, ?, ?)",
+                            (
+                                r[0],
+                                self._normalize_fts_text(r[1] or ""),
+                                self._normalize_fts_text(r[2] or ""),
+                                self._normalize_fts_text(r[3] or ""),
+                                self._normalize_fts_text(r[4] or ""),
+                            ),
+                        )
+                        conn.execute(
+                            "INSERT OR REPLACE INTO notes_fts_map (note_id, fts_rowid) "
+                            "VALUES (?, ?)",
+                            (r[0], cur.lastrowid),
+                        )
+                conn.execute(
+                    "INSERT OR REPLACE INTO notes_fts_meta (key, value) "
+                    "VALUES ('schema_version', ?)",
+                    (self._FTS_SCHEMA_VERSION,),
+                )
             return True
         except sqlite3.OperationalError:
             return False
 
     def _sync_fts_row(self, conn: sqlite3.Connection, row: dict[str, Any]) -> None:
-        """Upsert a note's lexical index row in notes_fts (caller holds _write_lock)."""
+        """Upsert a note's lexical index row in O(1) via notes_fts_map."""
         if not self._fts_available:
             return
-        conn.execute("DELETE FROM notes_fts WHERE note_id = ?", (row["id"],))
-        conn.execute(
-            "INSERT INTO notes_fts (note_id, content_raw, context, keywords, entities) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (
-                row["id"],
-                row["content_raw"],
-                row["context"],
-                row["keywords"],
-                row["entities"],
-            ),
+        note_id = row["id"]
+        norm_values = (
+            self._normalize_fts_text(str(row["content_raw"] or "")),
+            self._normalize_fts_text(str(row["context"] or "")),
+            self._normalize_fts_text(str(row["keywords"] or "")),
+            self._normalize_fts_text(str(row["entities"] or "")),
         )
+        existing = conn.execute(
+            "SELECT fts_rowid FROM notes_fts_map WHERE note_id = ?",
+            (note_id,),
+        ).fetchone()
+        if existing is not None:
+            fts_rowid = existing[0]
+            conn.execute("DELETE FROM notes_fts WHERE rowid = ?", (fts_rowid,))
+            conn.execute(
+                "INSERT INTO notes_fts "
+                "(rowid, note_id, content_raw, context, keywords, entities) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (fts_rowid, note_id, *norm_values),
+            )
+        else:
+            cur = conn.execute(
+                "INSERT INTO notes_fts "
+                "(note_id, content_raw, context, keywords, entities) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (note_id, *norm_values),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO notes_fts_map (note_id, fts_rowid) VALUES (?, ?)",
+                (note_id, cur.lastrowid),
+            )
 
     def _delete_fts_row(self, conn: sqlite3.Connection, note_id: str) -> None:
-        """Delete a note's lexical index row from notes_fts (caller holds _write_lock)."""
+        """Delete a note's lexical index row in O(1) via notes_fts_map."""
         if not self._fts_available:
             return
-        conn.execute("DELETE FROM notes_fts WHERE note_id = ?", (note_id,))
+        existing = conn.execute(
+            "SELECT fts_rowid FROM notes_fts_map WHERE note_id = ?",
+            (note_id,),
+        ).fetchone()
+        if existing is not None:
+            conn.execute("DELETE FROM notes_fts WHERE rowid = ?", (existing[0],))
+            conn.execute("DELETE FROM notes_fts_map WHERE note_id = ?", (note_id,))
 
     # ── Lifecycle ───────────────────────────────────────────────────────
 
     def initialize(self) -> None:
         """Create connection, enable WAL, create tables. Idempotent."""
-        import os
-
         with self._write_lock:
             if self._conn is not None:
                 return
@@ -439,6 +527,9 @@ class SQLiteBackend(StorageBackend):
             for col_name, col_def in migrations:
                 if col_name not in existing_columns:
                     conn.execute(f"ALTER TABLE notes ADD COLUMN {col_name} {col_def}")
+            ej_columns = {row[1] for row in conn.execute("PRAGMA table_info(enrichment_jobs)")}
+            if "owner_id" not in ej_columns:
+                conn.execute("ALTER TABLE enrichment_jobs ADD COLUMN owner_id TEXT DEFAULT ''")
             self._fts_available = self._init_fts(conn)
             conn.commit()
             self._conn = conn
@@ -586,7 +677,8 @@ class SQLiteBackend(StorageBackend):
         if not self._fts_available or not query or not query.strip():
             return []
 
-        raw_tokens = [tok.strip(" ,;()[]{}\"'") for tok in query.split()]
+        normalized_query = self._normalize_fts_text(query)
+        raw_tokens = [tok.strip(" ,;()[]{}\"'") for tok in normalized_query.split()]
         tokens = [t for t in raw_tokens if len(t) >= 2]
         if not tokens:
             return []
@@ -659,7 +751,12 @@ class SQLiteBackend(StorageBackend):
 
     # ── Enrichment Job Ledger ────────────────────────────────────────────
 
-    def create_enrichment_job(self, record: EnrichmentJobRecord) -> None:
+    def create_enrichment_job(
+        self,
+        record: EnrichmentJobRecord,
+        *,
+        owner_id: str = "",
+    ) -> None:
         """Persist a queued deferred-enrichment job record.
 
         The ledger stores bounded metadata only.  Job payloads remain in the
@@ -671,8 +768,8 @@ class SQLiteBackend(StorageBackend):
                 """
                 INSERT INTO enrichment_jobs
                 (job_id, note_id, job_type, state, attempt_count, last_error_code,
-                 created_at, started_at, finished_at, domain, content_len)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 created_at, started_at, finished_at, domain, content_len, owner_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(job_id) DO NOTHING
                 """,
                 (
@@ -687,25 +784,134 @@ class SQLiteBackend(StorageBackend):
                     record.finished_at,
                     record.domain,
                     record.content_len,
+                    owner_id,
                 ),
             )
             self._conn.commit()
 
-    def mark_enrichment_job_running(self, job_id: str) -> None:
-        """Mark a job as running and increment its attempt count if present."""
-        now = datetime.now(UTC).isoformat()
+    @staticmethod
+    def _is_owner_alive(owner_id: str, active_owners: set[str] | None = None) -> bool:
+        """Return True if ``owner_id`` belongs to a live worker/process."""
+        if not owner_id:
+            return False
+        if active_owners is not None and owner_id in active_owners:
+            return True
+        if owner_id.startswith(f"pid:{os.getpid()}:"):
+            # Same process, not in active_owners -> manager was closed/dropped
+            return False
+        if owner_id.startswith("pid:"):
+            parts = owner_id.split(":", 2)
+            try:
+                pid = int(parts[1])
+                os.kill(pid, 0)
+                return True
+            except ProcessLookupError:
+                return False
+            except (PermissionError, OSError):
+                return True
+            except (IndexError, ValueError):
+                return False
+        return False
+
+    def claim_enrichment_jobs(
+        self,
+        owner_id: str,
+        *,
+        active_owners: set[str] | None = None,
+        limit: int = 200,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Atomically claim abandoned ``queued``/``running`` jobs oldest-first.
+
+        Returns ``(claimed_rows, has_more)``. Jobs currently owned by an active
+        manager in ``active_owners`` (or another live PID) are skipped so
+        concurrent managers on the same database never execute a job twice.
+        """
+        safe_limit = max(1, min(int(limit), 1000))
+        claimed: list[dict[str, Any]] = []
+        has_more = False
+        with self._write_lock:
+            self._check_open()
+            cur = self._conn.execute(
+                """
+                SELECT * FROM enrichment_jobs
+                WHERE state IN ('queued', 'running')
+                ORDER BY created_at ASC, rowid ASC
+                """
+            )
+            rows = cur.fetchall()
+            for row in rows:
+                current_owner = str(row["owner_id"] or "")
+                if current_owner == owner_id or self._is_owner_alive(current_owner, active_owners):
+                    continue
+                if len(claimed) >= safe_limit:
+                    has_more = True
+                    break
+                upd = self._conn.execute(
+                    """
+                    UPDATE enrichment_jobs
+                    SET owner_id = ?
+                    WHERE job_id = ?
+                      AND state IN ('queued', 'running')
+                      AND COALESCE(owner_id, '') = ?
+                    """,
+                    (owner_id, row["job_id"], current_owner),
+                )
+                if upd.rowcount == 1:
+                    row_dict = dict(row)
+                    row_dict["owner_id"] = owner_id
+                    claimed.append(row_dict)
+            if claimed:
+                self._conn.commit()
+        return claimed, has_more
+
+    def release_enrichment_job_claim(self, job_id: str, *, owner_id: str) -> None:
+        """Release a claimed job back to unclaimed when the local queue is full."""
         with self._write_lock:
             self._check_open()
             self._conn.execute(
                 """
                 UPDATE enrichment_jobs
-                SET state = 'running', started_at = COALESCE(started_at, ?),
-                    attempt_count = attempt_count + 1
-                WHERE job_id = ?
+                SET owner_id = ''
+                WHERE job_id = ? AND owner_id = ? AND state IN ('queued', 'running')
                 """,
-                (now, job_id),
+                (job_id, owner_id),
             )
             self._conn.commit()
+
+    def mark_enrichment_job_running(
+        self,
+        job_id: str,
+        *,
+        owner_id: str | None = None,
+    ) -> bool:
+        """Mark a job as running and increment its attempt count if owned/present."""
+        now = datetime.now(UTC).isoformat()
+        with self._write_lock:
+            self._check_open()
+            if owner_id is not None:
+                cur = self._conn.execute(
+                    """
+                    UPDATE enrichment_jobs
+                    SET state = 'running', started_at = COALESCE(started_at, ?),
+                        attempt_count = attempt_count + 1, owner_id = ?
+                    WHERE job_id = ?
+                      AND state IN ('queued', 'running')
+                      AND (owner_id = ? OR owner_id = '' OR owner_id IS NULL)
+                    """,
+                    (now, owner_id, job_id, owner_id),
+                )
+            else:
+                cur = self._conn.execute(
+                    """
+                    UPDATE enrichment_jobs
+                    SET state = 'running', started_at = COALESCE(started_at, ?),
+                        attempt_count = attempt_count + 1
+                    WHERE job_id = ?
+                    """,
+                    (now, job_id),
+                )
+            self._conn.commit()
+            return cur.rowcount > 0
 
     def mark_enrichment_job_terminal(
         self,
