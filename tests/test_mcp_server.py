@@ -282,3 +282,69 @@ def test_recall_actor_resolves_alias_and_exclude_superseded_does_not_crowd_out(
         assert active[0].id == n2.id
     finally:
         mm.store.close()
+
+
+def test_mcp_phase2_max_tlp_and_expanded_ioc_enum(monkeypatch):
+    """Spec 002 Phase 2: MCP forwards max_tlp and exposes ipv6/cidr/asn/yara_rule."""
+    from zettelforge.mcp import server
+    from zettelforge.note_schema import Content, MemoryNote, Metadata
+
+    entity_tool = next(t for t in server.TOOLS if t["name"] == "zettelforge_entity")
+    enum_vals = set(entity_tool["inputSchema"]["properties"]["type"]["enum"])
+    for expected in ("ipv6", "cidr", "asn", "yara_rule"):
+        assert expected in enum_vals
+    assert "max_tlp" in entity_tool["inputSchema"]["properties"]
+
+    recall_tool = next(t for t in server.TOOLS if t["name"] == "zettelforge_recall")
+    assert "max_tlp" in recall_tool["inputSchema"]["properties"]
+
+    synth_tool = next(t for t in server.TOOLS if t["name"] == "zettelforge_synthesize")
+    assert "max_tlp" in synth_tool["inputSchema"]["properties"]
+
+    from zettelforge.note_schema import Embedding, Semantic
+
+    calls: list[tuple] = []
+    sample = MemoryNote(
+        id="n-tlp",
+        created_at="2026-12-01T00:00:00",
+        updated_at="2026-12-01T00:00:00",
+        content=Content(raw="ASN AS13335 sighting", source_type="report", source_ref="asn-feed"),
+        semantic=Semantic(context="asn", keywords=[], tags=["cti"], entities=["as13335"]),
+        embedding=Embedding(vector=[0.0] * 4, model="test"),
+        metadata=Metadata(domain="cti", tlp="TLP:GREEN"),
+    )
+
+    class _FakeMM:
+        def recall(self, query, **kwargs):
+            calls.append(("recall", kwargs))
+            return [sample]
+
+        def recall_entity(self, etype, val, **kwargs):
+            calls.append(("recall_entity", etype, val, kwargs))
+            return [sample]
+
+        def synthesize(self, query, **kwargs):
+            calls.append(("synthesize", kwargs))
+            return {
+                "synthesis": {"answer": "ok"},
+                "metadata": {"sources_count": 1, "tlp": "TLP:GREEN"},
+            }
+
+    monkeypatch.setattr(server, "get_mm", lambda: _FakeMM())
+
+    server.handle_tool_call("zettelforge_recall", {"query": "AS13335", "max_tlp": "TLP:GREEN"})
+    assert calls[-1] == (
+        "recall",
+        {"domain": None, "k": 10, "exclude_superseded": True, "max_tlp": "TLP:GREEN"},
+    )
+
+    server.handle_tool_call(
+        "zettelforge_entity", {"type": "asn", "value": "AS13335", "max_tlp": "TLP:GREEN"}
+    )
+    assert calls[-1] == ("recall_entity", "asn", "AS13335", {"k": 5, "max_tlp": "TLP:GREEN"})
+
+    synth_out = server.handle_tool_call(
+        "zettelforge_synthesize", {"query": "AS13335", "max_tlp": "TLP:GREEN"}
+    )
+    assert calls[-1] == ("synthesize", {"format": "direct_answer", "k": 10, "max_tlp": "TLP:GREEN"})
+    assert synth_out["tlp"] == "TLP:GREEN"

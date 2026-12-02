@@ -354,12 +354,22 @@ class VectorRetriever:
         return expanded[:max_results]
 
     def get_memory_context(
-        self, query: str, domain: str | None = None, k: int = 10, token_budget: int = 4000
+        self,
+        query: str,
+        domain: str | None = None,
+        k: int = 10,
+        token_budget: int = 4000,
+        max_tlp: str | None = None,
     ) -> str:
         """
         Format retrieved notes for injection into agent prompt.
         """
-        notes = self.retrieve(query=query, domain=domain, k=k)
+        from zettelforge.governance_validator import tlp_allowed
+
+        fetch_k = max(k * 5, 50) if max_tlp else k
+        notes = self.retrieve(query=query, domain=domain, k=fetch_k)
+        if max_tlp:
+            notes = [n for n in notes if tlp_allowed(n.metadata.tlp, max_tlp)][:k]
 
         if not notes:
             return "No relevant memories found."

@@ -167,6 +167,7 @@ Search memory using blended vector + graph retrieval. Returns ranked results wit
 | `k` | integer | no | `10` | Maximum number of results |
 | `domain` | string | no | — | Optional domain filter |
 | `exclude_superseded` | boolean | no | `true` | Exclude notes superseded by newer intelligence |
+| `max_tlp` | string | no | — | Optional maximum TLP sensitivity (`TLP:CLEAR`, `TLP:GREEN`, `TLP:AMBER`, `TLP:AMBER+STRICT`, `TLP:RED`) |
 
 **Response fields**:
 
@@ -221,7 +222,7 @@ Generate a synthesized answer from ZettelForge memories using RAG (Retrieval-Aug
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"synthesis\": {\n    \"answer\": \"Based on stored intelligence, APT28 and Lazarus Group are distinct North Korean and Russian state-sponsored threat actors respectively...\",\n    \"format\": \"relationship_map\"\n  },\n  \"sources_count\": 4\n}"
+        "text": "{\n  \"synthesis\": {\n    \"answer\": \"Based on stored intelligence, APT28 and Lazarus Group are distinct North Korean and Russian state-sponsored threat actors respectively...\",\n    \"format\": \"relationship_map\"\n  },\n  \"sources_count\": 4,\n  \"tlp\": \"TLP:AMBER\"\n}"
       }
     ]
   }
@@ -234,6 +235,7 @@ Generate a synthesized answer from ZettelForge memories using RAG (Retrieval-Aug
 |---|---|---|---|---|
 | `query` | string | yes | — | Question to answer from memory |
 | `format` | string | no | `"direct_answer"` | Output format: `direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map` |
+| `max_tlp` | string | no | — | Optional maximum TLP sensitivity for retrieved source notes |
 
 **Response fields**:
 
@@ -241,6 +243,7 @@ Generate a synthesized answer from ZettelForge memories using RAG (Retrieval-Aug
 |---|---|---|
 | `synthesis` | object | The generated answer (shape varies by format) |
 | `sources_count` | integer | Number of memory notes used as sources |
+| `tlp` | string | High-water-mark canonical TLP marking across all source notes |
 
 ---
 
@@ -287,9 +290,10 @@ Fast entity lookup by CTI, IOC, or conversational entity type. Uses an O(1) inde
 
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `type` | string | yes | — | Entity type: `actor`, `intrusion_set`, `cve`, `tool`, `campaign`, `attack_pattern`, `sigma_rule`, `ipv4`, `domain`, `url`, `md5`, `sha1`, `sha256`, `email`, `person`, `location`, `organization` |
+| `type` | string | yes | — | Entity type: `actor`, `intrusion_set`, `cve`, `tool`, `campaign`, `attack_pattern`, `sigma_rule`, `yara_rule`, `ipv4`, `ipv6`, `cidr`, `asn`, `domain`, `url`, `md5`, `sha1`, `sha256`, `email`, `person`, `location`, `organization` |
 | `value` | string | yes | — | Entity value (e.g. `"apt28"`, `"CVE-2024-3094"`, `"T1059"`) |
 | `k` | integer | no | `5` | Maximum results |
+| `max_tlp` | string | no | — | Optional maximum TLP sensitivity |
 
 **Response fields**:
 
@@ -353,6 +357,7 @@ Traverse the STIX 2.1 knowledge graph starting from a given entity. Shows relati
 | `type` | string | yes | — | Starting entity type |
 | `value` | string | yes | — | Starting entity value |
 | `max_depth` | integer | no | `2` | Maximum traversal depth |
+| `max_tlp` | string | no | — | Optional maximum TLP sensitivity for traversed graph edges |
 
 **Response fields**:
 

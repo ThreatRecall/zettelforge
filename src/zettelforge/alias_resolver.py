@@ -8,9 +8,19 @@ _logger = get_logger("zettelforge.alias_resolver")
 # TypeDB entity type mapping (same as typedb_client.py)
 _TYPEDB_TYPE_MAP = {
     "actor": "threat-actor",
+    "intrusion_set": "threat-actor",
+    "threat_actor": "threat-actor",
     "tool": "tool",
     "malware": "malware",
 }
+
+_LOCAL_BUCKET_MAP = {
+    "intrusion_set": "actor",
+    "threat_actor": "actor",
+    "malware": "tool",
+}
+
+_BUNDLED_ALIASES_PATH = Path(__file__).resolve().parent / "data" / "cti_aliases.json"
 
 
 def _escape_typeql_string(value: str) -> str:
@@ -22,19 +32,23 @@ def _escape_typeql_string(value: str) -> str:
 class AliasResolver:
     """Resolves entity aliases to their canonical names.
 
-    Tries TypeDB alias-of relations first (if available),
-    falls back to local JSON/hardcoded aliases.
+    Tries TypeDB alias-of relations first (if available), then falls back
+    to the bundled MITRE/MISP CTI alias table merged underneath any user
+    overrides in ``~/.amem/entity_aliases.json``.
     """
 
-    def __init__(self, alias_file: str | None = None):
+    def __init__(self, alias_file: str | Path | None = None) -> None:
         from zettelforge.memory_store import get_default_data_dir
 
-        if alias_file is None:
-            alias_file = get_default_data_dir() / "entity_aliases.json"
-        self.alias_file = Path(alias_file)
+        resolved_path = (
+            Path(alias_file)
+            if alias_file is not None
+            else get_default_data_dir() / "entity_aliases.json"
+        )
+        self.alias_file: Path = resolved_path
 
-        # Fallback hardcoded aliases
-        self.aliases = {
+        # Minimal fallback in case bundled data file is unavailable
+        self.aliases: dict[str, dict[str, str]] = {
             "actor": {
                 "fancy bear": "apt28",
                 "fancy-bear": "apt28",
@@ -45,20 +59,31 @@ class AliasResolver:
             },
             "tool": {},
         }
-        self._typedb_available = None
+        self._typedb_available: bool | None = None
         self.load()
 
-    def load(self):
-        if self.alias_file.exists():
-            try:
-                with open(self.alias_file) as f:
-                    data = json.load(f)
-                    for k, v in data.items():
-                        if k not in self.aliases:
-                            self.aliases[k] = {}
-                        self.aliases[k].update(v)
-            except Exception:
-                _logger.debug("typedb_alias_lookup_failed", exc_info=True)
+    def _merge_alias_file(self, path: Path) -> None:
+        if not path.exists():
+            return
+        try:
+            with open(path) as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                return
+            for k, v in data.items():
+                if not isinstance(v, dict):
+                    continue
+                bucket = self.aliases.setdefault(k, {})
+                for alias_key, canonical_val in v.items():
+                    if isinstance(alias_key, str) and isinstance(canonical_val, str):
+                        bucket[alias_key.lower()] = canonical_val.lower()
+        except Exception:
+            _logger.debug("alias_file_load_failed", path=str(path), exc_info=True)
+
+    def load(self) -> None:
+        """Load bundled CTI aliases first, then overlay user-defined overrides."""
+        self._merge_alias_file(_BUNDLED_ALIASES_PATH)
+        self._merge_alias_file(self.alias_file)
 
     def _try_typedb_resolve(self, entity_type: str, entity_lower: str) -> str | None:
         """Query TypeDB for alias-of relation. Returns canonical name or None."""
@@ -82,7 +107,8 @@ class AliasResolver:
             from typedb.driver import TransactionType
 
             safe_entity = _escape_typeql_string(entity_lower)
-            tx = kg._driver.transaction(kg.database, TransactionType.READ)
+            database = getattr(kg, "database", "zettelforge")
+            tx = kg._driver.transaction(database, TransactionType.READ)
             rows = list(
                 tx.query(
                     f'match $a isa {typedb_type}, has name "{safe_entity}"; '
@@ -107,7 +133,8 @@ class AliasResolver:
             return None
 
     def resolve(self, entity_type: str, entity: str) -> str:
-        entity_lower = entity.lower().replace("-", " ")
+        entity_lower = entity.lower().replace("-", " ").strip()
+        entity_hyphenated = entity.lower().strip()
 
         # Try TypeDB first
         canonical = self._try_typedb_resolve(entity_type, entity_lower)
@@ -115,15 +142,21 @@ class AliasResolver:
             return canonical
 
         # Also try with hyphens (TypeDB stores both forms)
-        entity_hyphenated = entity.lower()
         if entity_hyphenated != entity_lower:
             canonical = self._try_typedb_resolve(entity_type, entity_hyphenated)
             if canonical:
                 return canonical
 
-        # Fallback to local aliases
-        mapping = self.aliases.get(entity_type, {})
+        # Fallback to local aliases (exact bucket first, then mapped bucket)
+        bucket_name = (
+            entity_type
+            if entity_type in self.aliases
+            else _LOCAL_BUCKET_MAP.get(entity_type, entity_type)
+        )
+        mapping = self.aliases.get(bucket_name, {})
         if entity_lower in mapping:
             return mapping[entity_lower]
+        if entity_hyphenated in mapping:
+            return mapping[entity_hyphenated]
 
-        return entity.lower()
+        return entity_hyphenated

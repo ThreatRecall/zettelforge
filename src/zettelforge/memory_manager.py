@@ -764,6 +764,7 @@ class MemoryManager:
         include_expired: bool = False,
         caller: str | None = None,
         actor: str | None = None,
+        max_tlp: str | None = None,
     ) -> list[MemoryNote]:
         """
         Retrieve memories relevant to query using blended vector + graph retrieval.
@@ -792,6 +793,8 @@ class MemoryManager:
                     exclude_superseded,
                     include_expired,
                     telemetry_caller,
+                    None,
+                    max_tlp,
                 )
                 try:
                     return future.result(timeout=timeout)
@@ -820,6 +823,8 @@ class MemoryManager:
             exclude_superseded,
             include_expired,
             telemetry_caller,
+            None,
+            max_tlp,
         )
 
     def _recall_inner(
@@ -832,7 +837,10 @@ class MemoryManager:
         include_expired: bool = False,
         caller: str | None = None,
         actor: str | None = None,
+        max_tlp: str | None = None,
     ) -> list[MemoryNote]:
+        from zettelforge.governance_validator import tlp_allowed
+
         assert_no_prompt_injection(query, field="recall.query")
         caller = caller if caller is not None else actor
         request_id = uuid.uuid4().hex
@@ -864,7 +872,12 @@ class MemoryManager:
         # requires real similarity scores for min-max fusion. Without this,
         # commit 0e1c73 fails with ValueError: too many values to unpack.
         _vector_start = time.perf_counter()
-        vector_k = max(k * 2, k + 5) if exclude_superseded else k
+        if max_tlp:
+            vector_k = max(k * 5, 50)
+        elif exclude_superseded:
+            vector_k = max(k * 2, k + 5)
+        else:
+            vector_k = k
         vector_scored: list[tuple] = self.retriever.retrieve(
             query=query,
             domain=domain,
@@ -874,6 +887,10 @@ class MemoryManager:
         )
         if exclude_superseded:
             vector_scored = [(n, s) for n, s in vector_scored if not n.links.superseded_by]
+        if max_tlp:
+            vector_scored = [
+                (n, s) for n, s in vector_scored if tlp_allowed(n.metadata.tlp, max_tlp)
+            ]
         _vector_latency_ms = (time.perf_counter() - _vector_start) * 1000
 
         # Temporal boost: for temporal queries, prioritize notes containing dates from the query
@@ -913,13 +930,23 @@ class MemoryManager:
 
         graph_retriever = GraphRetriever(StoreGraphSource(self.store))
         _graph_start = time.perf_counter()
-        graph_results = graph_retriever.retrieve_note_ids(query_entities=resolved, max_depth=2)
-        if exclude_superseded and graph_results:
+        graph_results = graph_retriever.retrieve_note_ids(
+            query_entities=resolved,
+            max_depth=2,
+            include_expired_edges=False,
+            max_tlp=max_tlp,
+        )
+        if (exclude_superseded or max_tlp) and graph_results:
             filtered_graph = []
             for gr in graph_results:
                 g_note = self.store.get_note_by_id(gr.note_id)
-                if g_note is not None and not g_note.links.superseded_by:
-                    filtered_graph.append(gr)
+                if g_note is None:
+                    continue
+                if exclude_superseded and g_note.links.superseded_by:
+                    continue
+                if max_tlp and not tlp_allowed(g_note.metadata.tlp, max_tlp):
+                    continue
+                filtered_graph.append(gr)
             graph_results = filtered_graph
         _graph_latency_ms = (time.perf_counter() - _graph_start) * 1000
 
@@ -983,12 +1010,26 @@ class MemoryManager:
                 for evalue in elist:
                     # Forward (what does X cause?) + backward (why did X happen?)
                     all_causal = []
-                    all_causal.extend(
-                        self.store.get_causal_edges(etype, evalue, max_depth=3, max_visited=50)
-                    )
-                    all_causal.extend(
-                        self.store.get_incoming_causal(etype, evalue, max_depth=3, max_visited=50)
-                    )
+                    try:
+                        all_causal.extend(
+                            self.store.get_causal_edges(
+                                etype, evalue, max_depth=3, max_visited=50, max_tlp=max_tlp
+                            )
+                        )
+                        all_causal.extend(
+                            self.store.get_incoming_causal(
+                                etype, evalue, max_depth=3, max_visited=50, max_tlp=max_tlp
+                            )
+                        )
+                    except TypeError:
+                        all_causal.extend(
+                            self.store.get_causal_edges(etype, evalue, max_depth=3, max_visited=50)
+                        )
+                        all_causal.extend(
+                            self.store.get_incoming_causal(
+                                etype, evalue, max_depth=3, max_visited=50
+                            )
+                        )
                     for edge in all_causal:
                         # Check both endpoints for note references
                         for endpoint in ("to_node_id", "from_node_id"):
@@ -1018,7 +1059,7 @@ class MemoryManager:
         for etype, values in resolved.items():
             for evalue in values:
                 if evalue:
-                    entity_notes = self.recall_entity(etype, evalue, k=3)
+                    entity_notes = self.recall_entity(etype, evalue, k=3, max_tlp=max_tlp)
                     for en in entity_notes:
                         if en.id not in result_ids and _is_tier_eligible(en):
                             results.append(en)
@@ -1052,6 +1093,10 @@ class MemoryManager:
         # Filter superseded notes
         if exclude_superseded:
             results = [n for n in results if not n.links.superseded_by]
+
+        # Filter by maximum TLP sensitivity (Spec 002 FR-012)
+        if max_tlp:
+            results = [n for n in results if tlp_allowed(n.metadata.tlp, max_tlp)]
 
         # Filter expired notes (persistence semantics)
         if not include_expired:
@@ -1212,22 +1257,80 @@ class MemoryManager:
                 fanout += 1
         return fanout
 
-    def recall_entity(self, entity_type: str, entity_value: str, k: int = 5) -> list[MemoryNote]:
+    @staticmethod
+    def _entity_lookup_candidates(entity_type: str, entity_value: str) -> list[str]:
+        """Normalize an entity query value into canonical + spelling variants.
+
+        Refangs defanged IOCs (``hxxp``, ``[.]``, ``[@]``), compresses IPv6 /
+        normalizes CIDRs, and tries both space and hyphen variants so lookups
+        like ``"Volt Typhoon"`` match indexed ``"volt-typhoon"`` entries.
+        """
+        import contextlib
+        import ipaddress
+
+        from zettelforge.entity_indexer import EntityExtractor
+
+        refanged = EntityExtractor.refang_text(entity_value).strip().lower()
+        candidates: list[str] = []
+        if entity_type == "ipv6":
+            with contextlib.suppress(ValueError):
+                candidates.append(ipaddress.IPv6Address(refanged).compressed)
+        elif entity_type == "cidr":
+            with contextlib.suppress(ValueError):
+                candidates.append(str(ipaddress.ip_network(refanged, strict=False)))
+
+        for form in (
+            refanged,
+            refanged.replace(" ", "-"),
+            refanged.replace("-", " "),
+            entity_value.strip().lower(),
+        ):
+            if form and form not in candidates:
+                candidates.append(form)
+        return candidates
+
+    def recall_entity(
+        self,
+        entity_type: str,
+        entity_value: str,
+        k: int = 5,
+        max_tlp: str | None = None,
+    ) -> list[MemoryNote]:
         """
         Fast lookup by entity type and value.
         entity_type: 'cve', 'actor', 'threat_actor', 'intrusion_set', 'tool',
         'campaign', 'person', 'location', 'organization', 'event', 'activity',
         'temporal'
         """
+        from zettelforge.governance_validator import tlp_allowed
+
         self.stats["entity_index_hits"] += 1
-        note_ids = self.store.get_note_ids_for_entity(entity_type, entity_value.lower())
-        # Fall back to legacy JSON indexer if backend returns nothing
+        lookup_values = self._entity_lookup_candidates(entity_type, entity_value)
+
+        note_ids: list[str] = []
+        seen_ids: set[str] = set()
+        for val in lookup_values:
+            for nid in self.store.get_note_ids_for_entity(entity_type, val):
+                if nid not in seen_ids:
+                    note_ids.append(nid)
+                    seen_ids.add(nid)
+
+        # Fall back to legacy JSON indexer only when scoped store has no hits;
+        # cap scan length so stale global index entries never flood get_note_by_id.
         if not note_ids:
-            note_ids = self.indexer.get_note_ids(entity_type, entity_value.lower())
-        notes = []
-        for nid in note_ids[:k]:
+            for val in lookup_values:
+                for nid in self.indexer.get_note_ids(entity_type, val):
+                    if nid not in seen_ids:
+                        note_ids.append(nid)
+                        seen_ids.add(nid)
+
+        scan_limit = max(k * 4, 20) if max_tlp else k
+        notes: list[MemoryNote] = []
+        for nid in note_ids[:scan_limit]:
+            if len(notes) >= k:
+                break
             note = self.store.get_note_by_id(nid)
-            if note:
+            if note and tlp_allowed(note.metadata.tlp, max_tlp):
                 notes.append(note)
         return notes
 
@@ -1235,12 +1338,17 @@ class MemoryManager:
         """Fast lookup by CVE-ID (case-insensitive)"""
         return self.recall_entity("cve", cve_id.upper(), k)
 
-    def recall_actor(self, actor_name: str, k: int = 5) -> list[MemoryNote]:
+    def recall_actor(
+        self,
+        actor_name: str,
+        k: int = 5,
+        max_tlp: str | None = None,
+    ) -> list[MemoryNote]:
         """Fast lookup by threat actor name with automatic alias resolution.
 
         Searches legacy 'actor', STIX 'threat_actor', and STIX
         'intrusion_set' entity types using both the resolved canonical name
-        and the lowercased raw name.
+        and the lowercased raw name (including space/hyphen variants).
         """
         canonical = self.resolver.resolve("actor", actor_name).lower()
         raw_lower = actor_name.lower()
@@ -1252,7 +1360,9 @@ class MemoryManager:
             for entity_type in ("actor", "threat_actor", "intrusion_set"):
                 if len(results) >= k:
                     break
-                entity_results = self.recall_entity(entity_type, name, k - len(results))
+                entity_results = self.recall_entity(
+                    entity_type, name, k - len(results), max_tlp=max_tlp
+                )
                 for note in entity_results:
                     if note.id not in seen:
                         results.append(note)
@@ -1268,14 +1378,19 @@ class MemoryManager:
         return self.recall_entity("tool", tool_name.lower(), k)
 
     def get_context(
-        self, query: str, domain: str | None = None, k: int = 10, token_budget: int = 4000
+        self,
+        query: str,
+        domain: str | None = None,
+        k: int = 10,
+        token_budget: int = 4000,
+        max_tlp: str | None = None,
     ) -> str:
         """
         Get formatted memory context for agent prompt injection.
         """
         assert_no_prompt_injection(query, field="context.query")
         return self.retriever.get_memory_context(
-            query=query, domain=domain, k=k, token_budget=token_budget
+            query=query, domain=domain, k=k, token_budget=token_budget, max_tlp=max_tlp
         )
 
     def get_stats(self) -> dict:
@@ -1286,19 +1401,30 @@ class MemoryManager:
             "entity_index": self.indexer.stats(),
         }
 
-    def _update_knowledge_graph(self, note: MemoryNote, resolved_entities: dict[str, list[str]]):
+    def _update_knowledge_graph(
+        self, note: MemoryNote, resolved_entities: dict[str, list[str]]
+    ) -> None:
+        from zettelforge.entity_indexer import EntityExtractor
+
         now = datetime.now().isoformat()
-        edge_props = {"first_observed": now, "confidence": note.metadata.confidence}
+        edge_props = {
+            "first_observed": now,
+            "confidence": note.metadata.confidence,
+            "tlp": note.metadata.tlp,
+            "note_id": note.id,
+        }
 
         # 1. Add Note node
         self.store.add_kg_node(
             "note", note.id, {"content": note.content.raw[:200], "domain": note.metadata.domain}
         )
 
-        # 2. Add Entity Nodes and MENTIONED_IN edges
+        # 2. Add Entity Nodes and MENTIONED_IN edges (suppress non-routable IP/CIDR hubs)
         all_entities = []
         for etype, elist in resolved_entities.items():
             for evalue in elist:
+                if etype in ("ipv4", "ipv6", "cidr") and EntityExtractor.is_non_routable_ip(evalue):
+                    continue
                 all_entities.append((etype, evalue))
                 self.store.add_kg_edge(
                     etype, evalue, "note", note.id, "MENTIONED_IN", properties=edge_props
@@ -1866,6 +1992,9 @@ class MemoryManager:
         entity_value: str,
         max_depth: int = 3,
         direction: str = "forward",
+        *,
+        include_expired: bool = False,
+        max_tlp: str | None = None,
     ) -> list[dict]:
         """Trace causal provenance chain from an entity.
 
@@ -1882,11 +2011,31 @@ class MemoryManager:
             raise ValueError(f"direction must be 'forward' or 'backward', got '{direction}'")
 
         if direction == "backward":
-            causal_edges = self.store.get_incoming_causal(
-                entity_type, canonical, max_depth=max_depth
-            )
+            try:
+                causal_edges = self.store.get_incoming_causal(
+                    entity_type,
+                    canonical,
+                    max_depth=max_depth,
+                    include_expired=include_expired,
+                    max_tlp=max_tlp,
+                )
+            except TypeError:
+                causal_edges = self.store.get_incoming_causal(
+                    entity_type, canonical, max_depth=max_depth
+                )
         else:
-            causal_edges = self.store.get_causal_edges(entity_type, canonical, max_depth=max_depth)
+            try:
+                causal_edges = self.store.get_causal_edges(
+                    entity_type,
+                    canonical,
+                    max_depth=max_depth,
+                    include_expired=include_expired,
+                    max_tlp=max_tlp,
+                )
+            except TypeError:
+                causal_edges = self.store.get_causal_edges(
+                    entity_type, canonical, max_depth=max_depth
+                )
 
         chain = []
         for edge in causal_edges:
@@ -1905,14 +2054,37 @@ class MemoryManager:
             )
         return chain
 
-    def get_entity_relationships(self, entity_type: str, entity_value: str) -> list[dict]:
+    def get_entity_relationships(
+        self,
+        entity_type: str,
+        entity_value: str,
+        *,
+        include_expired: bool = False,
+        max_tlp: str | None = None,
+    ) -> list[dict]:
         """Get direct relationships for an entity from the knowledge graph."""
         # Resolve alias if necessary
         canonical = self.resolver.resolve(entity_type, entity_value)
 
-        return self.store.get_kg_neighbors(entity_type, canonical)
+        try:
+            return self.store.get_kg_neighbors(
+                entity_type,
+                canonical,
+                include_expired=include_expired,
+                max_tlp=max_tlp,
+            )
+        except TypeError:
+            return self.store.get_kg_neighbors(entity_type, canonical)
 
-    def traverse_graph(self, start_type: str, start_value: str, max_depth: int = 2) -> list[dict]:
+    def traverse_graph(
+        self,
+        start_type: str,
+        start_value: str,
+        max_depth: int = 2,
+        *,
+        include_expired: bool = False,
+        max_tlp: str | None = None,
+    ) -> list[dict]:
         """Traverse relationships from a starting entity.
 
         Depth is capped at 2 without the enterprise extension.
@@ -1927,7 +2099,16 @@ class MemoryManager:
             )
         canonical = self.resolver.resolve(start_type, start_value)
 
-        return self.store.traverse_kg(start_type, canonical, max_depth)
+        try:
+            return self.store.traverse_kg(
+                start_type,
+                canonical,
+                max_depth,
+                include_expired=include_expired,
+                max_tlp=max_tlp,
+            )
+        except TypeError:
+            return self.store.traverse_kg(start_type, canonical, max_depth)
 
     # === Phase 7: Synthesis Layer ===
 
@@ -1939,6 +2120,7 @@ class MemoryManager:
         tier_filter: list[str] | None = None,
         caller: str | None = None,
         actor: str | None = None,
+        max_tlp: str | None = None,
     ) -> dict[str, Any]:
         """
         Synthesize an answer from retrieved memories (Phase 7 RAG-as-Answer).
@@ -1951,6 +2133,7 @@ class MemoryManager:
             format: Output format (see above)
             k: Number of notes to retrieve for context
             tier_filter: Filter by tier ["A", "B"] or ["A", "B", "C"]
+            max_tlp: Optional maximum TLP sensitivity permitted for retrieved sources
 
         Returns:
             Dictionary with synthesis result, metadata, and sources
@@ -1977,7 +2160,12 @@ class MemoryManager:
 
         gen = get_synthesis_generator()
         result = gen.synthesize(
-            query=query, memory_manager=self, format=format, k=k, tier_filter=tier_filter
+            query=query,
+            memory_manager=self,
+            format=format,
+            k=k,
+            tier_filter=tier_filter,
+            max_tlp=max_tlp,
         )
 
         duration_ms = (time.perf_counter() - start) * 1000

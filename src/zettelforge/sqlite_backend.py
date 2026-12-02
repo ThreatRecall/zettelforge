@@ -883,12 +883,39 @@ class SQLiteBackend(StorageBackend):
             e = self._conn.execute("SELECT count(*) AS c FROM kg_edges").fetchone()["c"]
         return int(n), int(e)
 
+    def _edge_tlp_allowed(
+        self,
+        edge_props: dict,
+        max_tlp: str | None,
+        note_id: str = "",
+        to_type: str = "",
+        to_value: str = "",
+    ) -> bool:
+        if max_tlp is None:
+            return True
+        from zettelforge.governance_validator import tlp_allowed
+
+        edge_tlp = str(edge_props.get("tlp") or "")
+        if not edge_tlp:
+            ref_note_id = note_id or (to_value if to_type == "note" else "")
+            if ref_note_id:
+                ref_note = self.get_note_by_id(ref_note_id)
+                if ref_note is not None:
+                    edge_tlp = ref_note.metadata.tlp
+        return tlp_allowed(edge_tlp, max_tlp)
+
     def get_kg_neighbors(
         self,
         entity_type: str,
         entity_value: str,
         relationship: str | None = None,
+        *,
+        include_expired: bool = False,
+        at_time: datetime | str | None = None,
+        max_tlp: str | None = None,
     ) -> list[dict]:
+        from zettelforge.knowledge_graph import is_edge_temporally_valid
+
         with self._write_lock:
             self._check_open()
             # Resolve node_id
@@ -919,6 +946,17 @@ class SQLiteBackend(StorageBackend):
 
         neighbors = []
         for erow in erows:
+            edge_props = json.loads(erow["properties"] or "{}")
+            if not include_expired and not is_edge_temporally_valid(edge_props, at_time=at_time):
+                continue
+            if not self._edge_tlp_allowed(
+                edge_props,
+                max_tlp,
+                note_id=erow["note_id"] or "",
+                to_type=erow["to_type"],
+                to_value=erow["to_value"],
+            ):
+                continue
             neighbors.append(
                 {
                     "node": {
@@ -928,7 +966,7 @@ class SQLiteBackend(StorageBackend):
                         "properties": json.loads(erow["to_props"] or "{}"),
                     },
                     "relationship": erow["relationship"],
-                    "edge_properties": json.loads(erow["properties"] or "{}"),
+                    "edge_properties": edge_props,
                     "note_id": erow["note_id"],
                 }
             )
@@ -939,8 +977,14 @@ class SQLiteBackend(StorageBackend):
         start_type: str,
         start_value: str,
         max_depth: int = 2,
+        *,
+        include_expired: bool = False,
+        at_time: datetime | str | None = None,
+        max_tlp: str | None = None,
     ) -> list[list[dict]]:
         """BFS/DFS traversal up to max_depth.  Returns list of paths."""
+        from zettelforge.knowledge_graph import is_edge_temporally_valid
+
         with self._write_lock:
             self._check_open()
             cur = self._conn.execute(
@@ -955,7 +999,7 @@ class SQLiteBackend(StorageBackend):
         visited: set = set()
         results: list[list[dict]] = []
 
-        def _dfs(current_id: str, depth: int, path: list[dict]):
+        def _dfs(current_id: str, depth: int, path: list[dict]) -> None:
             if depth > max_depth or current_id in visited:
                 return
             visited.add(current_id)
@@ -963,7 +1007,7 @@ class SQLiteBackend(StorageBackend):
             with self._write_lock:
                 self._check_open()
                 edges_cur = self._conn.execute(
-                    "SELECT e.to_node_id, e.relationship, "
+                    "SELECT e.to_node_id, e.relationship, e.note_id, e.properties, "
                     "nf.entity_type AS from_type, nf.entity_value AS from_value, "
                     "nt.entity_type AS to_type, nt.entity_value AS to_value "
                     "FROM kg_edges e "
@@ -973,7 +1017,31 @@ class SQLiteBackend(StorageBackend):
                     (current_id,),
                 )
                 erows = edges_cur.fetchall()
+            seen_steps: set[tuple[str, str, str, str, str]] = set()
             for erow in erows:
+                edge_props = json.loads(erow["properties"] or "{}")
+                if not include_expired and not is_edge_temporally_valid(
+                    edge_props, at_time=at_time
+                ):
+                    continue
+                if not self._edge_tlp_allowed(
+                    edge_props,
+                    max_tlp,
+                    note_id=erow["note_id"] or "",
+                    to_type=erow["to_type"],
+                    to_value=erow["to_value"],
+                ):
+                    continue
+                step_key = (
+                    erow["from_type"],
+                    erow["from_value"],
+                    erow["relationship"],
+                    erow["to_type"],
+                    erow["to_value"],
+                )
+                if step_key in seen_steps:
+                    continue
+                seen_steps.add(step_key)
                 step = {
                     "from_type": erow["from_type"],
                     "from_value": erow["from_value"],
@@ -1078,8 +1146,14 @@ class SQLiteBackend(StorageBackend):
         entity_value: str,
         max_depth: int = 3,
         max_visited: int = 50,
+        *,
+        include_expired: bool = False,
+        at_time: datetime | str | None = None,
+        max_tlp: str | None = None,
     ) -> list[dict]:
         """BFS over outgoing causal edges — traces forward from cause to effects."""
+        from zettelforge.knowledge_graph import is_edge_temporally_valid
+
         with self._write_lock:
             self._check_open()
             cur = self._conn.execute(
@@ -1110,7 +1184,18 @@ class SQLiteBackend(StorageBackend):
                 erows = edges_cur.fetchall()
             for erow in erows:
                 edge = dict(erow)
-                edge["properties"] = json.loads(edge.get("properties") or "{}")
+                edge_props = json.loads(edge.get("properties") or "{}")
+                if not include_expired and not is_edge_temporally_valid(
+                    edge_props, at_time=at_time
+                ):
+                    continue
+                if not self._edge_tlp_allowed(
+                    edge_props,
+                    max_tlp,
+                    note_id=str(edge.get("note_id") or edge_props.get("note_id") or ""),
+                ):
+                    continue
+                edge["properties"] = edge_props
                 causal_edges.append(edge)
                 to_id = edge["to_node_id"]
                 if to_id not in visited:
@@ -1124,8 +1209,14 @@ class SQLiteBackend(StorageBackend):
         entity_value: str,
         max_depth: int = 3,
         max_visited: int = 50,
+        *,
+        include_expired: bool = False,
+        at_time: datetime | str | None = None,
+        max_tlp: str | None = None,
     ) -> list[dict]:
         """BFS over incoming causal edges — traces back to root causes."""
+        from zettelforge.knowledge_graph import is_edge_temporally_valid
+
         with self._write_lock:
             self._check_open()
             cur = self._conn.execute(
@@ -1156,7 +1247,18 @@ class SQLiteBackend(StorageBackend):
                 erows = edges_cur.fetchall()
             for erow in erows:
                 edge = dict(erow)
-                edge["properties"] = json.loads(edge.get("properties") or "{}")
+                edge_props = json.loads(edge.get("properties") or "{}")
+                if not include_expired and not is_edge_temporally_valid(
+                    edge_props, at_time=at_time
+                ):
+                    continue
+                if not self._edge_tlp_allowed(
+                    edge_props,
+                    max_tlp,
+                    note_id=str(edge.get("note_id") or edge_props.get("note_id") or ""),
+                ):
+                    continue
+                edge["properties"] = edge_props
                 causal_edges.append(edge)
                 from_id = edge["from_node_id"]
                 if from_id not in visited:

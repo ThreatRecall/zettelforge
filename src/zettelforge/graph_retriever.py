@@ -65,6 +65,10 @@ class GraphRetriever:
         self,
         query_entities: dict[str, list[str]],
         max_depth: int = 2,
+        *,
+        include_expired_edges: bool = False,
+        at_time: str | None = None,
+        max_tlp: str | None = None,
     ) -> list[ScoredResult]:
         if not query_entities:
             return []
@@ -73,7 +77,15 @@ class GraphRetriever:
 
         for entity_type, values in query_entities.items():
             for entity_value in values:
-                self._bfs_collect(entity_type, entity_value, max_depth, best)
+                self._bfs_collect(
+                    entity_type,
+                    entity_value,
+                    max_depth,
+                    best,
+                    include_expired_edges=include_expired_edges,
+                    at_time=at_time,
+                    max_tlp=max_tlp,
+                )
 
         results = list(best.values())
         results.sort(key=lambda r: r.score, reverse=True)
@@ -85,7 +97,14 @@ class GraphRetriever:
         start_value: str,
         max_depth: int,
         best: dict[str, ScoredResult],
+        *,
+        include_expired_edges: bool = False,
+        at_time: str | None = None,
+        max_tlp: str | None = None,
     ) -> None:
+        from zettelforge.governance_validator import tlp_allowed
+        from zettelforge.knowledge_graph import is_edge_temporally_valid
+
         start_node = self.kg.get_node(start_type, start_value)
         if not start_node:
             return
@@ -120,6 +139,13 @@ class GraphRetriever:
                 continue
 
             for edge in self.kg.get_outgoing_edges(current_id):
+                edge_props = edge.get("properties") or {}
+                if not include_expired_edges and not is_edge_temporally_valid(
+                    edge_props, at_time=at_time
+                ):
+                    continue
+                if max_tlp and not tlp_allowed(str(edge_props.get("tlp") or ""), max_tlp):
+                    continue
                 to_id = edge["to_node_id"]
                 to_node = self.kg.get_node_by_id(to_id)
                 if to_node and to_id not in visited:
