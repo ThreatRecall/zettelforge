@@ -349,6 +349,7 @@ class SQLiteBackend(StorageBackend):
         else:
             self.db_path = db_path or str(get_default_data_dir() / "zettelforge.db")
         self._conn: sqlite3.Connection | None = None
+        self._fts_available: bool = False
         self._write_lock = threading.RLock()
 
     def _check_open(self) -> None:
@@ -356,6 +357,58 @@ class SQLiteBackend(StorageBackend):
         # clean BackendClosedError instead of AttributeError on None.
         if self._conn is None:
             raise BackendClosedError(f"SQLiteBackend({self.db_path}) is closed")
+
+    def _init_fts(self, conn: sqlite3.Connection) -> bool:
+        """Create and backfill the CTI-friendly FTS5 virtual table if supported."""
+        try:
+            conn.execute(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
+                    note_id UNINDEXED,
+                    content_raw,
+                    context,
+                    keywords,
+                    entities,
+                    tokenize="unicode61 tokenchars '._-:/\\\\'"
+                )
+                """
+            )
+            fts_count = conn.execute("SELECT count(*) FROM notes_fts").fetchone()[0]
+            if fts_count == 0:
+                note_count = conn.execute("SELECT count(*) FROM notes").fetchone()[0]
+                if note_count > 0:
+                    conn.execute(
+                        """
+                        INSERT INTO notes_fts (note_id, content_raw, context, keywords, entities)
+                        SELECT id, content_raw, context, keywords, entities FROM notes
+                        """
+                    )
+            return True
+        except sqlite3.OperationalError:
+            return False
+
+    def _sync_fts_row(self, conn: sqlite3.Connection, row: dict[str, Any]) -> None:
+        """Upsert a note's lexical index row in notes_fts (caller holds _write_lock)."""
+        if not self._fts_available:
+            return
+        conn.execute("DELETE FROM notes_fts WHERE note_id = ?", (row["id"],))
+        conn.execute(
+            "INSERT INTO notes_fts (note_id, content_raw, context, keywords, entities) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                row["id"],
+                row["content_raw"],
+                row["context"],
+                row["keywords"],
+                row["entities"],
+            ),
+        )
+
+    def _delete_fts_row(self, conn: sqlite3.Connection, note_id: str) -> None:
+        """Delete a note's lexical index row from notes_fts (caller holds _write_lock)."""
+        if not self._fts_available:
+            return
+        conn.execute("DELETE FROM notes_fts WHERE note_id = ?", (note_id,))
 
     # ── Lifecycle ───────────────────────────────────────────────────────
 
@@ -386,6 +439,7 @@ class SQLiteBackend(StorageBackend):
             for col_name, col_def in migrations:
                 if col_name not in existing_columns:
                     conn.execute(f"ALTER TABLE notes ADD COLUMN {col_name} {col_def}")
+            self._fts_available = self._init_fts(conn)
             conn.commit()
             self._conn = conn
 
@@ -413,6 +467,7 @@ class SQLiteBackend(StorageBackend):
             "backend": "SQLiteBackend",
             "db_path": self.db_path,
             "note_count": self.count_notes(),
+            "fts5_enabled": self._fts_available,
         }
 
     # ── Note Operations ─────────────────────────────────────────────────
@@ -431,6 +486,7 @@ class SQLiteBackend(StorageBackend):
         with self._write_lock:
             self._check_open()
             self._conn.execute(_INSERT_NOTE_SQL, values)
+            self._sync_fts_row(self._conn, row)
             self._conn.commit()
         log_file_activity(self.db_path, "Create", actor="SQLiteBackend.write_note", note_id=note.id)
 
@@ -441,6 +497,7 @@ class SQLiteBackend(StorageBackend):
         with self._write_lock:
             self._check_open()
             self._conn.execute(_INSERT_NOTE_SQL, values)
+            self._sync_fts_row(self._conn, row)
             self._conn.commit()
         log_file_activity(
             self.db_path, "Update", actor="SQLiteBackend.rewrite_note", note_id=note.id
@@ -512,10 +569,75 @@ class SQLiteBackend(StorageBackend):
             cur = self._conn.execute("SELECT COUNT(*) FROM notes")
             return cur.fetchone()[0]
 
+    def search_lexical(
+        self,
+        query: str,
+        *,
+        domain: str | None = None,
+        k: int = 10,
+    ) -> list[tuple[MemoryNote, float]]:
+        """BM25 lexical search over ``notes_fts`` preserving CTI tokens.
+
+        Returns ``list[(MemoryNote, positive_bm25_score)]`` sorted descending.
+        Safely quotes query tokens so CTI artifacts (``CVE-2024-3094``,
+        ``HKLM\\Software\\Run``, ``Global\\Mutex_1``, flags) never cause FTS5
+        syntax errors.
+        """
+        if not self._fts_available or not query or not query.strip():
+            return []
+
+        raw_tokens = [tok.strip(" ,;()[]{}\"'") for tok in query.split()]
+        tokens = [t for t in raw_tokens if len(t) >= 2]
+        if not tokens:
+            return []
+
+        fts_expr = " OR ".join('"' + t.replace('"', '""') + '"' for t in tokens[:24])
+        safe_k = max(1, int(k))
+
+        with self._write_lock:
+            self._check_open()
+            try:
+                if domain:
+                    cur = self._conn.execute(
+                        """
+                        SELECT n.*, bm25(notes_fts) AS rank_score
+                        FROM notes_fts
+                        JOIN notes n ON n.id = notes_fts.note_id
+                        WHERE notes_fts MATCH ? AND n.domain = ?
+                        ORDER BY rank_score ASC
+                        LIMIT ?
+                        """,
+                        (fts_expr, domain, safe_k),
+                    )
+                else:
+                    cur = self._conn.execute(
+                        """
+                        SELECT n.*, bm25(notes_fts) AS rank_score
+                        FROM notes_fts
+                        JOIN notes n ON n.id = notes_fts.note_id
+                        WHERE notes_fts MATCH ?
+                        ORDER BY rank_score ASC
+                        LIMIT ?
+                        """,
+                        (fts_expr, safe_k),
+                    )
+                rows = cur.fetchall()
+            except sqlite3.OperationalError:
+                return []
+
+        results: list[tuple[MemoryNote, float]] = []
+        for row in rows:
+            raw_rank = float(row["rank_score"])
+            positive_score = max(1e-6, -raw_rank) if raw_rank < 0.0 else 1.0 / (1.0 + raw_rank)
+            results.append((_row_to_note(row), positive_score))
+        results.sort(key=lambda pair: pair[1], reverse=True)
+        return results
+
     def delete_note(self, note_id: str) -> bool:
         with self._write_lock:
             self._check_open()
             cur = self._conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+            self._delete_fts_row(self._conn, note_id)
             self._conn.commit()
         deleted = cur.rowcount > 0
         if deleted:
@@ -526,7 +648,7 @@ class SQLiteBackend(StorageBackend):
 
     def mark_access_dirty(self, note_id: str) -> None:
         """Targeted UPDATE for access tracking — avoids full note rewrite."""
-        now = datetime.now().isoformat()
+        now = datetime.now(UTC).replace(tzinfo=None).isoformat()
         with self._write_lock:
             self._check_open()
             self._conn.execute(

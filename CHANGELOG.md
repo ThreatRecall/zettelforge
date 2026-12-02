@@ -4,7 +4,7 @@ All notable changes to ZettelForge are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
-## [2.9.0] - Unreleased
+## [2.9.0] - 2026-12-02
 
 ### Added
 
@@ -41,7 +41,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   - End-to-end Traffic Light Protocol (`TLP:CLEAR` .. `TLP:RED`) read filtering (`max_tlp`) across `MemoryManager.recall()`, `recall_entity()`, `recall_actor()`, `get_context()`, `synthesize()`, and MCP tools, plus high-water-mark TLP annotation on synthesis responses and a fail-closed cloud-LLM TLP egress guard (`TLPEgressViolationError`) blocking `TLP:AMBER+STRICT`/`TLP:RED` notes on `litellm` unless explicitly overridden via `ZETTELFORGE_CLOUD_MAX_TLP` / `governance.cloud_max_tlp`.
   - Bundled MITRE ATT&CK / MISP threat-actor and tool alias table (`src/zettelforge/data/cti_aliases.json`, 100+ mappings) loaded automatically beneath `~/.amem/entity_aliases.json` overrides for zero-config SQLite deployments.
   - IOC refanging (`hxxp://`, `[.]`, `[@]`, `[:]`) during extraction without mutating raw note content, new `ipv6`, `cidr`, `asn`, and `yara_rule` extractors, and non-routable IP (RFC 1918 / loopback / documentation) hub suppression in knowledge graph updates.
-  - Temporal edge validity enforcement (`valid_from`, `valid_until`, `revoked`) across `SQLiteBackend`, `KnowledgeGraph`, `GraphRetriever`, and `MemoryManager.traverse_graph()`.
+  - Temporal edge validity enforcement (`valid_from`, `valid_until`, `revoked`) across `SQLiteBackend`, `KnowledgeGraph`, `GraphRetriever`, and `MemoryManager.traverse_graph()`. (#228)
+- **SQLite FTS5 BM25 Hybrid Retrieval, Enrichment Replay & Citation Verification (Spec 002 Phase 3):**
+  - Synchronized CTI-friendly SQLite FTS5 virtual table (`notes_fts` with `unicode61 tokenchars '._-:/\'`) and `SQLiteBackend.search_lexical()` BM25 search wired into 3-way fusion in `BlendedRetriever.blend()` / `blend_rrf()` and `MemoryManager.recall()`.
+  - Automatic startup replay of orphaned `queued`/`running` RFC-018 `enrichment_jobs` (`MemoryManager.replay_orphaned_enrichment_jobs()`, bounded retries transitioning exhausted jobs to `dead_lettered` and missing-note jobs to `cancelled`) plus `enrichment_ledger` and `enrichment_queue_depth` health stats in `MemoryManager.get_stats()`.
+  - Strict citation grounding in `SynthesisValidator.verify_citations()` and `validate_response()` flagging any cited source ID not present in the retrieved note set.
 - **Architecture Decision Records, RFC-019, and Code Quality CI.** Adds
   ADRs 0001–0004 (`docs/adr/`) (#186), RFC-019 threat analyst engine primitives
   (#193), and a report-only Code Quality workflow running `mypy` + `ruff` into

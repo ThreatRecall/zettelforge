@@ -174,6 +174,9 @@ class MemoryManager:
             daemon=True,
         )
         self._enrichment_worker.start()
+        # RFC-018 / Spec 002 Phase 3: recover orphaned queued/running jobs left
+        # behind by an abrupt process crash (bounded retries -> dead_lettered).
+        self.replay_orphaned_enrichment_jobs()
         # atexit runs handlers in LIFO order, so register store.close
         # first and the queue drain last: the drain must run while the
         # store is still open, otherwise it hits BackendClosedError and
@@ -950,6 +953,22 @@ class MemoryManager:
             graph_results = filtered_graph
         _graph_latency_ms = (time.perf_counter() - _graph_start) * 1000
 
+        # Lexical BM25 retrieval channel (SQLite FTS5, Spec 002 Phase 3)
+        lexical_scored: list[tuple] = []
+        search_lex = getattr(self.store, "search_lexical", None)
+        if callable(search_lex):
+            try:
+                lexical_scored = search_lex(query, domain=domain, k=vector_k)
+            except Exception:
+                self._logger.debug("lexical_search_failed", exc_info=True)
+                lexical_scored = []
+            if exclude_superseded:
+                lexical_scored = [(n, s) for n, s in lexical_scored if not n.links.superseded_by]
+            if max_tlp:
+                lexical_scored = [
+                    (n, s) for n, s in lexical_scored if tlp_allowed(n.metadata.tlp, max_tlp)
+                ]
+
         blender = BlendedRetriever()
         cfg = get_config()
         rw_cfg = cfg.retrieval_weights
@@ -960,6 +979,8 @@ class MemoryManager:
             "frozen": rw_cfg.tier_frozen_multiplier,
         }
         salience_scores = {n.id: n.metadata.salience_score for n, _ in vector_scored}
+        for n, _ in lexical_scored:
+            salience_scores.setdefault(n.id, n.metadata.salience_score)
 
         spacing_strengths: dict[str, float] | None = None
         if cfg.spacing.enabled:
@@ -976,6 +997,8 @@ class MemoryManager:
                 max_strength=cfg.spacing.max_strength,
             )
             spacing_strengths = {n.id: _memory_strength(n, mod_spacing) for n, _ in vector_scored}
+            for n, _ in lexical_scored:
+                spacing_strengths.setdefault(n.id, _memory_strength(n, mod_spacing))
             for gr in graph_results:
                 if gr.note_id not in spacing_strengths:
                     g_note = self.store.get_note_by_id(gr.note_id)
@@ -992,6 +1015,7 @@ class MemoryManager:
             tier_multipliers=tier_multipliers,
             salience_weight=rw_cfg.salience_weight,
             spacing_strengths=spacing_strengths,
+            lexical_results=lexical_scored,
         )
 
         def _is_tier_eligible(candidate: MemoryNote) -> bool:
@@ -1394,12 +1418,82 @@ class MemoryManager:
         )
 
     def get_stats(self) -> dict:
-        """Get memory system statistics"""
+        """Get memory system statistics, including RFC-018 enrichment ledger health."""
+        ledger_counts: dict[str, int] = {}
+        count_jobs = getattr(self.store, "count_enrichment_jobs_by_state", None)
+        if callable(count_jobs):
+            try:
+                ledger_counts = count_jobs()
+            except Exception:
+                self._logger.debug("enrichment_ledger_stats_failed", exc_info=True)
         return {
             **self.stats,
             "total_notes": self.store.count_notes(),
             "entity_index": self.indexer.stats(),
+            "enrichment_ledger": ledger_counts,
+            "enrichment_queue_depth": self._enrichment_queue.qsize(),
         }
+
+    def replay_orphaned_enrichment_jobs(self, *, max_attempts: int = 3) -> dict[str, int]:
+        """Recover orphaned ``queued``/``running`` ledger jobs after a crash/restart.
+
+        Jobs that have reached ``max_attempts`` are moved to ``dead_lettered``;
+        jobs whose target note no longer exists are ``cancelled``; remaining
+        orphans are re-enqueued onto the in-process worker queue without
+        creating duplicate ledger rows.
+        """
+        summary = {"replayed": 0, "dead_lettered": 0, "cancelled": 0}
+        list_jobs = getattr(self.store, "list_enrichment_jobs", None)
+        if not callable(list_jobs):
+            return summary
+
+        mark_terminal = getattr(self.store, "mark_enrichment_job_terminal", None)
+        orphans: list[dict[str, Any]] = []
+        for state in ("queued", "running"):
+            try:
+                orphans.extend(list_jobs(state=state, limit=200))
+            except Exception:
+                self._logger.debug("enrichment_replay_list_failed", state=state, exc_info=True)
+                return summary
+
+        for row in orphans:
+            job_id = str(row.get("job_id") or "")
+            note_id = str(row.get("note_id") or "")
+            attempts = int(row.get("attempt_count") or 0)
+            if not job_id or not note_id:
+                continue
+
+            if attempts >= max_attempts:
+                if callable(mark_terminal):
+                    mark_terminal(job_id, "dead_lettered", error_code="max_attempts_exceeded")
+                summary["dead_lettered"] += 1
+                continue
+
+            note = self.store.get_note_by_id(note_id)
+            if note is None:
+                if callable(mark_terminal):
+                    mark_terminal(job_id, "cancelled", error_code="note_missing")
+                summary["cancelled"] += 1
+                continue
+
+            job = _EnrichmentJob(
+                note_id=note_id,
+                domain=str(row.get("domain") or note.metadata.domain),
+                content_len=int(row.get("content_len") or len(note.content.raw)),
+                job_type=str(row.get("job_type") or "causal_extraction"),
+                job_id=job_id,
+            )
+            try:
+                self._enrichment_queue.put_nowait(job)
+                self._pending_enrichment.add(note_id)
+                summary["replayed"] += 1
+            except queue.Full:
+                self._logger.warning("enrichment_replay_queue_full", job_id=job_id, note_id=note_id)
+                break
+
+        if any(summary.values()):
+            self._logger.info("enrichment_jobs_replayed", **summary)
+        return summary
 
     def _update_knowledge_graph(
         self, note: MemoryNote, resolved_entities: dict[str, list[str]]

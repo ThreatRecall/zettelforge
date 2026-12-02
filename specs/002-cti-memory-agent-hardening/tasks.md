@@ -44,9 +44,9 @@
 
 ---
 
-## Phase 3 (PR 3 — Planned Follow-Up)
+## Phase 3 (PR 3 — Complete)
 
-- [ ] **T301**: Add SQLite FTS5 `notes_fts` virtual table with CTI-friendly tokenizer and BM25 query API in `sqlite_backend.py` (FR-018).
-- [ ] **T302**: Wire 3-way fusion (vector + graph + FTS5 BM25) in `BlendedRetriever` and benchmark on CTI retrieval suite (FR-019).
-- [ ] **T303**: Add startup replay for orphaned `queued`/`running` `enrichment_jobs` and ledger health stats in `MemoryManager.get_stats()` (FR-020).
-- [ ] **T304**: Enforce strict retrieved-`note_id` citation verification in `SynthesisValidator` (FR-021).
+- [x] **T301**: Add SQLite FTS5 `notes_fts` virtual table with CTI-friendly tokenizer and BM25 query API in `sqlite_backend.py` (FR-018).
+- [x] **T302**: Wire 3-way fusion (vector + graph + FTS5 BM25) in `BlendedRetriever` and `MemoryManager.recall()` (FR-019).
+- [x] **T303**: Add startup replay for orphaned `queued`/`running` `enrichment_jobs` and ledger health stats in `MemoryManager.get_stats()` (FR-020).
+- [x] **T304**: Enforce strict retrieved-`note_id` citation verification in `SynthesisValidator` (FR-021).

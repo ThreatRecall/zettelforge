@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-01
 
-**Status**: Approved — Phase 1 Active
+**Status**: Complete — Phases 1–3 Implemented
 
 **Input**: Multi-phase engineering & CTI reliability specification covering Priority 1 (core reliability & security bugfixes), Priority 2 (CTI security governance, alias coverage & IOC extraction), and Priority 3 (hybrid lexical retrieval, durable enrichment recovery & synthesis grounding), delivered as three independent, reviewable PRs (one per phase).
 
