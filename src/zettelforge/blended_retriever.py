@@ -78,7 +78,7 @@ def _apply_salience_and_tier_boosts(
 
 
 class BlendedRetriever:
-    """Blend vector and graph retrieval results using normalized score fusion."""
+    """Blend vector, graph, and optional lexical (BM25) retrieval results."""
 
     def blend(
         self,
@@ -91,20 +91,23 @@ class BlendedRetriever:
         tier_multipliers: dict[str, float] | None = None,
         salience_weight: float = DEFAULT_SALIENCE_WEIGHT,
         spacing_strengths: dict[str, float] | None = None,
+        lexical_results: list[tuple] | None = None,
     ) -> list[MemoryNote]:
         """
-        Blend vector and graph results with normalized score fusion.
+        Blend vector, graph, and optional lexical (FTS5 BM25) results with
+        normalized score fusion.
 
         Scoring:
         1. Normalize vector scores to [0,1] via min-max
         2. Normalize graph scores to [0,1] via min-max
-        3. Combine with policy weights
-        4. Notes found by BOTH sources get additive score bonus
+        3. Normalize optional lexical BM25 scores to [0,1] via min-max
+        4. Combine with policy weights (multi-source hits receive additive bonus)
         5. Apply RFC-008 salience boost, tier multiplier, and spacing strength (excluding FROZEN notes)
         6. Sort by combined score, return top-k
         """
         vector_weight = policy.get("vector", 0.5)
         graph_weight = policy.get("graph", 0.5)
+        lexical_weight = policy.get("lexical", 0.3)
 
         active_multipliers = (
             tier_multipliers if tier_multipliers is not None else DEFAULT_TIER_MULTIPLIERS
@@ -134,11 +137,16 @@ class BlendedRetriever:
             if note is not None and _is_eligible(note):
                 active_graph_items.append((note, gr.score))
 
-        # Normalize active vector scores
-        norm_vector = _normalize_scores(active_vector)
+        active_lexical: list[tuple[MemoryNote, float]] = [
+            (note, score)
+            for note, score in (lexical_results or [])
+            if note is not None and _is_eligible(note)
+        ]
 
-        # Normalize active graph scores
+        # Normalize active signals
+        norm_vector = _normalize_scores(active_vector)
         norm_graph = _normalize_scores(active_graph_items)
+        norm_lexical = _normalize_scores(active_lexical)
 
         # Build combined score map: note_id -> (blended_score, MemoryNote)
         scores: dict[str, tuple] = {}
@@ -152,11 +160,19 @@ class BlendedRetriever:
         for note, norm_score in norm_graph:
             graph_score = norm_score * graph_weight
             if note.id in scores:
-                # Found by BOTH — additive combination
                 existing_score, existing_note = scores[note.id]
                 scores[note.id] = (existing_score + graph_score, existing_note)
             else:
                 scores[note.id] = (graph_score, note)
+
+        # Lexical BM25 signal (3rd channel for exact CTI artifacts)
+        for note, norm_score in norm_lexical:
+            lex_score = norm_score * lexical_weight
+            if note.id in scores:
+                existing_score, existing_note = scores[note.id]
+                scores[note.id] = (existing_score + lex_score, existing_note)
+            else:
+                scores[note.id] = (lex_score, note)
 
         ranked = _apply_salience_and_tier_boosts(
             scores,
@@ -178,10 +194,11 @@ class BlendedRetriever:
         tier_multipliers: dict[str, float] | None = None,
         salience_weight: float = DEFAULT_SALIENCE_WEIGHT,
         spacing_strengths: dict[str, float] | None = None,
+        lexical_results: list[tuple] | None = None,
     ) -> list[MemoryNote]:
         """
         Reciprocal Rank Fusion (RRF) — rank-based fusion that is robust
-        to score scale differences.
+        to score scale differences across vector, graph, and lexical signals.
 
         RRF score = sum(1 / (k + rank)) across all signals.
         Salience, tier, and spacing boosts are applied post-fusion as in blend().
@@ -224,6 +241,24 @@ class BlendedRetriever:
                 continue
             eligible_graph_rank += 1
             rrf_score = 1.0 / (rrf_k + eligible_graph_rank)
+            if note.id in scores:
+                existing_score, existing_note = scores[note.id]
+                scores[note.id] = (existing_score + rrf_score, existing_note)
+            else:
+                scores[note.id] = (rrf_score, note)
+
+        # Lexical BM25 signal
+        sorted_lexical = sorted(
+            [
+                (note, sc)
+                for note, sc in (lexical_results or [])
+                if note is not None and _is_eligible(note)
+            ],
+            key=lambda x: x[1],
+            reverse=True,
+        )
+        for rank, (note, _) in enumerate(sorted_lexical, 1):
+            rrf_score = 1.0 / (rrf_k + rank)
             if note.id in scores:
                 existing_score, existing_note = scores[note.id]
                 scores[note.id] = (existing_score + rrf_score, existing_note)

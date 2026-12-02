@@ -3,11 +3,14 @@ Synthesis Validator — Phase 7 Response Validation
 A-MEM Agentic Memory Architecture V1.0
 """
 
+import re
 import threading
 
 
 class SynthesisValidator:
     """Validates synthesis responses against quality thresholds."""
+
+    _INLINE_CITATION_RE = re.compile(r"\[((?:note|mem|zf)[_-][A-Za-z0-9_-]+)\]")
 
     def __init__(
         self,
@@ -16,15 +19,88 @@ class SynthesisValidator:
         max_sources: int = 20,
         max_summary_length: int = 500,
         max_answer_length: int = 200,
-    ):
+    ) -> None:
         self.min_confidence = min_confidence
         self.min_sources = min_sources
         self.max_sources = max_sources
         self.max_summary_length = max_summary_length
         self.max_answer_length = max_answer_length
 
-    def validate_response(self, response: dict) -> tuple[bool, list[str]]:
-        """Validate a complete synthesis response."""
+    @classmethod
+    def _extract_inline_text_citations(cls, value: object, cited: list[str]) -> None:
+        """Recursively scan string fields in synthesis output for inline ``[note_...]`` citations."""
+        if isinstance(value, str):
+            for match in cls._INLINE_CITATION_RE.finditer(value):
+                cited.append(match.group(1))
+        elif isinstance(value, list):
+            for item in value:
+                cls._extract_inline_text_citations(item, cited)
+        elif isinstance(value, dict):
+            for k, v in value.items():
+                if k in ("sources", "citations"):
+                    continue
+                cls._extract_inline_text_citations(v, cited)
+
+    @classmethod
+    def _extract_cited_ids(cls, synthesis: dict) -> list[str]:
+        """Collect all note IDs cited inside structured lists and inline synthesis text."""
+        cited: list[str] = []
+        for field_name in ("sources", "citations"):
+            raw_list = synthesis.get(field_name)
+            if not isinstance(raw_list, list):
+                continue
+            for item in raw_list:
+                if isinstance(item, str) and item.strip():
+                    cited.append(item.strip())
+                elif isinstance(item, dict):
+                    nid = item.get("note_id") or item.get("id")
+                    if isinstance(nid, str) and nid.strip():
+                        cited.append(nid.strip())
+        cls._extract_inline_text_citations(synthesis, cited)
+        return list(dict.fromkeys(cited))
+
+    def verify_citations(
+        self,
+        response: dict,
+        retrieved_note_ids: set[str] | list[str] | None = None,
+    ) -> tuple[bool, list[str]]:
+        """Verify that every cited source ID matches an actually retrieved note ID.
+
+        When ``retrieved_note_ids`` is omitted, the allowed set is derived from
+        ``response["sources"]``. Returns ``(is_grounded, fabricated_ids)``.
+        """
+        synthesis = response.get("synthesis", {})
+        response_sources = response.get("sources", [])
+
+        response_source_ids = [
+            str(s.get("note_id") or s.get("id"))
+            for s in response_sources
+            if isinstance(s, dict) and (s.get("note_id") or s.get("id"))
+        ]
+        allowed_ids = (
+            set(retrieved_note_ids) if retrieved_note_ids is not None else set(response_source_ids)
+        )
+
+        fabricated: list[str] = []
+        if retrieved_note_ids is not None:
+            for sid in response_source_ids:
+                if sid not in allowed_ids and sid not in fabricated:
+                    fabricated.append(sid)
+
+        if isinstance(synthesis, dict):
+            for cid in self._extract_cited_ids(synthesis):
+                if cid not in allowed_ids and cid not in fabricated:
+                    fabricated.append(cid)
+
+        return len(fabricated) == 0, fabricated
+
+    def validate_response(
+        self,
+        response: dict,
+        *,
+        retrieved_note_ids: set[str] | list[str] | None = None,
+    ) -> tuple[bool, list[str]]:
+        """Validate a complete synthesis response, including citation grounding."""
         errors = []
         synthesis = response.get("synthesis", {})
         sources = response.get("sources", [])
@@ -42,6 +118,14 @@ class SynthesisValidator:
             errors.append(f"sources count below minimum: {len(sources)} < {self.min_sources}")
         if len(sources) > self.max_sources:
             errors.append(f"sources count exceeds maximum: {len(sources)} > {self.max_sources}")
+
+        # Strict citation verification (Spec 002 FR-021)
+        is_grounded, fabricated = self.verify_citations(
+            response, retrieved_note_ids=retrieved_note_ids
+        )
+        if not is_grounded:
+            for bad_id in fabricated:
+                errors.append(f"fabricated citation: {bad_id} not in retrieved sources")
 
         return len(errors) == 0, errors
 

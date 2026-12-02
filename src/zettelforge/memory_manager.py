@@ -10,11 +10,13 @@ With zettelforge-enterprise: TypeDB backend, deeper traversal, extended synthesi
 
 import atexit
 import concurrent.futures
+import os
 import queue
 import re
 import threading
 import time
 import uuid
+import weakref
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -54,6 +56,26 @@ from zettelforge.vector_retriever import VectorRetriever
 # ── Reranker singletons (one per configured model) ──────────────────────────
 _rerankers: dict[str, object] = {}
 _reranker_lock = threading.Lock()
+
+# Process-wide registry of live MemoryManager enrichment worker IDs so concurrent
+# managers sharing the same SQLite database never claim each other's active jobs.
+_ACTIVE_WORKER_IDS: set[str] = set()
+_ACTIVE_WORKER_IDS_LOCK = threading.Lock()
+
+
+def _register_worker_id(worker_id: str) -> None:
+    with _ACTIVE_WORKER_IDS_LOCK:
+        _ACTIVE_WORKER_IDS.add(worker_id)
+
+
+def _unregister_worker_id(worker_id: str) -> None:
+    with _ACTIVE_WORKER_IDS_LOCK:
+        _ACTIVE_WORKER_IDS.discard(worker_id)
+
+
+def _get_active_worker_ids() -> set[str]:
+    with _ACTIVE_WORKER_IDS_LOCK:
+        return set(_ACTIVE_WORKER_IDS)
 
 
 def _has_valid_memory_defense_vector(note: Any) -> bool:
@@ -166,6 +188,11 @@ class MemoryManager:
         self._telemetry_retrieved_notes: list | None = None
 
         # Dual-stream enrichment: background worker for LLM causal extraction
+        self._worker_id: str = f"pid:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        _register_worker_id(self._worker_id)
+        self._worker_finalizer = weakref.finalize(self, _unregister_worker_id, self._worker_id)
+        self._has_unreplayed_orphans: bool = False
+        self._replay_lock = threading.Lock()
         self._enrichment_queue: queue.Queue = queue.Queue(maxsize=500)
         self._pending_enrichment: set = set()
         self._enrichment_worker = threading.Thread(
@@ -174,6 +201,11 @@ class MemoryManager:
             daemon=True,
         )
         self._enrichment_worker.start()
+        # RFC-018 / Spec 002 Phase 3: recover orphaned queued/running jobs left
+        # behind by an abrupt process crash (bounded retries -> dead_lettered),
+        # honoring the operator enrichment master switch.
+        if get_config().enrichment.enabled:
+            self.replay_orphaned_enrichment_jobs()
         # atexit runs handlers in LIFO order, so register store.close
         # first and the queue drain last: the drain must run while the
         # store is still open, otherwise it hits BackendClosedError and
@@ -754,6 +786,51 @@ class MemoryManager:
 
         return all_results
 
+    def _lexical_fallback(
+        self,
+        query: str,
+        *,
+        domain: str | None = None,
+        k: int = 10,
+        exclude_superseded: bool = True,
+        include_expired: bool = False,
+        max_tlp: str | None = None,
+    ) -> list[MemoryNote]:
+        """Fast local SQLite FTS5 fallback when vector retrieval stalls or fails."""
+        from zettelforge.governance_validator import tlp_allowed
+
+        search_lex = getattr(self.store, "search_lexical", None)
+        if not callable(search_lex):
+            return []
+        try:
+            fetch_k = max(k * 5, 50) if max_tlp else max(k * 2, k + 5)
+            scored = search_lex(query, domain=domain, k=fetch_k)
+        except Exception:
+            self._logger.debug("lexical_fallback_failed", exc_info=True)
+            return []
+
+        rw_cfg = get_config().retrieval_weights
+        tier_multipliers = {
+            "hot": rw_cfg.tier_hot_multiplier,
+            "warm": rw_cfg.tier_warm_multiplier,
+            "cold": rw_cfg.tier_cold_multiplier,
+            "frozen": rw_cfg.tier_frozen_multiplier,
+        }
+        results: list[MemoryNote] = []
+        for note, _ in scored:
+            if tier_multipliers.get(note.metadata.memory_tier or "warm", 0.5) == 0.0:
+                continue
+            if exclude_superseded and note.links.superseded_by:
+                continue
+            if max_tlp and not tlp_allowed(note.metadata.tlp, max_tlp):
+                continue
+            if not include_expired and note.is_expired():
+                continue
+            results.append(note)
+            if len(results) >= k:
+                break
+        return results
+
     def recall(
         self,
         query: str,
@@ -775,7 +852,8 @@ class MemoryManager:
 
         If governance.limits.recall_timeout_seconds is set (> 0), the
         retrieval pipeline is capped by a wall-clock timeout. Exceeding
-        the timeout logs a warning and returns an empty list. This is a
+        the timeout logs a warning and falls back to local SQLite FTS5
+        lexical search (returning an empty list if unavailable). This is a
         defense-in-depth control for D-03 (deep graph traversal DoS) per
         RFC-014.
         """
@@ -783,7 +861,9 @@ class MemoryManager:
         telemetry_caller = caller if caller is not None else actor
         timeout = get_config().governance.limits.recall_timeout_seconds
         if timeout > 0:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            timed_out = False
+            try:
                 future = pool.submit(
                     self._recall_inner,
                     query,
@@ -799,10 +879,20 @@ class MemoryManager:
                 try:
                     return future.result(timeout=timeout)
                 except concurrent.futures.TimeoutError:
+                    timed_out = True
+                    fallback_results = self._lexical_fallback(
+                        query,
+                        domain=domain,
+                        k=k,
+                        exclude_superseded=exclude_superseded,
+                        include_expired=include_expired,
+                        max_tlp=max_tlp,
+                    )
                     self._logger.warning(
                         "recall_timed_out",
                         timeout_seconds=timeout,
                         query=query[:100],
+                        lexical_fallback_count=len(fallback_results),
                     )
                     log_api_activity(
                         operation="recall",
@@ -810,11 +900,13 @@ class MemoryManager:
                         query=query[:200],
                         domain=domain,
                         k=k,
-                        result_count=0,
+                        result_count=len(fallback_results),
                         duration_ms=timeout * 1000,
                         request_id=uuid.uuid4().hex,
                     )
-                    return []
+                    return fallback_results
+            finally:
+                pool.shutdown(wait=not timed_out, cancel_futures=timed_out)
         return self._recall_inner(
             query,
             domain,
@@ -878,13 +970,17 @@ class MemoryManager:
             vector_k = max(k * 2, k + 5)
         else:
             vector_k = k
-        vector_scored: list[tuple] = self.retriever.retrieve(
-            query=query,
-            domain=domain,
-            k=vector_k,
-            include_links=include_links,
-            return_scores=True,
-        )
+        try:
+            vector_scored: list[tuple] = self.retriever.retrieve(
+                query=query,
+                domain=domain,
+                k=vector_k,
+                include_links=include_links,
+                return_scores=True,
+            )
+        except Exception:
+            self._logger.warning("vector_retrieval_failed_falling_back_to_lexical", exc_info=True)
+            vector_scored = []
         if exclude_superseded:
             vector_scored = [(n, s) for n, s in vector_scored if not n.links.superseded_by]
         if max_tlp:
@@ -950,6 +1046,22 @@ class MemoryManager:
             graph_results = filtered_graph
         _graph_latency_ms = (time.perf_counter() - _graph_start) * 1000
 
+        # Lexical BM25 retrieval channel (SQLite FTS5, Spec 002 Phase 3)
+        lexical_scored: list[tuple] = []
+        search_lex = getattr(self.store, "search_lexical", None)
+        if callable(search_lex):
+            try:
+                lexical_scored = search_lex(query, domain=domain, k=vector_k)
+            except Exception:
+                self._logger.debug("lexical_search_failed", exc_info=True)
+                lexical_scored = []
+            if exclude_superseded:
+                lexical_scored = [(n, s) for n, s in lexical_scored if not n.links.superseded_by]
+            if max_tlp:
+                lexical_scored = [
+                    (n, s) for n, s in lexical_scored if tlp_allowed(n.metadata.tlp, max_tlp)
+                ]
+
         blender = BlendedRetriever()
         cfg = get_config()
         rw_cfg = cfg.retrieval_weights
@@ -960,6 +1072,8 @@ class MemoryManager:
             "frozen": rw_cfg.tier_frozen_multiplier,
         }
         salience_scores = {n.id: n.metadata.salience_score for n, _ in vector_scored}
+        for n, _ in lexical_scored:
+            salience_scores.setdefault(n.id, n.metadata.salience_score)
 
         spacing_strengths: dict[str, float] | None = None
         if cfg.spacing.enabled:
@@ -976,6 +1090,8 @@ class MemoryManager:
                 max_strength=cfg.spacing.max_strength,
             )
             spacing_strengths = {n.id: _memory_strength(n, mod_spacing) for n, _ in vector_scored}
+            for n, _ in lexical_scored:
+                spacing_strengths.setdefault(n.id, _memory_strength(n, mod_spacing))
             for gr in graph_results:
                 if gr.note_id not in spacing_strengths:
                     g_note = self.store.get_note_by_id(gr.note_id)
@@ -992,6 +1108,7 @@ class MemoryManager:
             tier_multipliers=tier_multipliers,
             salience_weight=rw_cfg.salience_weight,
             spacing_strengths=spacing_strengths,
+            lexical_results=lexical_scored,
         )
 
         def _is_tier_eligible(candidate: MemoryNote) -> bool:
@@ -1394,12 +1511,136 @@ class MemoryManager:
         )
 
     def get_stats(self) -> dict:
-        """Get memory system statistics"""
+        """Get memory system statistics, including RFC-018 enrichment ledger health."""
+        ledger_counts: dict[str, int] = {}
+        count_jobs = getattr(self.store, "count_enrichment_jobs_by_state", None)
+        if callable(count_jobs):
+            try:
+                ledger_counts = count_jobs()
+            except Exception:
+                self._logger.debug("enrichment_ledger_stats_failed", exc_info=True)
         return {
             **self.stats,
             "total_notes": self.store.count_notes(),
             "entity_index": self.indexer.stats(),
+            "enrichment_ledger": ledger_counts,
+            "enrichment_queue_depth": self._enrichment_queue.qsize(),
         }
+
+    def replay_orphaned_enrichment_jobs(
+        self,
+        *,
+        max_attempts: int = 3,
+        batch_size: int = 200,
+    ) -> dict[str, int]:
+        """Recover abandoned ``queued``/``running`` ledger jobs after a crash/restart.
+
+        Uses durable ownership claims (``claim_enrichment_jobs``) so concurrent
+        ``MemoryManager`` instances sharing the same SQLite database never
+        execute the same job twice. Pages through arbitrarily large backlogs
+        oldest-first, dead-lettering jobs that reached ``max_attempts``,
+        cancelling jobs whose target note was deleted, and re-enqueuing valid
+        orphans as queue capacity permits.
+        """
+        summary = {"replayed": 0, "dead_lettered": 0, "cancelled": 0}
+        claim_jobs = getattr(self.store, "claim_enrichment_jobs", None)
+        list_jobs = getattr(self.store, "list_enrichment_jobs", None)
+        if not callable(claim_jobs) and not callable(list_jobs):
+            self._has_unreplayed_orphans = False
+            return summary
+
+        mark_terminal = getattr(self.store, "mark_enrichment_job_terminal", None)
+        release_claim = getattr(self.store, "release_enrichment_job_claim", None)
+
+        with self._replay_lock:
+            queue_full = False
+            has_more = False
+            while True:
+                if callable(claim_jobs):
+                    try:
+                        batch, has_more = claim_jobs(
+                            self._worker_id,
+                            active_owners=_get_active_worker_ids(),
+                            limit=batch_size,
+                        )
+                    except BackendClosedError:
+                        self._has_unreplayed_orphans = False
+                        return summary
+                    except Exception:
+                        self._logger.debug("enrichment_replay_claim_failed", exc_info=True)
+                        return summary
+                else:
+                    batch = []
+                    has_more = False
+                    for state in ("queued", "running"):
+                        try:
+                            batch.extend(list_jobs(state=state, limit=batch_size))
+                        except Exception:
+                            self._logger.debug(
+                                "enrichment_replay_list_failed", state=state, exc_info=True
+                            )
+                            return summary
+
+                if not batch:
+                    self._has_unreplayed_orphans = False
+                    break
+
+                for idx, row in enumerate(batch):
+                    job_id = str(row.get("job_id") or "")
+                    note_id = str(row.get("note_id") or "")
+                    attempts = int(row.get("attempt_count") or 0)
+                    if not job_id or not note_id:
+                        continue
+
+                    if attempts >= max_attempts:
+                        if callable(mark_terminal):
+                            mark_terminal(
+                                job_id, "dead_lettered", error_code="max_attempts_exceeded"
+                            )
+                        summary["dead_lettered"] += 1
+                        continue
+
+                    note = self.store.get_note_by_id(note_id)
+                    if note is None:
+                        if callable(mark_terminal):
+                            mark_terminal(job_id, "cancelled", error_code="note_missing")
+                        summary["cancelled"] += 1
+                        continue
+
+                    job = _EnrichmentJob(
+                        note_id=note_id,
+                        domain=str(row.get("domain") or note.metadata.domain),
+                        content_len=int(row.get("content_len") or len(note.content.raw)),
+                        job_type=str(row.get("job_type") or "causal_extraction"),
+                        job_id=job_id,
+                    )
+                    try:
+                        self._enrichment_queue.put_nowait(job)
+                        self._pending_enrichment.add(note_id)
+                        summary["replayed"] += 1
+                    except queue.Full:
+                        # Release claims for this and any remaining rows in the
+                        # batch so they can be picked up once queue space frees.
+                        if callable(release_claim):
+                            for rem in batch[idx:]:
+                                rem_id = str(rem.get("job_id") or "")
+                                if rem_id:
+                                    release_claim(rem_id, owner_id=self._worker_id)
+                        queue_full = True
+                        self._has_unreplayed_orphans = True
+                        self._logger.warning(
+                            "enrichment_replay_queue_full", job_id=job_id, note_id=note_id
+                        )
+                        break
+
+                if queue_full or not has_more or not callable(claim_jobs):
+                    if not queue_full:
+                        self._has_unreplayed_orphans = False
+                    break
+
+        if any(summary.values()):
+            self._logger.info("enrichment_jobs_replayed", **summary)
+        return summary
 
     def _update_knowledge_graph(
         self, note: MemoryNote, resolved_entities: dict[str, list[str]]
@@ -1560,7 +1801,10 @@ class MemoryManager:
         )
         create_job = getattr(self.store, "create_enrichment_job", None)
         if create_job is not None:
-            create_job(record)
+            try:
+                create_job(record, owner_id=self._worker_id)
+            except TypeError:
+                create_job(record)
         try:
             self._enrichment_queue.put_nowait(job)
             self._pending_enrichment.add(job.note_id)
@@ -1572,10 +1816,16 @@ class MemoryManager:
             self._logger.warning(queue_full_event, note_id=job.note_id)
             return False
 
-    def _mark_enrichment_job_running(self, job: _EnrichmentJob) -> None:
+    def _mark_enrichment_job_running(self, job: _EnrichmentJob) -> bool:
         mark_running = getattr(self.store, "mark_enrichment_job_running", None)
         if mark_running is not None:
-            mark_running(job.job_id)
+            try:
+                claimed = mark_running(job.job_id, owner_id=self._worker_id)
+                return True if claimed is None else bool(claimed)
+            except TypeError:
+                mark_running(job.job_id)
+                return True
+        return True
 
     def _mark_enrichment_job_terminal(
         self,
@@ -1590,57 +1840,75 @@ class MemoryManager:
 
     def _enrichment_loop(self) -> None:
         """Background worker: process enrichment jobs until process exits."""
-        while True:
-            job = None
-            try:
-                job = self._enrichment_queue.get(timeout=1.0)
-                if job.defer:
-                    # Batch-deferred job — skip for now, will be swept later
-                    self._mark_enrichment_job_terminal(job, "cancelled", error_code="deferred")
+        try:
+            while True:
+                job = None
+                try:
+                    job = self._enrichment_queue.get(timeout=1.0)
+                    if job.defer:
+                        # Batch-deferred job — skip for now, will be swept later
+                        self._mark_enrichment_job_terminal(job, "cancelled", error_code="deferred")
+                        continue
+                    if not self._mark_enrichment_job_running(job):
+                        # Another manager claimed or completed this job; skip duplicate work.
+                        self._pending_enrichment.discard(job.note_id)
+                        continue
+                    if job.job_type == "neighbor_evolution":
+                        self._run_evolution(job)
+                    elif job.job_type == "llm_ner":
+                        self._run_llm_ner(job)
+                    else:
+                        self._run_enrichment(job)
+                    if job.ledger_error_code:
+                        self._mark_enrichment_job_terminal(
+                            job, "failed", error_code=job.ledger_error_code
+                        )
+                    else:
+                        self._mark_enrichment_job_terminal(job, "succeeded")
+                except queue.Empty:
+                    if self._has_unreplayed_orphans:
+                        self.replay_orphaned_enrichment_jobs()
                     continue
-                self._mark_enrichment_job_running(job)
-                if job.job_type == "neighbor_evolution":
-                    self._run_evolution(job)
-                elif job.job_type == "llm_ner":
-                    self._run_llm_ner(job)
-                else:
-                    self._run_enrichment(job)
-                if job.ledger_error_code:
-                    self._mark_enrichment_job_terminal(
-                        job, "failed", error_code=job.ledger_error_code
-                    )
-                else:
-                    self._mark_enrichment_job_terminal(job, "succeeded")
-            except queue.Empty:
-                continue
-            except BackendClosedError:
-                # Storage backend has shut down — exit the worker cleanly.
-                return
-            except Exception:
-                if job is not None:
-                    self._mark_enrichment_job_terminal(job, "failed", error_code="worker_error")
-                self._logger.error("enrichment_worker_error", exc_info=True)
-            finally:
-                if job is not None:
-                    self._enrichment_queue.task_done()
+                except BackendClosedError:
+                    # Storage backend has shut down — exit the worker cleanly.
+                    return
+                except Exception:
+                    if job is not None:
+                        self._mark_enrichment_job_terminal(job, "failed", error_code="worker_error")
+                    self._logger.error("enrichment_worker_error", exc_info=True)
+                finally:
+                    if job is not None:
+                        self._enrichment_queue.task_done()
+                        if self._has_unreplayed_orphans and self._enrichment_queue.qsize() < max(
+                            1, self._enrichment_queue.maxsize // 2
+                        ):
+                            self.replay_orphaned_enrichment_jobs()
+        finally:
+            _unregister_worker_id(self._worker_id)
 
     def flush(self, timeout: float | None = None) -> bool:
-        """Wait until queued and in-flight enrichment jobs complete.
+        """Wait until queued, replayed, and in-flight enrichment jobs complete.
 
         Returns ``True`` when all jobs are done. If ``timeout`` is provided
         and expires first, returns ``False``.
         """
         deadline = None if timeout is None else time.monotonic() + timeout
-        with self._enrichment_queue.all_tasks_done:
-            while self._enrichment_queue.unfinished_tasks:
-                if deadline is None:
-                    self._enrichment_queue.all_tasks_done.wait()
-                    continue
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return False
-                self._enrichment_queue.all_tasks_done.wait(remaining)
-        return True
+        while True:
+            if self._has_unreplayed_orphans:
+                self.replay_orphaned_enrichment_jobs()
+            with self._enrichment_queue.all_tasks_done:
+                while self._enrichment_queue.unfinished_tasks:
+                    if deadline is None:
+                        self._enrichment_queue.all_tasks_done.wait()
+                        continue
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return False
+                    self._enrichment_queue.all_tasks_done.wait(remaining)
+            if not self._has_unreplayed_orphans:
+                return True
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
 
     def _run_enrichment(self, job: _EnrichmentJob) -> None:
         """Execute slow-path LLM causal triple extraction for one note."""

@@ -204,6 +204,7 @@ Module: `zettelforge.blended_retriever`
 | `tier_multipliers` | `dict[str, float] \| None` | Optional tier multiplier map (defaults: `hot=1.0`, `warm=0.5`, `cold=0.1`, `frozen=0.0`) |
 | `salience_weight` | `float` | Scaling weight for `(salience - 0.5)` boost (default `0.5`, configured via `retrieval_weights.salience_weight`) |
 | `spacing_strengths` | `dict[str, float] \| None` | Optional per-note RFC-008 spacing strength multipliers from `memory_strength()` (defaults to `1.0` per note when omitted; populated by `MemoryManager.recall()` when `spacing.enabled` is true) |
+| `lexical_results` | `list[tuple[MemoryNote, float]] \| None` | Optional SQLite FTS5 BM25 lexical hits (`SQLiteBackend.search_lexical()`) preserving exact CTI tokens (mutexes, registry paths, flags, hashes) |
 
 ### Normalized Score Fusion (`blend()`)
 
@@ -211,28 +212,28 @@ Module: `zettelforge.blended_retriever`
 1. Filter out ineligible notes whose tier multiplier is 0.0 (e.g. memory_tier == "frozen")
    BEFORE min-max normalization so excluded hits cannot distort active scores.
 
-2. Min-max normalize active vector similarity scores to [0.0, 1.0]
-   (if all scores are equal, assign uniform 0.5).
+2. Min-max normalize active vector similarity scores, graph BFS scores,
+   and optional FTS5 BM25 lexical scores independently to [0.0, 1.0]
+   (if all scores in a channel are equal, assign uniform 0.5).
 
-3. Min-max normalize active graph BFS scores to [0.0, 1.0].
+3. Combine weighted signals:
+     vector_contrib  = norm_vector_score  * policy["vector"]
+     graph_contrib   = norm_graph_score   * policy["graph"]
+     lexical_contrib = norm_lexical_score * policy.get("lexical", 0.3)
+   Notes found by multiple channels receive additive scores.
 
-4. Combine weighted signals:
-     vector_contrib = norm_vector_score * policy["vector"]
-     graph_contrib  = norm_graph_score  * policy["graph"]
-   Notes found by BOTH sources receive additive scores (both-source bonus).
-
-5. Apply RFC-008 post-fusion salience boost, tier multiplier, and spacing strength:
+4. Apply RFC-008 post-fusion salience boost, tier multiplier, and spacing strength:
      salience_boost = (salience_score - 0.5) * salience_weight
      final_score    = base_score * (1.0 + salience_boost) * tier_multiplier * spacing_strength
 
-6. Sort descending by final_score and return top k notes.
+5. Sort descending by final_score and return top k notes.
 ```
 
 > **Protected CTI decay floor:** Authoritative and durable CTI notes (`metadata.tier == "A"`, `metadata.persistence_semantics == "knowledge"`, `metadata.vuln.cisa_kev == True`, or `metadata.detection is not None`) are capped at `MemoryTier.COLD` (`0.1` multiplier) by `tiered_decay.compute_tier()` and never auto-freeze to `FROZEN` (`0.0`).
 
 ### Reciprocal Rank Fusion (`blend_rrf()`)
 
-`BlendedRetriever.blend_rrf()` provides rank-based fusion (`1 / (rrf_k + rank)`, default `rrf_k=60`) across eligible vector and graph hits, followed by the same RFC-008 salience boost, tier multiplier, and spacing strength pass.
+`BlendedRetriever.blend_rrf()` provides rank-based fusion (`1 / (rrf_k + rank)`, default `rrf_k=60`) across eligible vector, graph, and optional lexical BM25 hits, followed by the same RFC-008 salience boost, tier multiplier, and spacing strength pass.
 
 ### Method Signatures
 
@@ -249,6 +250,7 @@ class BlendedRetriever:
         tier_multipliers: dict[str, float] | None = None,
         salience_weight: float = 0.5,
         spacing_strengths: dict[str, float] | None = None,
+        lexical_results: list[tuple] | None = None,
     ) -> list[MemoryNote]
 
     def blend_rrf(
@@ -262,6 +264,7 @@ class BlendedRetriever:
         tier_multipliers: dict[str, float] | None = None,
         salience_weight: float = 0.5,
         spacing_strengths: dict[str, float] | None = None,
+        lexical_results: list[tuple] | None = None,
     ) -> list[MemoryNote]
 ```
 
