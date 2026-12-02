@@ -429,3 +429,111 @@ class TestDevinPR229Regressions:
             assert counts.get("succeeded", 0) == total_jobs
         finally:
             mm.store.close()
+
+    def test_codex_p2_inline_citations_enrichment_switch_and_lexical_fallback(
+        self, tmp_path, monkeypatch
+    ):
+        import time
+
+        from zettelforge.config import get_config
+
+        # 1. Inline fabricated citation [note_fake] inside synthesis.answer is caught
+        validator = SynthesisValidator()
+        inline_fabricated = {
+            "synthesis": {
+                "answer": "APT28 used Cobalt Strike [note_1] and Phantom [note_fake_inline].",
+                "confidence": 0.9,
+                "sources": ["note_1"],
+            },
+            "sources": [{"note_id": "note_1", "tier": "A"}],
+        }
+        is_grounded, bad_ids = validator.verify_citations(
+            inline_fabricated, retrieved_note_ids={"note_1"}
+        )
+        assert is_grounded is False
+        assert bad_ids == ["note_fake_inline"]
+
+        # 2. Enrichment off-switch prevents startup orphan replay
+        monkeypatch.setenv("ZETTELFORGE_BACKEND", "sqlite")
+        db_path = str(tmp_path / "disabled" / "zettelforge.db")
+        backend = SQLiteBackend(db_path=db_path)
+        backend.initialize()
+        note = _make_note("note-off-1", "APT28 uses Zebrocy.")
+        backend.write_note(note)
+        backend.create_enrichment_job(
+            EnrichmentJobRecord(
+                job_id="job-off-1",
+                note_id=note.id,
+                job_type="llm_ner",
+                state="queued",
+                attempt_count=0,
+                created_at=datetime.now(UTC).isoformat(),
+                domain="cti",
+                content_len=20,
+            )
+        )
+        backend.close()
+
+        cfg = get_config()
+        orig_enabled = cfg.enrichment.enabled
+        cfg.enrichment.enabled = False
+        try:
+            mm_off = MemoryManager(
+                jsonl_path=str(tmp_path / "disabled" / "notes.jsonl"),
+                lance_path=str(tmp_path / "disabled" / "lance"),
+            )
+            try:
+                assert mm_off.flush(timeout=5.0) is True
+                jobs = {j["job_id"]: j for j in mm_off.store.list_enrichment_jobs(limit=10)}
+                assert jobs["job-off-1"]["state"] == "queued"
+                assert jobs["job-off-1"]["attempt_count"] == 0
+            finally:
+                mm_off.store.close()
+        finally:
+            cfg.enrichment.enabled = orig_enabled
+
+        # 3. Lexical FTS5 fallback works when vector retrieval raises or stalls past timeout
+        mm_fb = MemoryManager(
+            jsonl_path=str(tmp_path / "fb" / "notes.jsonl"),
+            lance_path=str(tmp_path / "fb" / "lance"),
+        )
+        try:
+            target = _make_note(
+                "note-fts-fallback",
+                r"Implant uses unique mutex Global\FallbackMutex_881.",
+                domain="cti",
+            )
+            target.metadata.tlp = "TLP:GREEN"
+            secret = _make_note(
+                "note-fts-secret",
+                r"Classified note on Global\FallbackMutex_881.",
+                domain="cti",
+            )
+            secret.metadata.tlp = "TLP:RED"
+            mm_fb.store.write_note(target)
+            mm_fb.store.write_note(secret)
+
+            # Vector error fallback
+            monkeypatch.setattr(
+                mm_fb.retriever,
+                "retrieve",
+                lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("embedder down")),
+            )
+            err_hits = mm_fb.recall(r"Global\FallbackMutex_881", k=5, max_tlp="TLP:GREEN")
+            assert [n.id for n in err_hits] == ["note-fts-fallback"]
+
+            # Vector stall / timeout fallback
+            orig_timeout = cfg.governance.limits.recall_timeout_seconds
+            cfg.governance.limits.recall_timeout_seconds = 0.05
+            monkeypatch.setattr(
+                mm_fb.retriever,
+                "retrieve",
+                lambda *a, **kw: (time.sleep(0.3), [])[1],
+            )
+            try:
+                to_hits = mm_fb.recall(r"Global\FallbackMutex_881", k=5, max_tlp="TLP:GREEN")
+                assert [n.id for n in to_hits] == ["note-fts-fallback"]
+            finally:
+                cfg.governance.limits.recall_timeout_seconds = orig_timeout
+        finally:
+            mm_fb.store.close()

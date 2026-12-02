@@ -202,8 +202,10 @@ class MemoryManager:
         )
         self._enrichment_worker.start()
         # RFC-018 / Spec 002 Phase 3: recover orphaned queued/running jobs left
-        # behind by an abrupt process crash (bounded retries -> dead_lettered).
-        self.replay_orphaned_enrichment_jobs()
+        # behind by an abrupt process crash (bounded retries -> dead_lettered),
+        # honoring the operator enrichment master switch.
+        if get_config().enrichment.enabled:
+            self.replay_orphaned_enrichment_jobs()
         # atexit runs handlers in LIFO order, so register store.close
         # first and the queue drain last: the drain must run while the
         # store is still open, otherwise it hits BackendClosedError and
@@ -784,6 +786,51 @@ class MemoryManager:
 
         return all_results
 
+    def _lexical_fallback(
+        self,
+        query: str,
+        *,
+        domain: str | None = None,
+        k: int = 10,
+        exclude_superseded: bool = True,
+        include_expired: bool = False,
+        max_tlp: str | None = None,
+    ) -> list[MemoryNote]:
+        """Fast local SQLite FTS5 fallback when vector retrieval stalls or fails."""
+        from zettelforge.governance_validator import tlp_allowed
+
+        search_lex = getattr(self.store, "search_lexical", None)
+        if not callable(search_lex):
+            return []
+        try:
+            fetch_k = max(k * 5, 50) if max_tlp else max(k * 2, k + 5)
+            scored = search_lex(query, domain=domain, k=fetch_k)
+        except Exception:
+            self._logger.debug("lexical_fallback_failed", exc_info=True)
+            return []
+
+        rw_cfg = get_config().retrieval_weights
+        tier_multipliers = {
+            "hot": rw_cfg.tier_hot_multiplier,
+            "warm": rw_cfg.tier_warm_multiplier,
+            "cold": rw_cfg.tier_cold_multiplier,
+            "frozen": rw_cfg.tier_frozen_multiplier,
+        }
+        results: list[MemoryNote] = []
+        for note, _ in scored:
+            if tier_multipliers.get(note.metadata.memory_tier or "warm", 0.5) == 0.0:
+                continue
+            if exclude_superseded and note.links.superseded_by:
+                continue
+            if max_tlp and not tlp_allowed(note.metadata.tlp, max_tlp):
+                continue
+            if not include_expired and note.is_expired():
+                continue
+            results.append(note)
+            if len(results) >= k:
+                break
+        return results
+
     def recall(
         self,
         query: str,
@@ -805,7 +852,8 @@ class MemoryManager:
 
         If governance.limits.recall_timeout_seconds is set (> 0), the
         retrieval pipeline is capped by a wall-clock timeout. Exceeding
-        the timeout logs a warning and returns an empty list. This is a
+        the timeout logs a warning and falls back to local SQLite FTS5
+        lexical search (returning an empty list if unavailable). This is a
         defense-in-depth control for D-03 (deep graph traversal DoS) per
         RFC-014.
         """
@@ -813,7 +861,9 @@ class MemoryManager:
         telemetry_caller = caller if caller is not None else actor
         timeout = get_config().governance.limits.recall_timeout_seconds
         if timeout > 0:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            timed_out = False
+            try:
                 future = pool.submit(
                     self._recall_inner,
                     query,
@@ -829,10 +879,20 @@ class MemoryManager:
                 try:
                     return future.result(timeout=timeout)
                 except concurrent.futures.TimeoutError:
+                    timed_out = True
+                    fallback_results = self._lexical_fallback(
+                        query,
+                        domain=domain,
+                        k=k,
+                        exclude_superseded=exclude_superseded,
+                        include_expired=include_expired,
+                        max_tlp=max_tlp,
+                    )
                     self._logger.warning(
                         "recall_timed_out",
                         timeout_seconds=timeout,
                         query=query[:100],
+                        lexical_fallback_count=len(fallback_results),
                     )
                     log_api_activity(
                         operation="recall",
@@ -840,11 +900,13 @@ class MemoryManager:
                         query=query[:200],
                         domain=domain,
                         k=k,
-                        result_count=0,
+                        result_count=len(fallback_results),
                         duration_ms=timeout * 1000,
                         request_id=uuid.uuid4().hex,
                     )
-                    return []
+                    return fallback_results
+            finally:
+                pool.shutdown(wait=not timed_out, cancel_futures=timed_out)
         return self._recall_inner(
             query,
             domain,
@@ -908,13 +970,17 @@ class MemoryManager:
             vector_k = max(k * 2, k + 5)
         else:
             vector_k = k
-        vector_scored: list[tuple] = self.retriever.retrieve(
-            query=query,
-            domain=domain,
-            k=vector_k,
-            include_links=include_links,
-            return_scores=True,
-        )
+        try:
+            vector_scored: list[tuple] = self.retriever.retrieve(
+                query=query,
+                domain=domain,
+                k=vector_k,
+                include_links=include_links,
+                return_scores=True,
+            )
+        except Exception:
+            self._logger.warning("vector_retrieval_failed_falling_back_to_lexical", exc_info=True)
+            vector_scored = []
         if exclude_superseded:
             vector_scored = [(n, s) for n, s in vector_scored if not n.links.superseded_by]
         if max_tlp:

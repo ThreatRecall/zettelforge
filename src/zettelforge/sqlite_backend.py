@@ -884,11 +884,22 @@ class SQLiteBackend(StorageBackend):
         *,
         owner_id: str | None = None,
     ) -> bool:
-        """Mark a job as running and increment its attempt count if owned/present."""
+        """Mark a job as running and increment its attempt count if owned/present.
+
+        Returns ``False`` only when a ledger row exists for ``job_id`` and is
+        either already terminal or owned by a different worker. When no ledger
+        row exists (e.g., direct in-memory queue injection), returns ``True``.
+        """
         now = datetime.now(UTC).isoformat()
         with self._write_lock:
             self._check_open()
             if owner_id is not None:
+                exists = self._conn.execute(
+                    "SELECT 1 FROM enrichment_jobs WHERE job_id = ?",
+                    (job_id,),
+                ).fetchone()
+                if exists is None:
+                    return True
                 cur = self._conn.execute(
                     """
                     UPDATE enrichment_jobs

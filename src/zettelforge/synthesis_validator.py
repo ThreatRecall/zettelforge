@@ -3,11 +3,14 @@ Synthesis Validator — Phase 7 Response Validation
 A-MEM Agentic Memory Architecture V1.0
 """
 
+import re
 import threading
 
 
 class SynthesisValidator:
     """Validates synthesis responses against quality thresholds."""
+
+    _INLINE_CITATION_RE = re.compile(r"\[((?:note|mem|zf)[_-][A-Za-z0-9_-]+)\]")
 
     def __init__(
         self,
@@ -23,9 +26,24 @@ class SynthesisValidator:
         self.max_summary_length = max_summary_length
         self.max_answer_length = max_answer_length
 
-    @staticmethod
-    def _extract_cited_ids(synthesis: dict) -> list[str]:
-        """Collect all note IDs cited inside a synthesis payload."""
+    @classmethod
+    def _extract_inline_text_citations(cls, value: object, cited: list[str]) -> None:
+        """Recursively scan string fields in synthesis output for inline ``[note_...]`` citations."""
+        if isinstance(value, str):
+            for match in cls._INLINE_CITATION_RE.finditer(value):
+                cited.append(match.group(1))
+        elif isinstance(value, list):
+            for item in value:
+                cls._extract_inline_text_citations(item, cited)
+        elif isinstance(value, dict):
+            for k, v in value.items():
+                if k in ("sources", "citations"):
+                    continue
+                cls._extract_inline_text_citations(v, cited)
+
+    @classmethod
+    def _extract_cited_ids(cls, synthesis: dict) -> list[str]:
+        """Collect all note IDs cited inside structured lists and inline synthesis text."""
         cited: list[str] = []
         for field_name in ("sources", "citations"):
             raw_list = synthesis.get(field_name)
@@ -38,6 +56,7 @@ class SynthesisValidator:
                     nid = item.get("note_id") or item.get("id")
                     if isinstance(nid, str) and nid.strip():
                         cited.append(nid.strip())
+        cls._extract_inline_text_citations(synthesis, cited)
         return list(dict.fromkeys(cited))
 
     def verify_citations(
