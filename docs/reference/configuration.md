@@ -343,7 +343,7 @@ class GovernanceConfig:
 |:----|:-----|:--------|:-------------|:------------|
 | `governance.enabled` | `bool` | `True` | -- | Enable governance validation on `remember()` operations. Set `False` for benchmarks. |
 | `governance.min_content_length` | `int` | `1` | -- | Minimum character length for content passed to `remember()`. |
-| `governance.cloud_max_tlp` | `str` | `"TLP:AMBER"` | `ZETTELFORGE_CLOUD_MAX_TLP` | Maximum FIRST TLP 2.0 sensitivity allowed when `synthesize()` dispatches source notes to a cloud LLM provider (primary or `llm.fallback`). Higher-marked notes (e.g. `TLP:AMBER+STRICT`, `TLP:RED`) fail closed with `TLPEgressViolationError`. Scoped to `synthesize()` only — for strict zero-cloud-egress across ingestion (`remember(evolve=True)`, `remember_with_extraction()`, `remember_report()`) and background enrichment, configure a local LLM provider (`ollama` or `local`) with no cloud fallback. |
+| `governance.cloud_max_tlp` | `str` | `"TLP:AMBER"` | `ZETTELFORGE_CLOUD_MAX_TLP` | Maximum FIRST TLP 2.0 sensitivity allowed when `synthesize()` dispatches source notes to a cloud LLM provider (primary or `llm.fallback`). Higher-marked notes (e.g. `TLP:AMBER+STRICT`, `TLP:RED`) fail closed with `TLPEgressViolationError`. Scoped to `synthesize()` only — for strict zero-cloud-egress across ingestion (`remember(evolve=True)`, `remember_with_extraction()`, `remember_report()`) and background enrichment, use `llm.provider: local` or `ollama` pointed at a trusted local/on-prem `llm.url` with no cloud fallback. |
 
 #### governance.pii (RFC-013, optional)
 

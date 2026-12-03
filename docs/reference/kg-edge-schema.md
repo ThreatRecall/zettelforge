@@ -388,10 +388,15 @@ temporal data exists.
 def get_knowledge_graph() -> KnowledgeGraph
 ```
 
-Returns the global `KnowledgeGraph` singleton. Community edition defaults to
-SQLite WAL storage via `SQLiteBackend` (with JSONL compatibility and optional
-Neo4j shortest-path acceleration via `ZETTELFORGE_NEO4J_PATHFINDING=true`);
-Enterprise edition tries TypeDB first and falls back transparently on failure.
+Returns the global `KnowledgeGraph` singleton. In Community edition,
+`get_knowledge_graph()` returns a JSONL-backed `KnowledgeGraph` (`kg_nodes.jsonl`
+/ `kg_edges.jsonl`), whereas `MemoryManager` stores its per-instance knowledge
+graph in SQLite WAL (`SQLiteBackend`, with optional Neo4j shortest-path
+acceleration via `ZETTELFORGE_NEO4J_PATHFINDING=true`). Use `MemoryManager`'s
+graph methods (`ingest_relationship()`, `traverse_graph()`,
+`get_entity_relationships()`, `provenance_chain()`) when writing/reading graph
+data that must stay in sync with SQLite-backed `MemoryManager` recall.
+Enterprise edition tries TypeDB first and falls back to JSONL on failure.
 
 ---
 

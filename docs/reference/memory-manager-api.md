@@ -452,7 +452,7 @@ def synthesize(
 
 **Returns:** `dict[str, Any]` -- synthesis result with keys for `synthesis`, `metadata` (including high-water-mark `metadata["tlp"]` across all source notes), and `sources`.
 
-**Raises:** `TLPEgressViolationError` if a cloud LLM provider (primary or `llm.fallback`, e.g. `litellm`) is configured and any retrieved source note exceeds `governance.cloud_max_tlp` (default `TLP:AMBER`). Note: this fail-closed cloud egress guard runs in `synthesize()` specifically and does not gate synchronous LLM extraction/evolution (`remember(evolve=True)`, `remember_with_extraction()`, `remember_report()`) or background enrichment jobs — configure a local LLM provider (`ollama` or `local`, with no cloud fallback) for strict zero-cloud-egress handling.
+**Raises:** `TLPEgressViolationError` if a cloud LLM provider (primary or `llm.fallback`, e.g. `litellm`) is configured and any retrieved source note exceeds `governance.cloud_max_tlp` (default `TLP:AMBER`). Note: this fail-closed cloud egress guard runs in `synthesize()` specifically and does not gate synchronous LLM extraction/evolution (`remember(evolve=True)`, `remember_with_extraction()`, `remember_report()`) or background enrichment jobs — use `llm.provider: local` or `ollama` pointed at a trusted local/on-prem `llm.url` with no cloud fallback for strict zero-cloud-egress handling.
 
 ```python
 result = mm.synthesize(
