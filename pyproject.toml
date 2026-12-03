@@ -88,7 +88,7 @@ pii = [
 # Adds zero mandatory dependencies for non-opt-in users.
 # pip install zettelforge[neo4j]
 neo4j = [
-    "neo4j>=5,<6",
+    "neo4j>=5,<7",
 ]
 
 # Extensions: install the separate zettelforge-enterprise package
