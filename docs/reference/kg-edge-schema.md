@@ -1,6 +1,6 @@
 ---
 title: "Knowledge Graph Edge Schema Reference"
-description: "Knowledge graph edge types, node types, relationship semantics, temporal indexing, causal edges, and traversal API for the ZettelForge knowledge graph."
+description: "Knowledge graph edge types, node types, relationship semantics, temporal edge validity (valid_from/valid_until/revoked), edge-level TLP provenance, causal edges, and traversal API for the ZettelForge knowledge graph."
 diataxis_type: "reference"
 audience: "CTI analysts querying the knowledge graph, developers building graph-aware integrations"
 tags:
@@ -10,8 +10,9 @@ tags:
   - ontology
   - temporal
   - causal
-last_updated: "2026-04-27"
-version: "2.7.0"
+  - tlp
+last_updated: "2026-12-02"
+version: "2.9.0"
 ---
 
 # Knowledge Graph Edge Schema Reference
@@ -19,20 +20,24 @@ version: "2.7.0"
 Module: `zettelforge.knowledge_graph`
 
 ```python
-from zettelforge.knowledge_graph import KnowledgeGraph, get_knowledge_graph
+from zettelforge.knowledge_graph import (
+    KnowledgeGraph,
+    get_knowledge_graph,
+    is_edge_temporally_valid,
+)
 ```
 
 ---
 
 ## Overview
 
-ZettelForge's knowledge graph is a Neo4j-inspired in-memory graph with JSONL
-persistence. It stores entity nodes and typed relationship edges with
-temporal indexing for time-based queries.
+ZettelForge's knowledge graph stores entity nodes and typed relationship edges
+with temporal indexing, temporal validity filtering (`valid_from`,
+`valid_until`, `revoked`), and edge-level TLP provenance.
 
-**Storage**: JSONL files (`kg_nodes.jsonl`, `kg_edges.jsonl`) in the data directory  
-**Backends**: JSONL (community), TypeDB (enterprise, fallback to JSONL)  
-**Thread safety**: All write operations use `threading.RLock`
+**Storage (default):** SQLite WAL (`kg_nodes`, `kg_edges` tables in `~/.amem/zettelforge.db`); legacy JSONL (`kg_nodes.jsonl`, `kg_edges.jsonl`) remains supported for backward compatibility.  
+**Optional / Enterprise Backends:** Opt-in Neo4j path-query seam (`ZETTELFORGE_NEO4J_PATHFINDING=true` for `find_shortest_path()`), TypeDB (`zettelforge-enterprise`).  
+**Thread safety:** All write operations use `threading.RLock` (plus SQLite WAL transactions).
 
 ---
 
@@ -62,6 +67,9 @@ unique `node_id`, entity type, entity value, and optional properties.
 | `Malware` | MITRE ATT&CK software (e.g., `S0027`) | Sigma tag resolution |
 | `ThreatActor` | Named threat actor | YARA metadata |
 
+> [!NOTE]
+> **Non-Routable IP/CIDR Hub Suppression (v2.9.0):** During `remember()`, RFC1918 private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback (`127.0.0.0/8`, `::1`), link-local (`169.254.0.0/16`, `fe80::/10`), and unspecified (`0.0.0.0`, `::`) IP/CIDR indicators are suppressed from creating shared graph hub nodes via `EntityExtractor.is_non_routable_ip()`, preventing false cross-incident graph bridges.
+
 ### Node Dataclass Shape
 
 ```python
@@ -90,11 +98,23 @@ Each edge is a directed relationship between two nodes with a semantic type.
     "to_node_id": str,            # Target node ID
     "relationship": str,          # Semantic relationship type
     "edge_type": str,             # "heuristic" | "causal" | "detection"
-    "properties": dict,           # Edge-specific metadata
+    "properties": dict,           # Edge-specific metadata (valid_from, valid_until, revoked, tlp, note_id, ...)
     "created_at": str,            # ISO 8601
     "updated_at": str,            # ISO 8601
 }
 ```
+
+### Edge Properties: Temporal Validity & TLP Provenance (v2.9.0)
+
+| Property | Type | Description |
+|:---------|:-----|:------------|
+| `valid_from` | `str` (ISO 8601) | Optional start timestamp; edges with `valid_from > at_time` are excluded unless `include_expired=True`. |
+| `valid_until` | `str` (ISO 8601) | Optional expiry timestamp; edges with `valid_until < at_time` are excluded unless `include_expired=True`. |
+| `revoked` | `bool` | When `True`, the edge is excluded from default traversals and `recall()` graph expansion unless `include_expired=True`. |
+| `tlp` | `str` | Canonical TLP 2.0 sensitivity marking inherited from the originating note (e.g. `TLP:AMBER`). Enforced when `max_tlp` is supplied to graph traversal/query methods. |
+| `note_id` | `str` | Originating `MemoryNote.id` for provenance tracing. |
+
+`is_edge_temporally_valid(properties, *, at_time=None) -> bool` evaluates `revoked`, `valid_from`, and `valid_until` in UTC and is applied consistently across `get_neighbors()`, `traverse()`, `get_causal_edges()`, `get_incoming_causal()`, SQLite `traverse_kg()`, and `MemoryManager.recall()`.
 
 ### Edge Type Taxonomy
 
@@ -264,11 +284,19 @@ Looks up a node by its type and value. Returns `None` if not found.
 
 ```python
 def get_neighbors(
-    self, entity_type: str, entity_value: str, relationship: str | None = None
+    self,
+    entity_type: str,
+    entity_value: str,
+    relationship: str | None = None,
+    *,
+    include_expired: bool = False,
+    at_time: datetime | str | None = None,
 ) -> list[dict]
 ```
 
 Returns all adjacent nodes (outgoing edges) with optional relationship filter.
+By default (`include_expired=False`), excludes `revoked` edges and edges outside
+their `valid_from`..`valid_until` window relative to `at_time` (defaults to current UTC time).
 
 ### get_outgoing_edges()
 
@@ -281,12 +309,22 @@ Returns all outgoing edges for a given node ID.
 ### traverse()
 
 ```python
-def traverse(self, start_type: str, start_value: str, max_depth: int = 2) -> list[dict]
+def traverse(
+    self,
+    start_type: str,
+    start_value: str,
+    max_depth: int = 2,
+    *,
+    include_expired: bool = False,
+    at_time: datetime | str | None = None,
+    max_tlp: str | None = None,
+) -> list[dict]
 ```
 
 BFS traversal up to `max_depth` from a starting node. Returns a list of path
 steps, each containing `from_type`, `from_value`, `relationship`, `to_type`,
-and `to_value`.
+and `to_value`. Enforces temporal edge validity (`include_expired=False`,
+evaluated at `at_time`) and optional TLP 2.0 ceiling (`max_tlp`).
 
 ---
 
@@ -294,14 +332,21 @@ and `to_value`.
 
 Causal edges (those with `edge_type: "causal"`) represent LLM-extracted
 cause-and-effect relationships. Two dedicated methods support causal graph
-traversal:
+traversal and enforce the same temporal edge validity rules (`include_expired`,
+`at_time`):
 
 ### get_causal_edges()
 
 ```python
 def get_causal_edges(
-    self, entity_type: str, entity_value: str,
-    max_depth: int = 3, max_visited: int = 50,
+    self,
+    entity_type: str,
+    entity_value: str,
+    max_depth: int = 3,
+    max_visited: int = 50,
+    *,
+    include_expired: bool = False,
+    at_time: datetime | str | None = None,
 ) -> list[dict]
 ```
 
@@ -312,8 +357,14 @@ Useful for "what does this entity cause?" queries.
 
 ```python
 def get_incoming_causal(
-    self, entity_type: str, entity_value: str,
-    max_depth: int = 3, max_visited: int = 50,
+    self,
+    entity_type: str,
+    entity_value: str,
+    max_depth: int = 3,
+    max_visited: int = 50,
+    *,
+    include_expired: bool = False,
+    at_time: datetime | str | None = None,
 ) -> list[dict]
 ```
 
@@ -337,8 +388,15 @@ temporal data exists.
 def get_knowledge_graph() -> KnowledgeGraph
 ```
 
-Returns the global `KnowledgeGraph` singleton. Enterprise edition tries TypeDB
-first and falls back to JSONL on failure. Community edition always uses JSONL.
+Returns the global `KnowledgeGraph` singleton. In Community edition,
+`get_knowledge_graph()` returns a JSONL-backed `KnowledgeGraph` (`kg_nodes.jsonl`
+/ `kg_edges.jsonl`), whereas `MemoryManager` stores its per-instance knowledge
+graph in SQLite WAL (`SQLiteBackend`, with optional Neo4j shortest-path
+acceleration via `ZETTELFORGE_NEO4J_PATHFINDING=true`). Use `MemoryManager`'s
+graph methods (`ingest_relationship()`, `traverse_graph()`,
+`get_entity_relationships()`, `provenance_chain()`) when writing/reading graph
+data that must stay in sync with SQLite-backed `MemoryManager` recall.
+Enterprise edition tries TypeDB first and falls back to JSONL on failure.
 
 ---
 

@@ -4,7 +4,7 @@ description: "Complete reference for the ZettelForge MCP server: tool schemas, J
 diataxis_type: "reference"
 audience: "Tool integrators, MCP client developers, LLM agent framework authors"
 tags: [mcp, protocol, json-rpc, schema, server, reference]
-last_updated: "2026-12-01"
+last_updated: "2026-12-02"
 version: "2.9.0"
 ---
 
@@ -121,7 +121,7 @@ Store threat intelligence in memory. Extracts entities (actors, CVEs, tools, cam
 
 ### zettelforge_recall
 
-Search memory using blended vector + graph retrieval. Returns ranked results with entities, confidence scores, tier metadata, and provenance. By default, notes superseded by newer intelligence are excluded (`exclude_superseded: true`).
+Search memory using blended vector + graph + SQLite FTS5 lexical retrieval. Returns ranked results with entities, confidence scores, tier metadata, and provenance. By default, notes superseded by newer intelligence are excluded (`exclude_superseded: true`).
 
 **Request**:
 
@@ -399,7 +399,7 @@ Return memory system statistics including version, total note count, retrieval c
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"version\": \"2.0.0\",\n  \"total_notes\": 142,\n  \"retrievals\": 3891,\n  \"entity_index\": {\n    \"actor\": 12,\n    \"cve\": 34,\n    \"tool\": 28,\n    \"campaign\": 7,\n    \"person\": 3,\n    \"location\": 9\n  }\n}"
+        "text": "{\n  \"version\": \"2.9.0\",\n  \"total_notes\": 142,\n  \"retrievals\": 3891,\n  \"entity_index\": {\n    \"actor\": 12,\n    \"cve\": 34,\n    \"tool\": 28,\n    \"campaign\": 7,\n    \"person\": 3,\n    \"location\": 9\n  }\n}"
       }
     ]
   }

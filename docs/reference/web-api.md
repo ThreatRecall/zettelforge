@@ -4,8 +4,8 @@ description: "Complete reference for all ZettelForge web API endpoints, includin
 diataxis_type: "reference"
 audience: "Developer / Integrator"
 tags: [reference, api, rest, endpoints, web-ui]
-last_updated: "2026-04-25"
-version: "2.5.0"
+last_updated: "2026-12-02"
+version: "2.9.0"
 ---
 
 # Web API Reference
@@ -35,7 +35,7 @@ All endpoints also enforce rate limiting (60 requests per minute per key/IP by d
 
 ### `POST /api/recall`
 
-Blended vector + graph retrieval.
+Blended vector + graph + SQLite FTS5 lexical retrieval.
 
 **Request:**
 ```json

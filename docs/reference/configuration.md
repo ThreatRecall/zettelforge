@@ -8,7 +8,7 @@ tags:
   - environment-variables
   - settings
   - deployment
-last_updated: "2026-12-01"
+last_updated: "2026-12-02"
 version: "2.9.0"
 ---
 
@@ -256,7 +256,7 @@ class EnrichmentConfig:
 
 | Key | Type | Default | Env Override | Description |
 |:----|:-----|:--------|:-------------|:------------|
-| `enrichment.enabled` | `bool` | `True` | `ZETTELFORGE_ENRICHMENT_ENABLED` | Master switch for background enrichment dispatch (causal triple extraction, LLM NER, A-Mem evolution). Set `False` for benchmarks or offline deterministic bulk ingestion. |
+| `enrichment.enabled` | `bool` | `True` | `ZETTELFORGE_ENRICHMENT_ENABLED` | Master switch for background enrichment dispatch (causal triple extraction, LLM NER, A-Mem evolution) and startup orphan replay (`replay_orphaned_enrichment_jobs()`). Set `False` for benchmarks or offline deterministic bulk ingestion. Note: disabling `enrichment.enabled` does **not** prevent synchronous LLM extraction/evolution calls (`remember(evolve=True)`, `remember_with_extraction()`, `remember_report()`) from calling the configured LLM provider. |
 
 ---
 
@@ -333,6 +333,7 @@ class SynthesisConfig:
 class GovernanceConfig:
     enabled: bool = True
     min_content_length: int = 1
+    cloud_max_tlp: str = "TLP:AMBER"
     pii: PIIConfig = field(default_factory=PIIConfig)
     limits: LimitsConfig = field(default_factory=LimitsConfig)
     memory_defense: MemoryDefenseConfig = field(default_factory=MemoryDefenseConfig)
@@ -342,6 +343,7 @@ class GovernanceConfig:
 |:----|:-----|:--------|:-------------|:------------|
 | `governance.enabled` | `bool` | `True` | -- | Enable governance validation on `remember()` operations. Set `False` for benchmarks. |
 | `governance.min_content_length` | `int` | `1` | -- | Minimum character length for content passed to `remember()`. |
+| `governance.cloud_max_tlp` | `str` | `"TLP:AMBER"` | `ZETTELFORGE_CLOUD_MAX_TLP` | Maximum FIRST TLP 2.0 sensitivity allowed when `synthesize()` dispatches source notes to a cloud LLM provider (primary or `llm.fallback`). Higher-marked notes (e.g. `TLP:AMBER+STRICT`, `TLP:RED`) fail closed with `TLPEgressViolationError`. Scoped to `synthesize()` only — for strict zero-cloud-egress across ingestion (`remember(evolve=True)`, `remember_with_extraction()`, `remember_report()`) and background enrichment, use `llm.provider: local` or `ollama` pointed at a trusted local/on-prem `llm.url` with no cloud fallback. |
 
 #### governance.pii (RFC-013, optional)
 
@@ -379,7 +381,7 @@ class LimitsConfig:
 | Key | Type | Default | Env Override | Description |
 |:----|:-----|:--------|:-------------|:------------|
 | `governance.limits.max_content_length` | `int` | `52428800` | `ZETTELFORGE_LIMITS_MAX_CONTENT_LENGTH` | Maximum content length in bytes for `remember()`. 0 = unlimited. 50 MB default. |
-| `governance.limits.recall_timeout_seconds` | `float` | `30.0` | `ZETTELFORGE_LIMITS_RECALL_TIMEOUT` | Maximum seconds for a recall() query. 0 = unlimited. |
+| `governance.limits.recall_timeout_seconds` | `float` | `30.0` | `ZETTELFORGE_LIMITS_RECALL_TIMEOUT` | Maximum seconds for a `recall()` query. 0 = unlimited. When a vector search times out or errors, `recall()` falls back to local SQLite FTS5 lexical results. |
 
 #### governance.memory_defense (SEC-011 / MemSAD)
 
@@ -538,12 +540,12 @@ class DecayConfig:
 
 | Key | Type | Default | Env Override | Description |
 |:----|:-----|:--------|:-------------|:------------|
-| `decay.enabled` | `bool` | `True` | -- | Enable HOT/WARM/COLD/FROZEN lifecycle tiering (`refresh_memory_tiers()`). |
+| `decay.enabled` | `bool` | `True` | -- | Enable HOT/WARM/COLD/FROZEN lifecycle tiering (`refresh_memory_tiers()`). Authoritative and durable CTI notes (`tier == "A"`, `persistence_semantics == "knowledge"`, `vuln.cisa_kev == True`, or `detection is not None`) are capped at `cold` and never auto-freeze to `frozen`. |
 | `decay.hot_threshold` | `int` | `3` | -- | Minimum `reinforcement_counter` for `hot` tier. |
 | `decay.hot_max_age_days` | `int` | `7` | -- | Max days since last access before a `hot` note cools to `warm`. |
 | `decay.warm_threshold_days` | `int` | `30` | -- | Days since last access before a `warm` note moves to `cold`. |
-| `decay.frozen_threshold_days` | `int` | `90` | -- | Days since last access before a `cold` note becomes `frozen` (archived, never deleted). |
-| `decay.relevance_freeze_threshold` | `float` | `0.1` | -- | Notes with `salience_score` below this threshold transition to `frozen`. |
+| `decay.frozen_threshold_days` | `int` | `90` | -- | Days since last access before a non-durable `cold` note becomes `frozen` (archived, never deleted). |
+| `decay.relevance_freeze_threshold` | `float` | `0.1` | -- | Non-durable notes with `salience_score` below this threshold transition to `frozen`. |
 | `decay.tier_update_batch_size` | `int` | `500` | -- | Batch size for tier recomputation passes. |
 | `decay.tier_update_schedule` | `str` | `"0 3 * * *"` | -- | Cron expression reference for scheduled tier refreshes. |
 
@@ -702,6 +704,7 @@ See [Configure OpenCTI Integration](../how-to/configure-opencti.md) for setup st
 
 | Variable | Maps To | Example |
 |:---------|:--------|:--------|
+| `ZETTELFORGE_CLOUD_MAX_TLP` | `governance.cloud_max_tlp` | `TLP:AMBER` |
 | `ZETTELFORGE_PII_ENABLED` | `governance.pii.enabled` | `true` |
 | `ZETTELFORGE_PII_ACTION` | `governance.pii.action` | `redact` |
 | `ZETTELFORGE_LIMITS_MAX_CONTENT_LENGTH` | `governance.limits.max_content_length` | `52428800` |
@@ -847,10 +850,10 @@ llm:
 
 ZettelForge configuration uses a layered resolution system: environment variables override `config.yaml`, which overrides `config.default.yaml`, which overrides hardcoded dataclass defaults in `src/zettelforge/config.py`. Access configuration via `get_config()` (cached `ZettelForgeConfig` singleton) or call `reload_config()` to force a re-read.
 
-**Config sections** cover `storage`, `typedb` (enterprise), `neo4j` (opt-in path-query seam), `backend` (default `sqlite`), `embedding`, `llm`, `llm_ner`, `enrichment`, `extraction`, `retrieval`, `synthesis`, `governance` (`pii`, `limits`, `memory_defense`), `lance`, `cache`, `logging`, `telemetry`, `web`, `salience`, `spacing`, `decay`, `retrieval_weights`, `enterprise`, and `opencti` (enterprise).
+**Config sections** cover `storage`, `typedb` (enterprise), `neo4j` (opt-in path-query seam), `backend` (default `sqlite`), `embedding`, `llm`, `llm_ner`, `enrichment`, `extraction`, `retrieval`, `synthesis`, `governance` (`cloud_max_tlp`, `pii`, `limits`, `memory_defense`), `lance`, `cache`, `logging`, `telemetry`, `web`, `salience`, `spacing`, `decay`, `retrieval_weights`, `enterprise`, and `opencti` (enterprise).
 
-**Key defaults (v2.9.0):** Data stored in `~/.amem`. Backend is `sqlite` (WAL mode); Neo4j pathfinding is opt-in (`neo4j.pathfinding: false`); TypeDB is enterprise-only. Embedding runs in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768 dims, 8 ONNX threads). LLM defaults to Ollama (`qwen3.5:9b`, 180 s timeout, per-call-site `max_tokens_*` budgets). Cross-encoder reranking is enabled (`rerank_max_candidates: 8`, `rerank_doc_chars: 256`, `entity_max_fanout: 25`). RFC-008 salience (`0.4`/`0.4`/`0.2`), spacing (`half_life_days: 30`), tiered decay (`hot`/`warm`/`cold`/`frozen` at 7/30/90 days), and retrieval weights (`salience_weight: 0.5`, multipliers `1.0`/`0.5`/`0.1`/`0.0`) ship enabled by default. MemSAD write-time defense (`governance.memory_defense`) ships in `audit` mode; Presidio PII (`governance.pii`) is disabled by default.
+**Key defaults (v2.9.0):** Data stored in `~/.amem`. Backend is `sqlite` (WAL mode + synchronized FTS5 BM25 lexical index + crash-safe enrichment ledger); Neo4j pathfinding is opt-in (`neo4j.pathfinding: false`); TypeDB is enterprise-only. Embedding runs in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768 dims, 8 ONNX threads). LLM defaults to Ollama (`qwen3.5:9b`, 180 s timeout, per-call-site `max_tokens_*` budgets). Cross-encoder reranking is enabled (`rerank_max_candidates: 8`, `rerank_doc_chars: 256`, `entity_max_fanout: 25`). `enrichment.enabled: true` controls both background enrichment dispatch and startup orphan replay. RFC-008 salience (`0.4`/`0.4`/`0.2`), spacing (`half_life_days: 30`), tiered decay (`hot`/`warm`/`cold`/`frozen` at 7/30/90 days, with durable CTI notes capped at `cold`), and retrieval weights (`salience_weight: 0.5`, multipliers `1.0`/`0.5`/`0.1`/`0.0`) ship enabled by default. `governance.cloud_max_tlp` defaults to `TLP:AMBER` (`ZETTELFORGE_CLOUD_MAX_TLP`) to guard cloud-LLM dispatch during `synthesize()`. MemSAD write-time defense (`governance.memory_defense`) ships in `audit` mode; Presidio PII (`governance.pii`) is disabled by default.
 
 **For air-gapped deployments:** Keep `backend: sqlite` and use `provider: local` with `llama-cpp-python` or `onnxruntime-genai`. Pre-download embedding and LLM models before going offline.
 
-**For cloud-connected deployments:** Use `provider: litellm` with `pip install zettelforge[litellm]` to access OpenAI, Anthropic, Google, Groq, Together AI, AWS Bedrock, and 100+ other providers through a single interface. Set `api_key` via `${ENV_VAR}` or rely on standard provider environment variables.
+**For cloud-connected deployments:** Use `provider: litellm` with `pip install zettelforge[litellm]` to access OpenAI, Anthropic, Google, Groq, Together AI, AWS Bedrock, and 100+ other providers through a single interface. Set `api_key` via `${ENV_VAR}` or rely on standard provider environment variables. Configure `governance.cloud_max_tlp` for synthesis egress protection; if `TLP:AMBER+STRICT` / `TLP:RED` notes must never leave the host across ingestion (`remember(evolve=True)`, `remember_with_extraction()`, `remember_report()`) and background enrichment, keep a local LLM provider (`ollama` or `local`) with no cloud fallback.

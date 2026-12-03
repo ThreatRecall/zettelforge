@@ -1,21 +1,21 @@
 ---
 title: "Resolve Threat Actor Aliases"
-description: "Use AliasResolver to map threat actor aliases (Fancy Bear, Pawn Storm) to canonical names (APT28) via TypeDB and local fallback."
+description: "Use AliasResolver to map threat actor and tool aliases (Fancy Bear, Pawn Storm, Midnight Blizzard, CS Beacon) to canonical names via 106 bundled MITRE/MISP mappings, user overrides, and optional TypeDB."
 diataxis_type: "how-to"
 audience: "CTI analysts, platform engineers configuring entity resolution"
 tags: [alias-resolver, entity-resolution, typedb, threat-actor, cti]
-last_updated: "2026-04-09"
-version: "2.0.0"
+last_updated: "2026-12-02"
+version: "2.9.0"
 ---
 
 # Resolve Threat Actor Aliases
 
-Map threat actor aliases to canonical names automatically. ZettelForge's `AliasResolver` tries TypeDB `alias-of` relations first, then falls back to a local JSON file with hardcoded mappings.
+Map threat actor and tool aliases to canonical names automatically. ZettelForge's `AliasResolver` ships with **106 bundled MITRE ATT&CK / MISP mappings** (`85` threat actor + `21` tool) in `src/zettelforge/data/cti_aliases.json`, layered beneath user overrides in `~/.amem/entity_aliases.json` and optional TypeDB `alias-of` relations (Enterprise). Zero external services are required in default SQLite mode.
 
 ## Prerequisites
 
 - ZettelForge installed (`pip install zettelforge`)
-- TypeDB running (optional; local JSON fallback works without it)
+- TypeDB running (optional — Enterprise only; the bundled catalog + local JSON overrides work out of the box)
 
 ## Steps
 
@@ -37,10 +37,10 @@ for note in notes:
 All query methods resolve aliases before lookup. These queries return identical results:
 
 ```python
-mm.recall_actor("Fancy Bear")     # resolves -> apt28
-mm.recall_actor("Pawn Storm")     # resolves -> apt28
-mm.recall_actor("Forest Blizzard")# resolves -> apt28
-mm.recall_actor("APT28")          # already canonical
+mm.recall_actor("Fancy Bear")      # resolves -> apt28
+mm.recall_actor("Pawn Storm")      # resolves -> apt28
+mm.recall_actor("Forest Blizzard") # resolves -> apt28
+mm.recall_actor("APT28")           # already canonical
 ```
 
 ### 2. Use AliasResolver directly
@@ -51,10 +51,11 @@ from zettelforge.alias_resolver import AliasResolver
 resolver = AliasResolver()
 
 # Actor aliases
-print(resolver.resolve("actor", "Fancy Bear"))      # "apt28"
+print(resolver.resolve("actor", "Fancy Bear"))       # "apt28"
 print(resolver.resolve("actor", "Cozy Bear"))        # "apt29"
 print(resolver.resolve("actor", "Hidden Cobra"))     # "lazarus"
 print(resolver.resolve("actor", "Bronze Silhouette"))# "volt typhoon"
+print(resolver.resolve("actor", "Scattered Spider")) # "scattered spider" / canonical
 
 # Tool aliases
 print(resolver.resolve("tool", "CS Beacon"))         # "cobalt strike"
@@ -65,24 +66,24 @@ print(resolver.resolve("actor", "NewGroup42"))       # "newgroup42"
 ```
 
 > [!NOTE]
-> Resolution is case-insensitive and hyphen-normalized. "Fancy Bear", "fancy-bear", "FANCY BEAR" all resolve to "apt28".
+> Resolution is case-insensitive with space/hyphen normalization. `"Fancy Bear"`, `"fancy-bear"`, and `"FANCY BEAR"` all resolve to `"apt28"`.
 
-### 3. View built-in alias mappings
+### 3. View bundled MITRE/MISP alias mappings (106 entries)
 
-The seed script at `src/zettelforge/schema/seed_aliases.py` defines all built-in mappings:
+Starting in v2.9.0, `src/zettelforge/data/cti_aliases.json` ships 106 curated MITRE ATT&CK / MISP actor and tool mappings loaded automatically by `AliasResolver` in SQLite/offline mode:
 
-| Canonical | Aliases |
-|-----------|---------|
+| Canonical | Sample Bundled Aliases |
+|-----------|------------------------|
 | `apt28` | Fancy Bear, Pawn Storm, Sofacy, Sednit, Strontium, Forest Blizzard |
 | `apt29` | Cozy Bear, The Dukes, Nobelium, Midnight Blizzard |
-| `lazarus` | Lazarus Group, Hidden Cobra, Zinc, Diamond Sleet |
+| `lazarus` | Lazarus Group, Hidden Cobra, Zinc, Diamond Sleet *(note: `apt38` is kept distinct from `lazarus`)* |
 | `volt typhoon` | Bronze Silhouette, Vanguard Panda |
 | `sandworm` | Voodoo Bear, Iridium, Seashell Blizzard |
 | `cobalt strike` | CobaltStrike, CS Beacon |
 
-### 4. Add custom aliases via the JSON file
+### 4. Add custom aliases via the JSON override file
 
-Custom aliases are stored in `~/.amem/entity_aliases.json`. Create or edit the file:
+User-defined aliases live in `~/.amem/entity_aliases.json` and take precedence over the bundled `cti_aliases.json` catalog:
 
 ```python
 import json
@@ -91,7 +92,7 @@ from pathlib import Path
 alias_file = Path.home() / ".amem" / "entity_aliases.json"
 alias_file.parent.mkdir(parents=True, exist_ok=True)
 
-# Load existing aliases
+# Load existing overrides
 aliases = {}
 if alias_file.exists():
     aliases = json.loads(alias_file.read_text())
@@ -112,20 +113,20 @@ print(f"Written to {alias_file}")
 Verify:
 
 ```python
-resolver = AliasResolver()  # Reloads from file
+resolver = AliasResolver()  # Loads bundled cti_aliases.json + user overrides
 print(resolver.resolve("actor", "Charming Kitten"))  # "apt35"
 ```
 
-### 5. Seed TypeDB with alias relations
+### 5. Seed TypeDB with alias relations (Enterprise)
 
-For production deployments with TypeDB:
+For Enterprise deployments using TypeDB:
 
 ```bash
 python -m zettelforge.schema.seed_aliases
 ```
 
 ```
-Seeded 42 alias relations into TypeDB.
+Seeded alias relations into TypeDB.
 ```
 
 > [!TIP]
@@ -144,20 +145,18 @@ print(f"TypeDB resolved: {canonical}")  # "apt28" or None if TypeDB unavailable
 ```
 
 > [!WARNING]
-> If TypeDB is unreachable, `_try_typedb_resolve()` returns `None` and sets `_typedb_available = False` for the lifetime of that `AliasResolver` instance. The local JSON fallback handles all built-in aliases.
+> If TypeDB is unreachable, `_try_typedb_resolve()` returns `None` and sets `_typedb_available = False` for the lifetime of that `AliasResolver` instance. The bundled `cti_aliases.json` catalog and `~/.amem/entity_aliases.json` overrides handle all resolution seamlessly offline.
 
 ## LLM Quick Reference
 
 **Task**: Map threat actor and tool aliases to canonical names for consistent entity indexing.
 
-**Resolution order**: (1) TypeDB `alias-of` relation query, (2) local `~/.amem/entity_aliases.json`, (3) hardcoded fallback dict in `AliasResolver.__init__()`, (4) passthrough (lowercased input returned as-is).
+**Resolution order**: (1) TypeDB `alias-of` relation query (Enterprise, if configured), (2) user overrides in `~/.amem/entity_aliases.json`, (3) 106 bundled MITRE ATT&CK / MISP mappings (`85` actor + `21` tool) in `src/zettelforge/data/cti_aliases.json` (`apt38` kept distinct from `lazarus`), (4) passthrough (normalized input returned as-is).
 
-**Automatic usage**: All `MemoryManager` methods (`remember()`, `recall()`, `recall_actor()`, `traverse_graph()`, `get_entity_relationships()`) resolve aliases internally before indexing or querying.
+**Automatic usage**: All `MemoryManager` methods (`remember()`, `recall()`, `recall_actor()`, `recall_entity()`, `traverse_graph()`, `get_entity_relationships()`) resolve aliases internally before indexing or querying.
 
-**Direct API**: `AliasResolver().resolve(entity_type, entity_value)` returns canonical name as `str`. Entity types: "actor", "tool", "malware".
+**Direct API**: `AliasResolver().resolve(entity_type, entity_value)` returns canonical name as `str`. Entity types: `"actor"`, `"tool"`, `"malware"`.
 
-**Custom aliases**: Write to `~/.amem/entity_aliases.json` with structure `{"actor": {"alias": "canonical"}, "tool": {"alias": "canonical"}}`. Reload by creating a new `AliasResolver()` instance.
+**Custom aliases**: Write to `~/.amem/entity_aliases.json` with structure `{"actor": {"alias": "canonical"}, "tool": {"alias": "canonical"}}`. User overrides take precedence over bundled mappings; reload by creating a new `AliasResolver()` instance.
 
-**TypeDB seeding**: `python -m zettelforge.schema.seed_aliases` inserts `alias-of` relations for all known actors (APT28, APT29, APT31, Lazarus, Sandworm, Volt Typhoon, Kimsuky, Turla, MuddyWater) and tools (Cobalt Strike, Metasploit, Mimikatz).
-
-**Normalization**: Input is lowercased and hyphens normalized to spaces before lookup. "Fancy-Bear" and "fancy bear" are equivalent.
+**Normalization**: Input is lowercased with space/hyphen normalization before lookup. `"Fancy-Bear"` and `"fancy bear"` are equivalent.

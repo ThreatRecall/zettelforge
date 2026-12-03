@@ -4,8 +4,8 @@ description: "Walk through ingesting a threat intelligence report into ZettelFor
 diataxis_type: "tutorial"
 audience: "L1/L2 SOC Analyst"
 tags: [tutorial, stix, cti, ingestion]
-last_updated: "2026-04-16"
-version: "2.2.0"
+last_updated: "2026-12-02"
+version: "2.9.0"
 ---
 
 # Ingest Your First CTI Report
@@ -423,12 +423,12 @@ This section is optimized for LLM agents that need to use ZettelForge's CTI inge
 
 **Ingest a report** -- Use `mm.remember_report(content, source_url, published_date, domain="cti", chunk_size=3000)`. Returns `List[Tuple[Optional[MemoryNote], str]]` where each tuple is `(note, status)` and status is one of `"added"`, `"updated"`, `"corrected"`, `"noop"`. The method chunks on sentence boundaries, runs Phase 1 fact extraction (LLM scores importance 1-10, filters by `min_importance`), then Phase 2 update decisions (ADD/UPDATE/DELETE/NOOP against existing memory). Default `max_facts=10` per chunk.
 
-**Recall intel** -- Use `mm.recall(query, domain="cti", k=10)`. Returns `List[MemoryNote]` ranked by blended vector + graph score. The intent classifier automatically adjusts retrieval weights. Superseded notes are excluded by default. For entity-specific lookup, use `mm.recall_entity(entity_type, entity_value)` where `entity_type` is one of: `cve`, `actor`, `tool`, `campaign`, `sector`. Shortcut methods: `mm.recall_cve("CVE-2024-1111")`, `mm.recall_actor("apt28")`, `mm.recall_tool("cobalt strike")`.
+**Recall intel** -- Use `mm.recall(query, domain="cti", k=10, max_tlp=None)`. Returns `List[MemoryNote]` ranked by 3-way blended vector + graph + SQLite FTS5 BM25 score (with automatic local FTS5 fallback on vector timeout/error). The intent classifier automatically adjusts retrieval weights. Superseded notes are excluded by default. For entity-specific lookup, use `mm.recall_entity(entity_type, entity_value, max_tlp=None)` across CTI/IOC/conversational types (e.g. `cve`, `actor`, `tool`, `campaign`, `attack_pattern`, `sigma_rule`, `yara_rule`, `ipv6`, `cidr`, `asn`). Shortcut methods: `mm.recall_cve("CVE-2024-1111")`, `mm.recall_actor("apt28")`, `mm.recall_tool("cobalt strike")`.
 
-**Traverse the graph** -- Use `mm.traverse_graph(start_type, start_value, max_depth=2)`. Returns `List[Dict]` where each item is a path (list of steps). Each step has keys: `from_type`, `from_value`, `relationship`, `to_type`, `to_value`. Valid `start_type` values: `actor`, `tool`, `cve`, `campaign`, `asset`, `note`. Relationships in the graph: `USES_TOOL`, `EXPLOITS_CVE`, `TARGETS_ASSET`, `CONDUCTS_CAMPAIGN`, `MENTIONED_IN`, `SUPERSEDES`.
+**Traverse the graph** -- Use `mm.traverse_graph(start_type, start_value, max_depth=2, include_expired=False, max_tlp=None)`. Returns `List[Dict]` where each item is a path (list of steps). Each step has keys: `from_type`, `from_value`, `relationship`, `to_type`, `to_value`. Valid `start_type` values: `actor`, `tool`, `cve`, `campaign`, `asset`, `note`. Relationships in the graph: `USES_TOOL`, `EXPLOITS_CVE`, `TARGETS_ASSET`, `CONDUCTS_CAMPAIGN`, `MENTIONED_IN`, `SUPERSEDES`.
 
-**Synthesize a brief** -- Use `mm.synthesize(query, format="synthesized_brief", k=10)`. Returns a dict with keys `query`, `format`, `synthesis`, `metadata`, `sources`. The `synthesis` key contains format-specific output. For `"synthesized_brief"`: `summary` (str), `themes` (list of `{name, evidence}`), `confidence` (float). For `"direct_answer"`: `answer` (str), `confidence` (float), `sources` (list of str). Available formats: `direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`.
+**Synthesize a brief** -- Use `mm.synthesize(query, format="synthesized_brief", k=10, max_tlp=None)`. Returns a dict with keys `query`, `format`, `synthesis`, `metadata` (including high-water-mark `tlp`), `sources`. Call `mm.validate_synthesis(result)` to opt in to strict citation grounding. Available formats: `direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`.
 
-**MemoryNote fields** -- Each note has: `id` (str), `content.raw` (str), `semantic.keywords` (list), `semantic.entities` (list), `metadata.domain` (str), `metadata.tier` (str, A/B/C), `metadata.importance` (int, 1-10), `metadata.confidence` (float), `links.superseded_by` (optional str), `links.supersedes` (list).
+**MemoryNote fields** -- Each note has: `id` (str), `content.raw` (str), `semantic.keywords` (list), `semantic.entities` (list), `metadata.domain` (str), `metadata.tier` (str, A/B/C), `metadata.tlp` (str, TLP 2.0), `metadata.importance` (int, 1-10), `metadata.confidence` (float), `links.superseded_by` (optional str), `links.supersedes` (list).
 
-**Configuration** -- Default LLM is Qwen2.5-3B-Instruct (Q4_K_M GGUF) via llama-cpp-python (in-process). Default embedding is nomic-embed-text-v1.5-Q via fastembed (in-process). Models download automatically on first use. TypeDB defaults to `localhost:1729` database `zettelforge`. Ollama is available as an optional fallback provider via `ZETTELFORGE_EMBEDDING_PROVIDER=ollama` and `ZETTELFORGE_LLM_PROVIDER=ollama`. Override with environment variables: `ZETTELFORGE_LLM_MODEL`, `TYPEDB_HOST`, `TYPEDB_PORT`, `TYPEDB_DATABASE`.
+**Configuration** -- Default storage is embedded SQLite WAL + LanceDB under `~/.amem` (`AMEM_DATA_DIR`); TypeDB is enterprise-only (`TYPEDB_HOST`, `TYPEDB_PORT`, `TYPEDB_DATABASE`). Default embedding is `nomic-ai/nomic-embed-text-v1.5-Q` via fastembed (in-process). Default LLM provider is local `ollama` (`qwen3.5:9b`, 180 s timeout); in-process (`provider: local` via `llama-cpp-python` or `onnxruntime-genai`) and cloud (`provider: litellm`) providers are supported via `ZETTELFORGE_LLM_PROVIDER` and `ZETTELFORGE_LLM_MODEL`.

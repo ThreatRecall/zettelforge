@@ -4,7 +4,7 @@ description: "Upgrade paths between ZettelForge releases, with required migratio
 diataxis_type: "how-to"
 audience: "Operator / Maintainer"
 tags: [upgrade, migration, release, breaking-changes]
-last_updated: "2026-12-01"
+last_updated: "2026-12-02"
 version: "2.9.0"
 ---
 
@@ -18,7 +18,7 @@ the full list of changes per release see
 
 | From -> To | Required action | Data migration? |
 |-----------|-----------------|-----------------|
-| 2.8.x -> 2.9.0 | **Python 3.11+** + fresh venv (`pip install -U zettelforge`); see [Security Update 2.9.0](../security-update-2.9.0.md) | No |
+| 2.8.x -> 2.9.0 | **Python 3.11+** + fresh venv (`pip install -U zettelforge`); see [Security Update 2.9.0](../security-update-2.9.0.md) | No (auto-backfill on open) |
 | 2.7.x -> 2.8.0 | `pip install -U zettelforge` | No |
 | 2.6.x -> 2.7.0 | `pip install -U zettelforge` (MemSAD defense ships in `audit` mode) | No |
 | 2.5.0 / 2.5.1 / 2.5.2 -> 2.6.0 | `pip install -U zettelforge` (read v2.6.0 notes below) | No |
@@ -28,16 +28,21 @@ the full list of changes per release see
 | 2.0.x -> 2.2.x | Upgrade in two hops via 2.1.x is recommended but not required | **Yes** |
 | < 2.0 | Not supported -- export notes manually, fresh-install 2.2.x | **Yes** |
 
-## 2.8.x -> 2.9.0 (Python 3.11+, security update, RFC-008 salience/spacing/decay, Neo4j seam)
+## 2.8.x -> 2.9.0 (Python 3.11+, security update, RFC-008 salience/spacing/decay, Spec 002 CTI hardening, Neo4j seam)
 
 ### What's new
 
 - **Python 3.11+ required.** Python 3.10 is no longer supported because patched dependency floors (Pillow, filelock, dnspython) require Python 3.11+.
 - **Temporary Maigret restriction.** `maigret_collector` is disabled due to CVE-2026-126190 (SoupSieve). Other OSINT collectors remain available. See [Security Update 2.9.0](../security-update-2.9.0.md).
-- **Memory Salience, Spacing Effects & Tiered Decay (RFC-008).** Enabled by default (`salience`, `spacing`, `decay`, `retrieval_weights` config sections). Existing notes default safely (`salience_score=0.5`, `memory_tier="warm"`, `reinforcement_counter=0`); SQLite automatically handles the new metadata fields without a manual migration.
+- **Memory Salience, Spacing Effects & Tiered Decay (RFC-008).** Enabled by default (`salience`, `spacing`, `decay`, `retrieval_weights` config sections). Existing notes default safely (`salience_score=0.5`, `memory_tier="warm"`, `reinforcement_counter=0`); durable CTI notes (`tier="A"`, CISA KEV, detection rules, `persistence_semantics="knowledge"`) are capped at `cold` and never auto-frozen. SQLite adds the new columns automatically on open.
+- **CTI Hardening, TLP 2.0 & SQLite FTS5 BM25 (Spec 002).**
+  - Existing SQLite databases automatically create and backfill the CTI-friendly FTS5 table (`notes_fts` + `notes_fts_map`) and `enrichment_jobs.owner_id` on open — no manual migration needed.
+  - Read and graph APIs (`recall`, `recall_entity`, `recall_actor`, `get_context`, `synthesize`, `traverse_graph`, `get_entity_relationships`, `provenance_chain`, and MCP tools) support `max_tlp`; cloud-LLM synthesis enforces a fail-closed TLP egress guard (`ZETTELFORGE_CLOUD_MAX_TLP`, default `TLP:AMBER`).
+  - 106 bundled MITRE ATT&CK / MISP aliases (`src/zettelforge/data/cti_aliases.json`) load automatically beneath any existing `~/.amem/entity_aliases.json` overrides.
+  - Orphaned `queued`/`running` enrichment jobs are automatically replayed on startup when `ZETTELFORGE_ENRICHMENT_ENABLED=true`.
 - **Opt-in Neo4j path-query backend (`zettelforge[neo4j]`).** Zero impact unless `ZETTELFORGE_NEO4J_PATHFINDING=true` is enabled. See [Configure Neo4j](configure-neo4j.md).
 - **npm MCP wrapper (`npx --yes zettelforge`).** Optional alternative to `python -m zettelforge.mcp` for MCP clients.
-- **Typed `DetectionMeta` & `sigma_rule` extraction.** Re-ingesting unchanged Sigma/YARA rules backfills `metadata.detection` automatically.
+- **Typed `DetectionMeta` & `sigma_rule` / `yara_rule` extraction.** Re-ingesting unchanged Sigma/YARA rules backfills `metadata.detection` automatically.
 
 ### Steps
 
@@ -48,8 +53,8 @@ the full list of changes per release see
    .venv-2.9/bin/python -m pip install --upgrade pip
    .venv-2.9/bin/python -m pip install 'zettelforge>=2.9.0'
    ```
-3. Preserve your existing `~/.amem` data directory and `config.yaml` — no database migration is required.
-4. (Optional) Tune `salience`, `spacing`, `decay`, or `retrieval_weights` in `config.yaml`, or disable them individually if you prefer pre-RFC-008 flat scoring.
+3. Preserve your existing `~/.amem` data directory and `config.yaml` — no database migration is required (new SQLite columns and `notes_fts` backfill automatically on first open).
+4. (Optional) Tune `salience`, `spacing`, `decay`, `retrieval_weights`, or `governance.cloud_max_tlp` in `config.yaml` (or via `ZETTELFORGE_CLOUD_MAX_TLP`).
 
 ## 2.7.x -> 2.8.0 (Prompt-injection guardrails + live OSINT enrichers + RFC-018 ledger)
 

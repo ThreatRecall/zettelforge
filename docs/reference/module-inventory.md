@@ -4,13 +4,13 @@ description: "Complete inventory of all ZettelForge modules with purpose, key fu
 diataxis_type: "reference"
 audience: "Senior CTI Practitioner"
 tags: [reference, modules, inventory]
-last_updated: "2026-12-01"
+last_updated: "2026-12-02"
 version: "2.9.0"
 ---
 
 # Module Inventory
 
-Complete reference of the module layout in ZettelForge v2.9.0 (95 non-`__init__` Python modules across 112 files in `src/zettelforge/`, plus the web UI and npm MCP wrapper).
+Complete reference of the module layout in ZettelForge v2.9.0 (95 non-`__init__` Python modules across 112 files in `src/zettelforge/`, plus bundled CTI alias data, the web UI, and npm MCP wrapper).
 
 ## Core API Layer
 
@@ -22,11 +22,13 @@ Complete reference of the module layout in ZettelForge v2.9.0 (95 non-`__init__`
 - `_EnrichmentJob` — Background work items
 
 **Key Methods:**
-- `remember()` — Store content with entity extraction
-- `recall()` — Retrieve via hybrid search
-- `recall_actor()` — Entity-based retrieval
-- `synthesize()` — RAG answer generation
-- `stats()` — System statistics
+- `remember()` — Store content with governance, non-mutating IOC refanging, 24-type entity extraction, FTS5 sync, and graph updates
+- `recall()` — Retrieve via 3-way hybrid search (vector + graph + SQLite FTS5 BM25) with local FTS5 fallback and `max_tlp` filtering
+- `recall_actor()` / `recall_entity()` — Alias-aware, TLP-filtered entity-based retrieval
+- `synthesize()` — TLP-guarded RAG answer generation (`max_tlp`, high-water-mark `metadata["tlp"]`, synthesis cloud egress guard)
+- `validate_synthesis()` — Opt-in schema, confidence, and citation grounding verification
+- `replay_orphaned_enrichment_jobs()` — Crash-safe startup replay of abandoned background enrichment jobs
+- `get_stats()` — System statistics including `enrichment_ledger` and `enrichment_queue_depth`
 
 **Dependencies:** All other modules
 
@@ -51,19 +53,22 @@ Complete reference of the module layout in ZettelForge v2.9.0 (95 non-`__init__`
 - KG operations: `add_kg_node()`, `add_kg_edge()`, `traverse_kg()`
 - Entity operations: `add_entity_mapping()`, `search_entities()`
 
-### `sqlite_backend.py` (33K lines)
-**Purpose:** SQLite implementation with WAL mode.
+### `sqlite_backend.py`
+**Purpose:** Default community SQLite implementation with WAL mode, synchronized FTS5 lexical search, and crash-safe enrichment job claiming.
 
 **Key Features:**
-- WAL mode for concurrent reads
-- 35-column notes table
-- Full-text search indexes
-- ACID transactions
+- WAL mode for concurrent reads and ACID transactions
+- 35-column `notes` table with automatic schema/column backfill on open
+- Synchronized CTI-friendly FTS5 BM25 virtual table (`notes_fts`) with O(1) `notes_fts_map` rowid mapping, sentence-delimiter normalization, and `search_lexical()`
+- Temporal (`valid_from`, `valid_until`, `revoked`) and `max_tlp` filtering in `traverse_kg()`
+- Durable `owner_id` atomic claiming and oldest-first paged recovery for `enrichment_jobs`
 
 **Tables:**
 - `notes` — Primary storage
+- `notes_fts` & `notes_fts_map` — Synchronized FTS5 lexical index + O(1) rowid map
 - `kg_nodes` — Knowledge graph entities
-- `kg_edges` — Knowledge graph relationships
+- `kg_edges` — Knowledge graph relationships (with temporal validity and TLP/note provenance)
+- `enrichment_jobs` — Durable crash-safe enrichment ledger
 
 ### `memory_store.py` (14K lines)
 **Purpose:** JSONL + LanceDB hybrid storage.
@@ -115,35 +120,32 @@ max_depth = 2
 ```
 
 ### `blended_retriever.py`
-**Purpose:** Fuse vector and graph results.
+**Purpose:** 3-way fusion across vector similarity, graph proximity, and SQLite FTS5 BM25 lexical hits with RFC-008 salience, spacing strength, and lifecycle tier multipliers.
 
 **Key Class:** `BlendedRetriever`
 
 **Fusion Methods:**
-- `blend()` — Normalized score fusion (default)
-- `blend_rrf()` — Reciprocal Rank Fusion
+- `blend()` — Normalized 3-way score fusion (default; accepts `vector_results`, `graph_results`, optional `lexical_results`, `salience_scores`, `tier_multipliers`, `spacing_strengths`)
+- `blend_rrf()` — 3-way Reciprocal Rank Fusion
 
 **Formula:**
 ```python
-combined = (vector_norm * w_v) + (graph_norm * w_g)
+combined = (vector_norm * w_v) + (graph_norm * w_g) + (lexical_norm * w_l)
+final    = combined * (1.0 + (salience - 0.5) * salience_weight) * tier_multiplier * spacing_strength
 ```
 
 ## Knowledge Graph Layer
 
 ### `knowledge_graph.py` (18K lines)
-**Purpose:** JSONL-based knowledge graph.
+**Purpose:** In-memory / JSONL-backed knowledge graph with temporal edge validity and TLP filtering.
 
-**Key Class:** `KnowledgeGraph`
+**Key Class & Helpers:** `KnowledgeGraph`, `is_edge_temporally_valid()`
 
 **Features:**
-- Node/edge storage in JSONL
-- Temporal indexing
-- BFS traversal
-- In-memory caching
-
-**Files:**
-- `kg_nodes.jsonl` — Entity nodes
-- `kg_edges.jsonl` — Relationships
+- Node/edge storage in JSONL (`kg_nodes.jsonl`, `kg_edges.jsonl`)
+- Temporal indexing (`TEMPORAL_BEFORE`, `TEMPORAL_AFTER`, `SUPERSEDES`)
+- Temporal edge validity enforcement (`valid_from`, `valid_until`, `revoked`, `include_expired`, `at_time`) across standard and causal traversals
+- Optional `max_tlp` edge filtering and in-memory caching
 
 ### `ontology.py` (20K lines)
 **Purpose:** STIX 2.1 ontology definitions.
@@ -156,34 +158,38 @@ combined = (vector_norm * w_v) + (graph_norm * w_g)
 - `OntologyValidator` — Schema validation
 - `TypedEntityStore` — Type-aware storage
 
-### `entity_indexer.py` (18K lines)
-**Purpose:** Entity extraction and indexing.
+### `entity_indexer.py`
+**Purpose:** Entity extraction, non-mutating IOC refanging, non-routable IP/CIDR filtering, and O(1) entity indexing.
 
 **Key Class:** `EntityExtractor`
 
 **Features:**
-- 12 regex patterns for CTI entities
-- LLM NER for conversational entities
-- 19 total entity types
+- 18 regex patterns for CTI entities and IOCs
+- 6 LLM NER conversational entity types
+- **24 total entity types** (`EntityExtractor.ENTITY_TYPES`)
+- Non-mutating IOC refanging (`EntityExtractor.refang_text()` for `hxxp://`, `[.]`, `[@]`, `[:]`)
+- Non-routable IP/CIDR hub suppression (`EntityExtractor.is_non_routable_ip()`)
 - Code context filtering for hash extraction
 
 **Entity Types:**
-- CTI: CVE, intrusion_set, actor, tool, campaign, attack_pattern
-- IOCs: IPv4, domain, URL, MD5, SHA1, SHA256, email
-- Conversational: person, location, organization, event, activity, temporal
+- CTI (8): `cve`, `intrusion_set`, `actor`, `tool`, `campaign`, `attack_pattern`, `sigma_rule`, `yara_rule`
+- IOCs (10): `ipv4`, `ipv6`, `cidr`, `asn`, `domain`, `url`, `md5`, `sha1`, `sha256`, `email`
+- Conversational (6): `person`, `location`, `organization`, `event`, `activity`, `temporal`
 
-### `alias_resolver.py`
-**Purpose:** Resolve entity aliases.
+### `alias_resolver.py` & `data/cti_aliases.json`
+**Purpose:** Resolve threat actor and tool aliases to canonical names.
 
 **Key Class:** `AliasResolver`
 
-**Examples:**
-- APT28 = Fancy Bear = STRONTIUM = Sofacy
+**Features:**
+- 106 bundled MITRE ATT&CK / MISP mappings (`85` actor + `21` tool) in `src/zettelforge/data/cti_aliases.json` loaded automatically in SQLite/offline mode (`apt38` kept distinct from `lazarus`)
+- User overrides in `~/.amem/entity_aliases.json` and optional TypeDB `alias-of` resolution
+- Case-insensitive space/hyphen normalization (e.g. `Fancy Bear` / `fancy-bear` / `STRONTIUM` -> `apt28`)
 
 ## Synthesis Layer
 
 ### `synthesis_generator.py`
-**Purpose:** RAG answer generation.
+**Purpose:** TLP-guarded RAG answer generation.
 
 **Key Class:** `SynthesisGenerator`
 
@@ -193,18 +199,18 @@ combined = (vector_norm * w_v) + (graph_norm * w_g)
 - `timeline_analysis` — Chronological events
 - `relationship_map` — Entity connections
 
-**Context:**
-- Max 10 notes
-- 500 chars per note
-- 3000 tokens total
+**Safety & Context:**
+- Max 10 notes, 500 chars per note, 3000 tokens total
+- Computes high-water-mark `metadata["tlp"]` across source notes
+- Enforces fail-closed cloud-LLM egress guard (`assert_tlp_cloud_egress_allowed()` / `TLPEgressViolationError`) before dispatching to cloud providers
 
 ### `synthesis_validator.py`
-**Purpose:** Validate synthesis outputs.
+**Purpose:** Opt-in validation of synthesis outputs (`MemoryManager.validate_synthesis()`).
 
-**Key Functions:**
-- Schema validation
-- Confidence threshold checking
-- Source attribution verification
+**Key Methods & Checks:**
+- `validate_response()` — Schema, confidence threshold, source bounds, and citation grounding
+- `verify_citations()` — Checks both structured source lists and inline `[note_...]` text citations against retrieved source note IDs
+- `check_quality()` — Composite quality score and grade
 
 ## LLM Integration Layer
 
@@ -438,11 +444,11 @@ combined = (vector_norm * w_v) + (graph_norm * w_g)
 ### `neo4j_knowledge_graph.py` & `scripts/neo4j_sync.py`
 **Purpose:** Opt-in Neo4j path-query seam (`pip install zettelforge[neo4j]`) for `find_shortest_path()` and standalone one-way SQLite → Neo4j mirror job (`--dry-run`, incremental upsert, `--rebuild`).
 
-### `enrichment_ledger.py` (RFC-018 Phase 0)
-**Purpose:** Durable SQLite enrichment job-metadata ledger tracking queued, in-flight, completed, and failed background jobs.
+### `enrichment_ledger.py` (RFC-018 Phase 0 + Spec 002 Phase 3)
+**Purpose:** Durable SQLite enrichment job-metadata ledger tracking queued, in-flight, completed, and failed background jobs with durable `owner_id` atomic claiming and crash-safe startup replay (`replay_orphaned_enrichment_jobs()`).
 
 ### `prompt_injection_guard.py` (AGE-127)
-**Purpose:** Deterministic fail-closed prompt-injection and retrieval-poisoning guard wired into remember, recall, synthesis, extraction, and LLM prompt builders.
+**Purpose:** Deterministic fail-closed prompt-injection and retrieval-poisoning guard wired into remember, recall, synthesis, extraction, and LLM prompt builders (allowing legitimate CTI security-bypass prose and bulleted TTP playbooks).
 
 ### `memory_defense.py` (SEC-011 / MemSAD)
 **Purpose:** `MemoryAnomalyGate` write-time anomaly detection combining embedding similarity against domain calibration notes and character n-gram Jensen-Shannon divergence (`audit` / `block` / `quarantine`).
@@ -474,7 +480,7 @@ combined = (vector_norm * w_v) + (graph_norm * w_g)
 **Purpose:** Memory consolidation (`ConsolidationMiddleware`).
 
 ### `governance_validator.py`
-**Purpose:** Data governance validation (`GovernanceValidator`) enforcing content limits, TLP markings, PII checks, prompt-injection guard, and retention policies.
+**Purpose:** Data governance validation (`GovernanceValidator`) enforcing content limits, FIRST TLP 2.0 helpers (`normalize_tlp`, `tlp_allowed`, `max_tlp_marking`, `assert_tlp_cloud_egress_allowed`, `TLPEgressViolationError`), PII checks, prompt-injection guard, and retention policies.
 
 ### `edition.py`
 **Purpose:** Edition detection (`is_community()`, `is_enterprise()`, `edition_name()`).
@@ -493,7 +499,7 @@ combined = (vector_norm * w_v) + (graph_norm * w_g)
 ```
 memory_manager
 ├── storage_backend
-│   └── sqlite_backend (+ enrichment_ledger)
+│   └── sqlite_backend (+ notes_fts FTS5 + enrichment_ledger)
 ├── governance_validator
 │   ├── prompt_injection_guard
 │   ├── pii_validator
@@ -506,7 +512,8 @@ memory_manager
 │   └── knowledge_graph (+ optional neo4j_knowledge_graph path seam)
 ├── blended_retriever
 │   ├── vector_retriever
-│   └── graph_retriever
+│   ├── graph_retriever
+│   └── sqlite_backend.search_lexical() (FTS5 BM25)
 ├── synthesis_generator
 │   ├── vector_retriever
 │   └── llm_client (+ llm_providers: ollama, local, litellm, mock)
@@ -522,7 +529,7 @@ memory_manager
 | Category | Count |
 |----------|-------|
 | Python files in `src/zettelforge/` | 112 (95 non-`__init__` modules) |
-| Test files (`tests/**/test_*.py`) | 77 |
+| Test files (`tests/**/test_*.py`) | 80 |
 | Subpackages | 8 (`detection`, `integrations`, `llm_providers`, `mcp`, `osint`, `scripts`, `sigma`, `yara`) |
 | LLM provider modules | 6 (`base`, `local`, `ollama`, `litellm`, `mock`, `registry`) |
 | Web UI views | 8 |

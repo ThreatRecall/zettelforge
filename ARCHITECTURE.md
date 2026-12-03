@@ -22,8 +22,11 @@ ZettelForge uses a `StorageBackend` ABC with pluggable implementations. Set
 `ZETTELFORGE_BACKEND` to select.
 
 - **SQLite** (default since v2.2.0): WAL mode, ACID, zero-config.
-  Notes, knowledge graph, entity index, and durable enrichment job ledger
-  (RFC-018 Phase 0) in one database file.
+  Notes, knowledge graph (with temporal edge validity and TLP provenance),
+  entity index, synchronized CTI-friendly FTS5 BM25 index (`notes_fts` with
+  O(1) `notes_fts_map` rowid mapping), and durable enrichment job ledger
+  (RFC-018 with crash-safe startup replay and atomic worker ownership) in one
+  database file.
 - **LanceDB**: Vector index alongside SQLite. 768-dim embeddings
   via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, ONNX, in-process).
 - **Neo4j (opt-in path-query seam)**: Enabled via `pip install zettelforge[neo4j]`
@@ -35,16 +38,25 @@ ZettelForge uses a `StorageBackend` ABC with pluggable implementations. Set
 ## Core Pipeline
 
 1. **Ingestion** — Governance validation (GOV-011, optional Presidio PII scan,
-   AGE-127 prompt-injection guard, SEC-011/MemSAD write-time anomaly defense) →
-   Note construction (including RFC-008 salience scoring) → Entity extraction
-   (regex fast-path + LLM NER, 20 entity types) → Alias resolution → Storage
-2. **Enrichment** (background, tracked by SQLite ledger) — Causal triple
-   extraction, LLM NER, memory evolution (A-Mem neighbor refinement), HGAM
-   consolidation; opt-in RFC-016 OSINT collectors
-3. **Retrieval** — Prompt-injection guard → Intent classification → Blended
-   vector + graph search → RFC-008 salience boost, spacing reinforcement, and
-   HOT/WARM/COLD/FROZEN tier weighting → Cross-encoder reranking
-4. **Synthesis** — RAG-as-Answer with prompt hardening and quality validation
+   CTI-calibrated AGE-127 prompt-injection guard, SEC-011/MemSAD write-time
+   anomaly defense) → Note construction (including RFC-008 salience scoring) →
+   Non-mutating IOC refanging & entity extraction (regex fast-path + LLM NER,
+   24 entity types) → Alias resolution (106 bundled MITRE/MISP mappings +
+   user overrides) → Storage (SQLite WAL + FTS5 + LanceDB + KG with
+   non-routable IP/CIDR hub suppression and edge TLP provenance)
+2. **Enrichment** (background, tracked by SQLite ledger with crash-safe startup
+   replay & durable worker ownership) — Causal triple extraction, LLM NER,
+   memory evolution (A-Mem neighbor refinement), HGAM consolidation; opt-in
+   RFC-016 OSINT collectors
+3. **Retrieval** — Prompt-injection guard → Intent classification → 3-way
+   hybrid search (vector + temporally/TLP-filtered graph + SQLite FTS5 BM25,
+   with automatic local FTS5 fallback on vector timeout/error) → RFC-008
+   salience boost, spacing reinforcement, and HOT/WARM/COLD/FROZEN tier
+   weighting (durable CTI notes capped at COLD) → Cross-encoder reranking →
+   Superseded & TLP 2.0 (`max_tlp`) filtering
+4. **Synthesis** — RAG-as-Answer with prompt hardening, fail-closed cloud-LLM
+   TLP egress guard (`TLPEgressViolationError`), high-water-mark TLP
+   annotation, and opt-in citation grounding via `validate_synthesis()`
 
 ## Extension Points
 

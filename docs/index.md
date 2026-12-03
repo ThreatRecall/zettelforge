@@ -4,7 +4,7 @@ description: ZettelForge documentation — tutorials, API reference, and archite
 diataxis_type: "navigation"
 audience: "all"
 tags: [overview, navigation]
-last_updated: "2026-12-01"
+last_updated: "2026-12-02"
 version: "2.9.0"
 ---
 
@@ -14,7 +14,7 @@ version: "2.9.0"
 
 When a senior analyst leaves, two or three years of context walks out with them -- customer environments, prior investigations, actor TTPs, false-positive patterns, every hard-won "wait, we've seen this before." ZettelForge is an agentic memory system built so that context stays with the team.
 
-It extracts CVEs, threat actors, IOCs, ATT&CK techniques, and Sigma rule IDs from analyst notes and threat reports, resolves aliases (APT28 = Fancy Bear = STRONTIUM = Sofacy), and indexes vector-embedded Zettelkasten notes in LanceDB for retrieval in natural language by analysts and MCP clients (Claude Code, Claude Desktop, OpenClaw, Cline). Community defaults use SQLite + LanceDB, with an opt-in Neo4j path-query seam for fast undirected shortest-path queries and an optional TypeDB-backed STIX 2.1 enterprise graph backend. No external API keys are required by default. Fully offline operation is possible with the `local` provider after preloading models. For cloud-connected deployments, the `litellm` provider routes to OpenAI, Anthropic, Google, Groq, and 100+ other backends through a single interface.
+It extracts CVEs, threat actors, IOCs (including defanged indicators), ATT&CK techniques, Sigma rule IDs, and YARA rules from analyst notes and threat reports, resolves aliases (APT28 = Fancy Bear = STRONTIUM = Sofacy) against 106 bundled MITRE ATT&CK / MISP mappings, enforces TLP 2.0 boundaries, and indexes notes in SQLite (WAL + CTI-friendly FTS5 BM25) and LanceDB for 3-way hybrid retrieval by analysts and MCP clients (Claude Code, Claude Desktop, OpenClaw, Cline). Community defaults use SQLite + LanceDB, with an opt-in Neo4j path-query seam for fast undirected shortest-path queries and an optional TypeDB-backed STIX 2.1 enterprise graph backend. No external API keys are required by default. Fully offline operation is possible with the `local` provider after preloading models. For cloud-connected deployments, the `litellm` provider routes to OpenAI, Anthropic, Google, Groq, and 100+ other backends through a single interface, with a fail-closed synthesis TLP egress guard.
 
 **New here?** Start with the [5-minute Quickstart](tutorials/01-quickstart.md), `pip install zettelforge`, or `npx --yes zettelforge` for MCP clients.
 
@@ -26,11 +26,11 @@ It extracts CVEs, threat actors, IOCs, ATT&CK techniques, and Sigma rule IDs fro
 
 For the research foundation and design rationale behind ZettelForge's dual-hemisphere (symbolic ontology plus GraphRAG) memory model, including the Cognitive Data Model basis and the evidence-and-provenance approach, see [Design philosophy: dual-hemisphere CTI memory](explanation/design-philosophy-dual-hemisphere.md).
 
-ZettelForge uses a hybrid storage architecture with in-process AI. SQLite + LanceDB is the zero-config default (with an opt-in Neo4j path-query seam via `zettelforge[neo4j]`, and an enterprise TypeDB STIX 2.1 ontology extension). LanceDB stores unstructured notes as 768-dimensional vectors with IVF_PQ indexing. Embeddings are generated in-process by fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, ONNX runtime, ~7ms/embed). LLM inference runs through one of four backends selected by `llm.provider`: in-process GGUF via `llama-cpp-python`, in-process ONNX via `onnxruntime-genai`, Ollama HTTP, or LiteLLM routing to 100+ cloud providers. No external AI services are required by default. The `BlendedRetriever` fuses results from vector search and graph traversal weighted by classified query intent, then applies RFC-008 salience boosts, spacing reinforcement, HOT/WARM/COLD/FROZEN tier multipliers, and cross-encoder reranking.
+ZettelForge uses a hybrid storage architecture with in-process AI. SQLite (WAL + FTS5) + LanceDB is the zero-config default (with an opt-in Neo4j path-query seam via `zettelforge[neo4j]`, and an enterprise TypeDB STIX 2.1 ontology extension). LanceDB stores unstructured notes as 768-dimensional vectors with IVF_PQ indexing, while SQLite maintains an O(1)-indexed CTI-friendly FTS5 BM25 table (`notes_fts`) for exact artifacts (mutexes, registry paths, CLI flags, filenames, hashes). Embeddings are generated in-process by fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, ONNX runtime, ~7ms/embed). LLM inference runs through one of four backends selected by `llm.provider`: in-process GGUF via `llama-cpp-python`, in-process ONNX via `onnxruntime-genai`, Ollama HTTP, or LiteLLM routing to 100+ cloud providers. No external AI services are required by default. The `BlendedRetriever` fuses results from vector search, temporally/TLP-validated graph traversal, and SQLite FTS5 BM25 lexical search weighted by classified query intent, then applies RFC-008 salience boosts, spacing reinforcement, HOT/WARM/COLD/FROZEN tier multipliers (with durable CTI notes capped at `COLD`), cross-encoder reranking, and `max_tlp` / `exclude_superseded` filtering.
 
-Ingestion follows a two-phase pipeline protected by governance controls (GOV-011, optional Presidio PII detection, AGE-127 prompt-injection guardrails, and SEC-011/MemSAD write-time anomaly scoring). The **FactExtractor** distills raw text into scored candidate facts using an LLM. The **MemoryUpdater** compares each fact against existing notes and decides whether to ADD, UPDATE, DELETE, or NOOP -- preventing duplicates and keeping the knowledge base current.
+Ingestion follows a two-phase pipeline protected by governance controls (GOV-011, optional Presidio PII detection, CTI-calibrated AGE-127 prompt-injection guardrails, and SEC-011/MemSAD write-time anomaly scoring). The **FactExtractor** distills raw text into scored candidate facts using an LLM. The **MemoryUpdater** compares each fact against existing notes and decides whether to ADD, UPDATE, DELETE, or NOOP -- preventing duplicates and keeping the knowledge base current.
 
-Retrieval is intent-driven. The **IntentClassifier** categorizes each query as factual, temporal, relational, causal, or exploratory, then assigns vector/graph weight ratios to a traversal policy. The **BlendedRetriever** merges normalized vector similarity scores with graph BFS scores using those weights, applies salience and lifecycle-tier boosts (excluding frozen notes), and returns a single ranked list of notes.
+Retrieval is intent-driven. The **IntentClassifier** categorizes each query as factual, temporal, relational, causal, or exploratory, then assigns vector/graph/lexical weight ratios to a traversal policy. The **BlendedRetriever** merges normalized vector similarity, graph BFS scores, and SQLite FTS5 BM25 lexical scores using those weights (with automatic local FTS5 fallback if vector retrieval stalls or errors), applies salience, spacing strength, and lifecycle-tier boosts (excluding frozen notes), and returns a single ranked list of notes.
 
 ```mermaid
 graph TB
@@ -42,28 +42,28 @@ graph TB
 
     subgraph Storage
         D --> E[(LanceDB<br/>Vector Index<br/>768-dim IVF_PQ)]
-        D --> F[(SQLite WAL /<br/>Optional Neo4j or TypeDB)]
-        F --- G[36 Seeded Aliases<br/>APT28, Lazarus, ...]
-        F --- H[Knowledge Graph +<br/>Enrichment Ledger]
+        D --> F[(SQLite WAL + FTS5 /<br/>Optional Neo4j or TypeDB)]
+        F --- G[106 Bundled Aliases<br/>APT28, Lazarus, ...]
+        F --- H[Knowledge Graph +<br/>Crash-Safe Ledger]
     end
 
     subgraph Retrieval
         I[Query] --> J[IntentClassifier]
-        J -->|Policy Weights| K[BlendedRetriever<br/>+ Salience & Tiers]
+        J -->|Policy Weights| K[BlendedRetriever<br/>Vector + Graph + FTS5<br/>+ Salience & Tiers]
         E --> K
         F --> K
-        K --> L[Ranked Notes]
+        K --> L[Ranked & TLP-Filtered Notes]
     end
 
     subgraph Synthesis
-        L --> M[SynthesisGenerator]
+        L --> M[SynthesisGenerator<br/>+ TLP Egress Guard]
         M --> N[direct_answer /<br/>synthesized_brief /<br/>timeline_analysis /<br/>relationship_map]
     end
 
     subgraph Governance
         O[GOV-003 / GOV-007]
         P[GOV-011 / Presidio PII]
-        Q[AGE-127 Prompt Guard]
+        Q[AGE-127 Prompt Guard + TLP 2.0]
         R[SEC-011 MemSAD + GOV-012 OCSF]
     end
 ```
@@ -103,8 +103,8 @@ Practical recipes for specific tasks you need to accomplish.
 | [Store a Threat Actor](how-to/store-threat-actor.md) | Use `remember()` with automatic entity extraction and knowledge graph population. |
 | [Query APT Tools](how-to/query-apt-tools.md) | Use `recall()` + `synthesize()` to analyze APT tooling. |
 | [Ingest a News Report](how-to/ingest-news-report.md) | Chunk and store a long-form CTI report with `remember_report()`. |
-| [Resolve Aliases](how-to/resolve-aliases.md) | Map Fancy Bear to APT28 via alias resolution. |
-| [Run Temporal Queries](how-to/run-temporal-query.md) | Query `valid-from`/`valid-until` edges and entity timelines. |
+| [Resolve Aliases](how-to/resolve-aliases.md) | Map Fancy Bear to APT28 via 106 bundled MITRE/MISP aliases and custom overrides. |
+| [Run Temporal Queries](how-to/run-temporal-query.md) | Query `valid_from`/`valid_until`/`revoked` edge validity and entity timelines. |
 | [Set Up MCP Server](how-to/set-up-mcp-server.md) | Connect Claude Code, Claude Desktop, or other MCP clients via `npx zettelforge` or `python -m zettelforge.mcp`. |
 | [Configure Neo4j](how-to/configure-neo4j.md) | Enable the opt-in Neo4j path-query backend and standalone sync job (`zettelforge[neo4j]`). |
 | [Passive OSINT Enrichment](how-to/passive-osint-enrichment.md) | Run RFC-016 OSINT collectors into the knowledge graph (`zettelforge[osint]`). |
@@ -123,13 +123,13 @@ Exact specifications for every public class, method, and configuration option.
 
 | Reference | Description |
 |-----------|-------------|
-| [Memory Manager API](reference/memory-manager-api.md) | `MemoryManager` public methods (including `reinforce_note`, `refresh_memory_tiers`, `flush`, `remember_chunked`) and `MemoryNote` / `DetectionMeta` schemas. |
-| [Configuration](reference/configuration.md) | All `config.yaml` sections (including `neo4j`, `salience`, `spacing`, `decay`, `retrieval_weights`, `governance.memory_defense`), defaults, and environment variable overrides. |
-| [Retrieval Policies](reference/retrieval-policies.md) | Intent-to-policy weight mapping, normalized fusion, RFC-008 salience/tier boosts, and cross-encoder reranking. |
-| [MCP Protocol](reference/mcp-protocol.md) | JSON-RPC 2.0 tool schemas, lifecycle, and error codes for the stdio MCP server. |
+| [Memory Manager API](reference/memory-manager-api.md) | `MemoryManager` public methods (including `max_tlp`, `replay_orphaned_enrichment_jobs`, `reinforce_note`, `refresh_memory_tiers`, `flush`, `validate_synthesis`) and `MemoryNote` / `DetectionMeta` schemas. |
+| [Configuration](reference/configuration.md) | All `config.yaml` sections (including `neo4j`, `salience`, `spacing`, `decay`, `retrieval_weights`, `governance.cloud_max_tlp`, `governance.memory_defense`), defaults, and environment variable overrides. |
+| [Retrieval Policies](reference/retrieval-policies.md) | Intent-to-policy weight mapping, 3-way normalized fusion (vector + graph + FTS5 BM25), RFC-008 salience/spacing/tier boosts, and cross-encoder reranking. |
+| [MCP Protocol](reference/mcp-protocol.md) | JSON-RPC 2.0 tool schemas (including `max_tlp`, `exclude_superseded`, provenance fields), lifecycle, and error codes for the stdio MCP server. |
 | [Detection Rules Schema](reference/detection-rules-schema.md) | `DetectionRule`, `SigmaRule`, `YaraRule`, `DetectionMeta`, `RuleExplanation`, and `sigma_rule` extraction. |
-| [STIX 2.1 Schema](reference/stix-schema.md) & [KG Edge Schema](reference/kg-edge-schema.md) | Entity types, relation types, and edge schemas. |
-| [Governance Controls](reference/governance-controls.md) | GOV-003/007/011/012 and AGE-127 prompt-injection guard enforcement matrix. |
+| [STIX 2.1 Schema](reference/stix-schema.md) & [KG Edge Schema](reference/kg-edge-schema.md) | Entity types, relation types, temporal edge validity, TLP provenance, and edge schemas. |
+| [Governance Controls](reference/governance-controls.md) | GOV-003/007/011/012, AGE-127 prompt-injection guard, TLP 2.0 enforcement & synthesis egress guard, and opt-in citation grounding. |
 | [Web API Reference](reference/web-api.md) & [Module Inventory](reference/module-inventory.md) | REST/SSE endpoints and complete module map. |
 | [Security Update 2.9.0](security-update-2.9.0.md) | Python 3.11+ requirement, dependency minimums, and temporary Maigret collector restriction. |
 
@@ -149,24 +149,25 @@ Background context and design rationale for the system's architecture.
 
 ## Key Capabilities
 
-- **Hybrid retrieval with salience & tiered decay (RFC-008)** -- `BlendedRetriever` fuses vector similarity (LanceDB) with graph traversal weighted by query intent, then applies Von Restorff salience boosts, spacing reinforcement (`reinforce_note()`), HOT/WARM/COLD/FROZEN lifecycle tier multipliers (`refresh_memory_tiers()`), and cross-encoder reranking.
-- **Two-phase ingestion** -- `FactExtractor` scores candidate facts; `MemoryUpdater` deduplicates against existing notes before storage; RFC-018 Phase 0 SQLite ledger tracks background enrichment jobs.
-- **STIX 2.1 knowledge graph & opt-in Neo4j path-finding** -- Zero-config SQLite graph by default, opt-in Neo4j path-query seam (`zettelforge[neo4j]` + `python -m zettelforge.scripts.neo4j_sync`) for ~20x faster undirected shortest-path queries, and optional TypeDB 3.x STIX ontology (enterprise extension).
-- **20 entity types & 36 seeded CTI aliases** -- Extracts CVEs, intrusion sets, actors, tools, campaigns, ATT&CK techniques, Sigma rule IDs (`sigma_rule`), IOCs, and conversational entities; resolves aliases automatically (APT28/Fancy Bear/Strontium, Lazarus/Hidden Cobra/Diamond Sleet, etc.).
+- **3-way hybrid retrieval with salience, spacing & tiered decay (RFC-008 + Spec 002)** -- `BlendedRetriever` fuses vector similarity (LanceDB), temporally/TLP-filtered graph traversal, and CTI-friendly SQLite FTS5 BM25 lexical search (with automatic local FTS5 fallback on vector timeout/error) weighted by query intent, then applies Von Restorff salience boosts, spacing reinforcement (`reinforce_note()`), HOT/WARM/COLD/FROZEN lifecycle tier multipliers (`refresh_memory_tiers()`, durable CTI notes capped at `COLD`), and cross-encoder reranking.
+- **TLP 2.0 governance & fail-closed synthesis egress guard** -- Enforces `max_tlp` across `recall()`, `recall_entity()`, `recall_actor()`, `get_context()`, `synthesize()`, `traverse_graph()`, `get_entity_relationships()`, `provenance_chain()`, and MCP tools; annotates synthesis responses with high-water-mark TLP markings; raises `TLPEgressViolationError` before sending `TLP:AMBER+STRICT` / `TLP:RED` notes to cloud LLM providers during `synthesize()`.
+- **Two-phase ingestion & crash-safe enrichment ledger** -- `FactExtractor` scores candidate facts; `MemoryUpdater` deduplicates against existing notes before storage; RFC-018 SQLite ledger tracks background enrichment jobs with atomic durable worker ownership and automatic startup orphan replay (`replay_orphaned_enrichment_jobs()`).
+- **STIX 2.1 knowledge graph, temporal validity & opt-in Neo4j path-finding** -- Zero-config SQLite graph by default with temporal edge validity (`valid_from`/`valid_until`/`revoked`), edge-level TLP provenance, and non-routable IP/CIDR hub suppression; opt-in Neo4j path-query seam (`zettelforge[neo4j]` + `python -m zettelforge.scripts.neo4j_sync`) for ~20x faster undirected shortest-path queries; optional TypeDB 3.x STIX ontology (enterprise extension).
+- **24 entity types, IOC refanging & 106 bundled CTI aliases** -- Non-mutating IOC refanging (`hxxp://`, `[.]`, `[@]`, `[:]`) plus 18 regex CTI/IOC types (`cve`, `intrusion_set`, `actor`, `tool`, `campaign`, `attack_pattern`, `sigma_rule`, `yara_rule`, `ipv4`, `ipv6`, `cidr`, `asn`, `domain`, `url`, `md5`, `sha1`, `sha256`, `email`) and 6 LLM NER conversational types; resolves aliases automatically against 106 bundled MITRE ATT&CK / MISP mappings (`src/zettelforge/data/cti_aliases.json`) beneath `~/.amem/entity_aliases.json` overrides.
 - **First-class Sigma & YARA detection rules** -- Typed `DetectionMeta` metadata, SigmaHQ schema validation, CCCS YARA metadata tiers, and LLM rule explainer.
-- **Security & governance controls** -- GOV-003/007/011/012 enforcement, OCSF audit logs, AGE-127 prompt-injection guardrails, SEC-011/MemSAD write-time anomaly defense (`audit`/`block`/`quarantine`), and optional Presidio PII detection.
+- **Security, governance & citation defenses** -- GOV-003/007/011/012 enforcement, OCSF audit logs, CTI-calibrated AGE-127 prompt-injection guardrails, SEC-011/MemSAD write-time anomaly defense (`audit`/`block`/`quarantine`), optional Presidio PII detection, and opt-in synthesis citation grounding (`validate_synthesis()` / `SynthesisValidator.verify_citations()`).
 - **OSINT enrichment layer (RFC-016)** -- Passive and live opt-in collectors (`zettelforge[osint]`) persisting canonicalized nodes and edges into the knowledge graph.
 - **MCP server (Python + npm)** -- Launch via `npx --yes zettelforge` or `python -m zettelforge.mcp` for Claude Code, Claude Desktop, Cline, and OpenClaw.
 - **Multi-backend LLM & agent integrations** -- Four LLM providers (`ollama`, `local` GGUF/ONNX, `litellm`, `mock`), LangChain retriever (`zettelforge[langchain]`), CrewAI tools (`zettelforge[crewai]`), and Web Management Interface (`zettelforge[web]`).
 
 ## LLM Quick Reference
 
-ZettelForge (v2.9.0, MIT license) is an agentic memory system for cyber threat intelligence. It requires **Python 3.11+**. By default, storage uses SQLite (WAL mode) together with LanceDB for vector-indexed notes; an opt-in Neo4j path-query seam (`zettelforge[neo4j]`, `ZETTELFORGE_NEO4J_PATHFINDING=true`) accelerates undirected shortest-path queries via a derived read-replica synced by `python -m zettelforge.scripts.neo4j_sync`; TypeDB 3.x via Docker on port 1729 is an optional enterprise graph backend. Embeddings run in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768-dim, ONNX). The default LLM provider is Ollama (`provider: ollama`, `model: qwen3.5:9b`).
+ZettelForge (v2.9.0, MIT license) is an agentic memory system for cyber threat intelligence. It requires **Python 3.11+**. By default, storage uses SQLite (WAL mode + CTI-friendly FTS5 BM25 index) together with LanceDB for vector-indexed notes; an opt-in Neo4j path-query seam (`zettelforge[neo4j]`, `ZETTELFORGE_NEO4J_PATHFINDING=true`) accelerates undirected shortest-path queries via a derived read-replica synced by `python -m zettelforge.scripts.neo4j_sync`; TypeDB 3.x via Docker on port 1729 is an optional enterprise graph backend. Embeddings run in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768-dim, ONNX). The default LLM provider is Ollama (`provider: ollama`, `model: qwen3.5:9b`).
 
 Three additional LLM providers are available as optional extras:
 
 - **`provider: local`** with `pip install zettelforge[local]` for in-process GGUF inference via `llama-cpp-python` (fully offline, `Qwen2.5-3B-Instruct` Q4_K_M default).
 - **`provider: local` with `local_backend: onnxruntime-genai`** and `pip install zettelforge[local-onnx]` for in-process ONNX inference (AMD ROCm, Intel OpenVINO, Apple CoreML support).
-- **`provider: litellm`** with `pip install zettelforge[litellm]` for unified routing to 100+ providers (OpenAI, Anthropic, Google, Groq, Together AI, AWS Bedrock, OpenRouter, and more) via model name prefix matching.
+- **`provider: litellm`** with `pip install zettelforge[litellm]` for unified routing to 100+ providers (OpenAI, Anthropic, Google, Groq, Together AI, AWS Bedrock, OpenRouter, and more) via model name prefix matching (synthesis enforces a fail-closed TLP cloud egress guard via `governance.cloud_max_tlp` / `ZETTELFORGE_CLOUD_MAX_TLP`).
 
-The primary interface is `MemoryManager`. `remember(content, ..., metadata=...)` stores a note with governance/prompt-injection/MemSAD checks, entity extraction (20 types including `sigma_rule`), alias resolution, salience scoring, knowledge graph update, supersession check, and async background enrichment (causal triples, LLM NER, A-Mem evolution). `remember_chunked()` splits long inputs into linked notes; `remember_with_extraction()` and `remember_report()` run the two-phase FactExtractor + MemoryUpdater pipeline; `flush()` drains in-flight background enrichment. `recall(query)` classifies intent (`FACTUAL`/`TEMPORAL`/`RELATIONAL`/`CAUSAL`/`EXPLORATORY`), runs `BlendedRetriever` with normalized vector + graph fusion, applies RFC-008 salience boosts and HOT/WARM/COLD/FROZEN tier multipliers (excluding frozen notes), and cross-encoder reranks. `reinforce_note(note_id)` increments spacing-effect reinforcement; `refresh_memory_tiers()` recomputes lifecycle tiers. `recall_actor()`, `recall_cve()`, `recall_tool()`, `recall_technique()`, and `recall_entity()` perform fast entity-indexed lookups. `synthesize(query, format)` produces an LLM-synthesized answer in one of four formats (`direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`). `get_entity_relationships()`, `traverse_graph()`, `ingest_relationship()`, and `provenance_chain()` expose graph operations. Configuration lives in `config.yaml` with sections for `storage`, `typedb`, `neo4j`, `backend`, `embedding`, `llm`, `llm_ner`, `enrichment`, `extraction`, `retrieval`, `synthesis`, `governance` (`pii`, `limits`, `memory_defense`), `cache`, `lance`, `logging`, `telemetry`, `web`, `salience`, `spacing`, `decay`, `retrieval_weights`, and `opencti`.
+The primary interface is `MemoryManager`. `remember(content, ..., metadata=...)` stores a note with governance/prompt-injection/MemSAD checks, non-mutating IOC refanging and entity extraction (24 types including `sigma_rule`, `yara_rule`, `ipv6`, `cidr`, `asn`), alias resolution (106 bundled MITRE/MISP mappings), salience scoring, SQLite FTS5 indexing, knowledge graph update (suppressing non-routable IP/CIDR hubs and tagging edge TLP/provenance), supersession check, and async background enrichment (causal triples, LLM NER, A-Mem evolution) tracked in the crash-safe SQLite ledger. `remember_chunked()` splits long inputs into linked notes; `remember_with_extraction()` and `remember_report()` run the two-phase FactExtractor + MemoryUpdater pipeline; `replay_orphaned_enrichment_jobs()` recovers abandoned jobs on startup (when `enrichment.enabled` is true); `flush()` drains queued, replayed, and in-flight enrichment. `recall(query, ..., max_tlp=...)` classifies intent (`FACTUAL`/`TEMPORAL`/`RELATIONAL`/`CAUSAL`/`EXPLORATORY`), runs `BlendedRetriever` with 3-way vector + graph + SQLite FTS5 BM25 fusion (with automatic local FTS5 fallback on vector timeout/error), applies RFC-008 salience, spacing strength, and HOT/WARM/COLD/FROZEN tier multipliers (excluding frozen notes; durable CTI notes capped at `COLD`), cross-encoder reranks, and filters superseded/expired/above-TLP notes. `reinforce_note(note_id)` increments spacing-effect reinforcement; `refresh_memory_tiers()` recomputes lifecycle tiers. `recall_actor()`, `recall_cve()`, `recall_tool()`, `recall_technique()`, and `recall_entity()` perform fast entity-indexed lookups (with `max_tlp` support on `recall_entity` / `recall_actor`). `synthesize(query, format, ..., max_tlp=...)` produces a TLP-annotated LLM-synthesized answer in one of four formats (`direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`), with opt-in citation grounding via `validate_synthesis()`. `get_entity_relationships()`, `traverse_graph()`, `ingest_relationship()`, and `provenance_chain()` expose graph operations enforcing temporal edge validity (`valid_from`/`valid_until`/`revoked`) and optional `max_tlp`. Configuration lives in `config.yaml` with sections for `storage`, `typedb`, `neo4j`, `backend`, `embedding`, `llm`, `llm_ner`, `enrichment`, `extraction`, `retrieval`, `synthesis`, `governance` (`cloud_max_tlp`, `pii`, `limits`, `memory_defense`), `cache`, `lance`, `logging`, `telemetry`, `web`, `salience`, `spacing`, `decay`, `retrieval_weights`, and `opencti`.
