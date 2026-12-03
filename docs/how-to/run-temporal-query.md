@@ -1,16 +1,16 @@
 ---
 title: "Run Temporal Queries"
-description: "Query temporal relationships including entity timelines, change tracking, and valid-from/valid-until ranges using the temporal graph index."
+description: "Query temporal relationships including entity timelines, change tracking, and valid_from/valid_until/revoked temporal edge validity using the knowledge graph."
 diataxis_type: "how-to"
 audience: "CTI analysts tracking threat actor evolution, security teams monitoring intelligence changes"
 tags: [temporal, timeline, knowledge-graph, changes-since, cti]
-last_updated: "2026-04-09"
-version: "2.0.0"
+last_updated: "2026-12-02"
+version: "2.9.0"
 ---
 
 # Run Temporal Queries
 
-Query how entities change over time using ZettelForge's temporal graph index. Track entity timelines, detect superseded intelligence, and retrieve all changes since a given timestamp.
+Query how entities change over time using ZettelForge's temporal graph index and edge validity controls. Track entity timelines, detect superseded intelligence, filter expired or revoked relationships, and retrieve all changes since a given timestamp.
 
 ## Prerequisites
 
@@ -137,16 +137,47 @@ results = mm.remember_report(
 
 The `published_date` is passed as context to the extraction LLM, enabling it to anchor facts temporally.
 
+### 8. Enforce temporal edge validity (`valid_from`, `valid_until`, `revoked`) (v2.9.0)
+
+Edges ingested with `valid_from`, `valid_until`, or `revoked: True` properties are automatically filtered in `traverse_graph()`, `get_entity_relationships()`, `provenance_chain()`, `get_causal_edges()`, `get_incoming_causal()`, and `recall()` graph expansion:
+
+```python
+# Ingest a time-bounded infrastructure relationship
+mm.ingest_relationship(
+    from_type="actor",
+    from_value="apt28",
+    to_type="domain",
+    to_value="old-c2.example",
+    relationship="USES_INFRASTRUCTURE",
+    properties={
+        "valid_from": "2025-01-01T00:00:00Z",
+        "valid_until": "2025-06-30T23:59:59Z",
+    },
+)
+
+# Default traversal excludes expired and revoked edges
+active_paths = mm.traverse_graph("actor", "apt28", max_depth=2)
+
+# Pass include_expired=True for historical / forensic graph inspection
+all_paths = mm.traverse_graph("actor", "apt28", max_depth=2, include_expired=True)
+all_rels = mm.get_entity_relationships("actor", "apt28", include_expired=True)
+```
+
+> [!NOTE]
+> `recall(include_expired=True)` overrides **note TTL** only and still excludes revoked or expired graph edges during graph augmentation. Use `traverse_graph(..., include_expired=True)`, `get_entity_relationships(..., include_expired=True)`, or `provenance_chain(..., include_expired=True)` when auditing historical or revoked edges.
+
 > [!WARNING]
-> The temporal index uses ISO 8601 string comparison for ordering. Always use full ISO timestamps (`2026-03-01T00:00:00`) rather than partial dates (`2026-03-01`) for consistent `get_changes_since()` results.
+> The temporal index uses ISO 8601 string comparison for ordering. Always use full ISO timestamps (`2026-03-01T00:00:00Z`) rather than partial dates (`2026-03-01`) for consistent `get_changes_since()` results.
 
 ## LLM Quick Reference
 
-**Task**: Query how threat intelligence entities change over time using temporal graph features.
+**Task**: Query how threat intelligence entities change over time using temporal graph features and temporal edge validity.
 
 **Entity timeline**: `kg.get_entity_timeline(entity_type, entity_value)` returns `List[Dict]` sorted by timestamp. Each entry has `edge`, `timestamp`, `to_entity` fields.
 
-**Changes since**: `kg.get_changes_since(timestamp_iso)` returns `List[Dict]` of all temporal edges (TEMPORAL_BEFORE, TEMPORAL_AFTER, SUPERSEDES) after the given timestamp. Fields: `timestamp`, `from`, `relationship`, `to`.
+**Changes since**: `kg.get_changes_since(timestamp_iso)` returns `List[Dict]` of all temporal edges (`TEMPORAL_BEFORE`, `TEMPORAL_AFTER`, `SUPERSEDES`) after the given timestamp. Fields: `timestamp`, `from`, `relationship`, `to`.
+
+**Temporal edge validity (v2.9.0)**: Edge properties `valid_from`, `valid_until`, and `revoked` are enforced by default across `traverse_graph()`, `get_entity_relationships()`, `provenance_chain()`, `get_causal_edges()`, `get_incoming_causal()`, and `recall()`. Pass `include_expired=True` on graph APIs (or `at_time=...` on `KnowledgeGraph` methods) for historical inspection. Note that `recall(include_expired=True)` overrides note TTL only and does not traverse revoked/expired graph edges.
 
 **Supersession**: When a new note overlaps entities with an existing note and scores above threshold, ZettelForge marks the old note's `links.superseded_by` and adds a `SUPERSEDES` edge to the graph.
 

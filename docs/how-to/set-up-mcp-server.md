@@ -4,7 +4,7 @@ description: "Run the ZettelForge MCP server over stdio via npx or Python and wi
 diataxis_type: "how-to"
 audience: "AI agent developers, security engineers integrating ZettelForge with LLM agents"
 tags: [mcp, claude-code, claude-desktop, npx, model-context-protocol, integration, stdio]
-last_updated: "2026-12-01"
+last_updated: "2026-12-02"
 version: "2.9.0"
 ---
 
@@ -54,11 +54,11 @@ Seven tools are returned:
 
 | Tool | Purpose |
 |---|---|
-| `zettelforge_remember` | Store threat intelligence with entity extraction and memory evolution |
-| `zettelforge_recall` | Search memory with blended vector + graph retrieval |
-| `zettelforge_synthesize` | Generate RAG-synthesized answers (direct_answer, brief, timeline, relationship map) |
-| `zettelforge_entity` | Fast entity lookup by type (actor, cve, tool, campaign, person, location) |
-| `zettelforge_graph` | Traverse the STIX 2.1 knowledge graph from an entity |
+| `zettelforge_remember` | Store threat intelligence with non-mutating IOC refanging, 24-type entity extraction, and memory evolution |
+| `zettelforge_recall` | Search memory with 3-way blended vector + graph + SQLite FTS5 lexical retrieval, provenance fields, `exclude_superseded` (default `true`), and `max_tlp` filtering |
+| `zettelforge_synthesize` | Generate TLP-annotated RAG-synthesized answers (`direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`) with `max_tlp` filtering |
+| `zettelforge_entity` | Fast alias-aware entity lookup across 21 supported CTI/IOC/conversational types with optional `max_tlp` |
+| `zettelforge_graph` | Traverse the STIX 2.1 knowledge graph enforcing temporal edge validity and optional `max_tlp` |
 | `zettelforge_stats` | Get memory system statistics (note count, entity index, retrievals) |
 | `zettelforge_sync` | Trigger OpenCTI sync (requires enterprise package) |
 

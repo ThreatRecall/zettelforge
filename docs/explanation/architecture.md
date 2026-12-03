@@ -4,13 +4,13 @@ description: "ZettelForge architecture: SQLite + LanceDB hybrid storage, dual-st
 diataxis_type: explanation
 audience: "Senior CTI Practitioner"
 tags: [architecture, sqlite, lancedb, design-decisions]
-last_updated: "2026-04-16"
-version: "2.2.0"
+last_updated: "2026-12-02"
+version: "2.9.0"
 ---
 
 # Why SQLite + LanceDB (Not One or the Other)
 
-ZettelForge uses two storage engines where most systems use one. SQLite handles structured data (notes, knowledge graph, entity index) with ACID guarantees. LanceDB handles vector search. This is a deliberate architectural choice, not accidental complexity.
+ZettelForge uses two storage engines where most systems use one. SQLite (WAL mode) handles structured data (notes, synchronized FTS5 BM25 lexical index, knowledge graph, entity index, crash-safe enrichment ledger) with ACID guarantees. LanceDB handles dense vector search. This is a deliberate architectural choice, not accidental complexity.
 
 > **Note:** The optional `zettelforge-enterprise` extension replaces SQLite with TypeDB for teams needing STIX 2.1 schema enforcement and inference rules. The architecture rationale below applies to both backends — only the ontology layer implementation differs.
 
@@ -66,7 +66,7 @@ graph LR
 
 **LanceDB owns the context.** When an analyst asks "what happened with the ransomware incident?", LanceDB finds semantically similar notes via vector search. The answer is grounded in the actual text the analyst stored, not just entity relationships.
 
-**The bridge is `mentioned-in`.** Every time a note is stored, entity extraction identifies STIX entities in the text and creates `mentioned-in` relations in TypeDB. This means a graph query for "all notes about APT28" traverses TypeDB to find note IDs, then LanceDB retrieves the actual content. The `BlendedRetriever` merges both retrieval paths using intent-based weights.
+**The bridge is `mentioned-in`.** Every time a note is stored, entity extraction identifies STIX entities in the text and creates `mentioned-in` relations in TypeDB. This means a graph query for "all notes about APT28" traverses TypeDB to find note IDs, then LanceDB retrieves the actual content. The `BlendedRetriever` merges vector, graph, and SQLite FTS5 BM25 lexical retrieval paths using intent-based weights.
 
 ## Why TypeDB Specifically
 
@@ -87,25 +87,23 @@ LanceDB was chosen for the vector layer because:
 - **Columnar storage** — efficient for the append-heavy write pattern of note ingestion
 - **Zero external dependencies** — just `pip install lancedb`
 
-## In-Process AI: fastembed + llama-cpp-python
+## Local-First AI: fastembed + Ollama / In-Process / LiteLLM
 
-ZettelForge v2.0.0 runs all AI inference in-process by default, with no external service dependencies:
+ZettelForge runs embeddings in-process by default and supports local or cloud LLM providers:
 
-- **Embeddings**: fastembed runs nomic-embed-text-v1.5-Q as an in-process ONNX model (768-dim, ~130 MB, ~7ms/embed). This eliminates the latency and operational overhead of an embedding server.
-- **LLM**: llama-cpp-python loads Qwen2.5-3B-Instruct (Q4_K_M GGUF, ~2.0 GB) directly into the Python process (~15.6 tok/s on CPU). This handles fact extraction, intent classification, causal triple extraction, and synthesis.
-
-Both models download automatically on first use. Ollama remains available as an optional fallback provider for users who prefer server-based inference or want to use different models -- configure via `embedding.provider: ollama` and `llm.provider: ollama` in `config.yaml`.
+- **Embeddings**: `fastembed` runs `nomic-ai/nomic-embed-text-v1.5-Q` as an in-process ONNX model (768-dim, ~130 MB, ~7 ms/embed), eliminating the latency and operational overhead of an external embedding server.
+- **LLM**: Defaults to local `ollama` (`qwen3.5:9b`, 180 s timeout). Fully air-gapped in-process inference (`provider: local` via `llama-cpp-python` or `onnxruntime-genai`) and cloud routing (`provider: litellm`, 100+ providers, guarded during `synthesize()` by `governance.cloud_max_tlp`) are also supported via `config.yaml`.
 
 ## The Cost of Two Databases
 
 The hybrid architecture adds operational complexity:
 
 - Two data stores to back up
-- TypeDB requires Docker (not purely embedded)
+- Optional external graph backends (TypeDB for Enterprise, Neo4j for opt-in shortest-path acceleration) require running a server
 - The `mentioned-in` bridge can become inconsistent if one database is modified without the other
 - Cache invalidation spans both systems
 
-ZettelForge mitigates this with automatic fallback — if TypeDB is unreachable, `get_knowledge_graph()` returns the JSONL backend transparently. The system degrades to vector-only retrieval rather than failing.
+ZettelForge mitigates this with embedded defaults and graceful degradation — Community runs entirely on embedded SQLite WAL + LanceDB, Enterprise TypeDB falls back transparently if unreachable, and if LanceDB vector search times out or errors during `recall()`, ZettelForge automatically degrades to local SQLite FTS5 BM25 lexical search rather than failing.
 
 ## Intent-Guided Graph Traversal
 

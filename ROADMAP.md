@@ -1,6 +1,6 @@
 # ZettelForge Roadmap
 
-Last updated: 2026-12-01
+Last updated: 2026-12-02
 
 This document communicates what the maintainer is building, what is on hold, and what is out of scope. It is updated when priorities shift.
 
@@ -12,6 +12,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the complete release history.
 
 ### Shipped in v2.7.0 – v2.9.0
 
+- **CTI Memory Agent Hardening & Operational Reliability (Spec 002 Phases 1–3)** (#227, #228, #229) — CTI-calibrated prompt-injection guard precision, RFC-008 spacing/durable-CTI COLD cap & UTC normalization, MCP `exclude_superseded=True` + provenance fields + 21 entity types, end-to-end TLP 2.0 filtering & fail-closed synthesis cloud-LLM egress guard, 106 bundled MITRE ATT&CK/MISP aliases, non-mutating IOC refanging + IPv6/CIDR/ASN/YARA extractors + non-routable IP/CIDR hub suppression, temporal edge validity (`valid_from`/`valid_until`/`revoked`), CTI-friendly SQLite FTS5 BM25 3-way hybrid retrieval with automatic fallback, crash-safe enrichment startup replay with durable worker ownership, and opt-in synthesis citation grounding.
 - **Memory Salience, Spacing Effects & Tiered Decay (RFC-008 Phases 1–5, 7)** (#225) — Von Restorff salience scoring, reinforcement counter, HOT/WARM/COLD/FROZEN lifecycle tiers, and `BlendedRetriever` ranking integration.
 - **Opt-in Neo4j path-query backend & standalone sync job** (AGE-117, AGE-121, #224) — `zettelforge[neo4j]` extra and `python -m zettelforge.scripts.neo4j_sync` for ~20x faster undirected shortest-path queries while keeping SQLite as the system of record.
 - **npm MCP server wrapper (`npx zettelforge`)** (#223) — zero-config MCP launch via npm/uvx plus automated npm publishing and MCP registry `server.json` entry.
@@ -19,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the complete release history.
 - **Prompt-injection guardrails & MemSAD write-time memory defense** (AGE-127 #166, SEC-011 / RFC-017) — deterministic prompt-injection guard across pipeline boundaries and write-time anomaly scoring (`audit` / `block` / `quarantine`).
 - **RFC-016 OSINT layer & live enrichers** (#163, #167, #183) — passive OSINT executor, ontology extensions, and opt-in `[osint]` collectors (DNS, WHOIS, crt.sh, BGP, HIBP, blockchain wallets, Sherlock).
 - **Detection rules & extraction enhancements** (#182, #185, #153) — typed `DetectionMeta` on `MemoryNote`, Sigma rule ID extraction (`sigma_rule`), configurable reasoning-model `max_tokens` budgets (#125), CCCS metadata hardening (#73), and `MemoryManager.flush()` bulk-ingest drain (#72).
-- **CrewAI integration, ADRs, and governance tracking** (#40, #184, #186, #190) — `pip install zettelforge[crewai]`, ADRs 0001–0004, RFC-018 Phase 0 durable enrichment ledger (#178), and GOV-007 coverage ratchet tracking (67% enforced, 80% target).
+- **CrewAI integration, ADRs, and governance tracking** (#40, #184, #186, #190) — `pip install zettelforge[crewai]`, ADRs 0001–0004, RFC-018 durable enrichment ledger (#178, #229), and GOV-007 coverage ratchet tracking (67% enforced, 80% target).
 
 ---
 
@@ -28,19 +29,18 @@ See [CHANGELOG.md](CHANGELOG.md) for the complete release history.
 ### Active priorities
 
 - [ ] **RFC-008 Phase 6: Web UI salience/spacing/decay settings panel.** Expose preset controls (`Cognitive Science Purist`, `Conservative`, `Minimal`, `Off`) and HOT/WARM/COLD/FROZEN health stats in `/config`.
-- [ ] **RFC-018 Phases 1+:** Continue enrichment durability, parser safety, metadata policy, and operator health improvements building on the Phase 0 SQLite job ledger.
+- [ ] **RFC-018 Phases 1+:** Continue enrichment durability, parser safety, metadata policy, and operator health improvements building on the SQLite job ledger and startup replay.
 - [ ] **RFC-019 Threat Analyst Engine Primitives:** Implement typed engine primitives documented in [`docs/rfcs/RFC-019-threat-analyst-engine-primitives.md`](docs/rfcs/RFC-019-threat-analyst-engine-primitives.md).
 - [ ] **GOV-007 coverage ratchet:** Incrementally raise CI test coverage enforcement from 67% toward the 80% target.
 - [ ] **Re-enable Maigret collector:** Restore `maigret_collector` once upstream supports `soupsieve>=4.0` (CVE-2026-126190) and passes a clean `pip-audit` run.
 
 ### Community items (open for contribution)
 
-See the [good first issue](https://github.com/ThreatRecall/zettelforge/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) label. These open issues are pre-scoped with acceptance criteria:
+See the [good first issue](https://github.com/ThreatRecall/zettelforge/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) label for pre-scoped issues with acceptance criteria, including:
 
-- [#47](https://github.com/ThreatRecall/zettelforge/issues/47) — Add IPv6 address extraction
-- [#46](https://github.com/ThreatRecall/zettelforge/issues/46) — Add YARA rule reference extraction
 - [#43](https://github.com/ThreatRecall/zettelforge/issues/43) — Add example: Slack bot for CTI queries
-- [#39](https://github.com/ThreatRecall/zettelforge/issues/39) — Add threat actor alias mappings for Chinese APT groups
+
+*(Previously listed items #39 Chinese APT aliases, #46 YARA rule extraction, and #47 IPv6 extraction shipped in v2.9.0 via #228.)*
 
 ---
 

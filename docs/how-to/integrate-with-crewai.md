@@ -4,14 +4,14 @@ description: "Use ZettelForge as a memory and synthesis backend for CrewAI agent
 diataxis_type: "how-to"
 audience: "CrewAI developers building multi-agent CTI systems, security engineers adding persistent memory to agent crews"
 tags: [crewai, agents, memory, recall, synthesize, integration]
-last_updated: "2026-04-27"
-version: "2.7.0"
+last_updated: "2026-12-02"
+version: "2.9.0"
 ---
 
 # Integrate with CrewAI
 
 Integrate ZettelForge as a persistent memory backend for CrewAI agents. Three
-CrewAI-compatible tools are provided: recall (blended vector + graph search),
+CrewAI-compatible tools are provided: recall (blended vector + graph + FTS5 lexical search),
 remember (persist findings with auto-extraction), and synthesize (LLM-generated
 answers over stored memory).
 
@@ -174,7 +174,7 @@ sources:
 **Three tools**:
 
 - `ZettelForgeRecallTool(memory_manager, k=10, domain=None)` — blended
-  vector + graph search. Returns formatted text with note IDs, tiers, confidence,
+  vector + graph + FTS5 lexical search. Returns formatted text with note IDs, tiers, confidence,
   entities, and content. Agent-oriented format (not human reading).
 
 - `ZettelForgeRememberTool(memory_manager, domain="cti", source_type="crewai_agent",

@@ -9,7 +9,7 @@ tags:
   - vector-search
   - graph-traversal
   - blended-retriever
-last_updated: "2026-12-01"
+last_updated: "2026-12-02"
 version: "2.9.0"
 ---
 
@@ -66,7 +66,7 @@ The classifier scores each intent by counting keyword matches against the query.
 
 ### LLM Fallback
 
-Model: configured via `llm.model` (default `qwen2.5:3b`). Temperature: `0.1`. Max tokens: `20`.
+Model: configured via `llm.model` (default `qwen3.5:9b`). Temperature: `0.1`. Max tokens: `20`.
 
 ---
 
@@ -296,24 +296,28 @@ Prompt-injection guard (AGE-127)
 IntentClassifier.classify(query) -> QueryIntent + traversal policy weights
   |
   v
-[Parallel]
+[3-Way Retrieval]
   +--> VectorRetriever.retrieve(query, domain, k)
   |      cosine similarity + entity boost + link expansion
+  |      (on timeout / error -> automatic local SQLite FTS5 fallback)
   |
   +--> GraphRetriever.retrieve_note_ids(query_entities, max_depth)
-         BFS from resolved entities (skipping high-fanout entities > entity_max_fanout),
-         score = 1/(1+hops)
+  |      BFS from resolved entities (skipping high-fanout entities > entity_max_fanout,
+  |      enforcing temporal edge validity + optional max_tlp), score = 1/(1+hops)
+  |
+  +--> SQLiteBackend.search_lexical(query, domain, limit)
+         synchronized CTI-friendly FTS5 BM25 (exact mutexes, registry paths, flags, hashes)
   |
   v
 BlendedRetriever.blend(...)
-  +--> Filter frozen notes -> min-max normalize -> weighted additive fusion
-       -> RFC-008 salience boost & tier multiplier (hot/warm/cold) -> top-k
+  +--> Filter frozen notes -> min-max normalize (vector, graph, lexical) -> weighted additive fusion
+       -> RFC-008 salience boost, tier multiplier (hot/warm/cold), & spacing strength -> top-k
   |
   v
 Cross-encoder reranking (if retrieval.rerank_enabled)
   |
   v
-Filter superseded / expired notes (unless opted in)
+Filter superseded, expired (note TTL), and above-max_tlp notes
   |
   v
 Increment access counts
@@ -326,12 +330,14 @@ list[MemoryNote]
 
 ## LLM Quick Reference
 
-ZettelForge's retrieval pipeline validates the query against the AGE-127 prompt-injection guard, classifies query intent, and runs parallel vector and graph retrievers before blending results with intent-specific policy weights, RFC-008 salience/tier boosts, and cross-encoder reranking.
+ZettelForge's retrieval pipeline validates the query against the AGE-127 prompt-injection guard, classifies query intent, and runs 3-way hybrid retrieval (vector + graph + synchronized SQLite FTS5 BM25, with automatic local FTS5 fallback if vector search times out or errors) before blending results with intent-specific policy weights, RFC-008 salience/spacing/tier boosts, cross-encoder reranking, and `max_tlp` filtering.
 
 **Intent classification** uses keyword matching first, with LLM fallback for ambiguous low-signal queries. Six intent types exist: `FACTUAL`, `TEMPORAL`, `RELATIONAL`, `CAUSAL`, `EXPLORATORY`, and `UNKNOWN`.
 
 **VectorRetriever** computes cosine similarity over 768-dim fastembed embeddings (`nomic-ai/nomic-embed-text-v1.5-Q`), applying multiplicative `entity_boost^overlap_count` (default `2.5`) and filtering below the similarity threshold (`0.15` runtime default).
 
-**GraphRetriever** runs BFS from alias-resolved query entities (`score = 1/(1+hops)`, default `max_depth=2`), skipping high-fanout entities above `retrieval.entity_max_fanout` (`25`).
+**GraphRetriever** runs BFS from alias-resolved query entities (`score = 1/(1+hops)`, default `max_depth=2`), skipping high-fanout entities above `retrieval.entity_max_fanout` (`25`), and enforcing temporal edge validity (`valid_from`/`valid_until`/`revoked`) and optional `max_tlp`.
 
-**BlendedRetriever** filters out `frozen` notes (tier multiplier `0.0`) before min-max normalizing vector and graph scores to `[0, 1]`, combines signals with policy weights (both-source hits receive additive scores), and applies the RFC-008 post-fusion formula `base_score * (1 + (salience - 0.5) * salience_weight) * tier_multiplier * spacing_strength` (`hot=1.0`, `warm=0.5`, `cold=0.1`, `frozen=0.0`; authoritative/durable CTI notes are capped at `cold`). `blend_rrf()` offers rank-based RRF fusion with the same post-fusion boosts. Final candidates (up to `rerank_max_candidates=8`, truncated to `rerank_doc_chars=256`) are reordered by `Xenova/ms-marco-MiniLM-L-6-v2` when `retrieval.rerank_enabled` is true.
+**SQLite FTS5 (`search_lexical()`)** scores exact CTI tokens (mutexes, registry paths, CLI flags, hashes) via BM25 over `notes_fts` and also serves as the local fallback if vector retrieval times out (`governance.limits.recall_timeout_seconds`) or fails.
+
+**BlendedRetriever** filters out `frozen` notes (tier multiplier `0.0`) before min-max normalizing vector, graph, and lexical scores to `[0, 1]`, combines signals with policy weights (multi-channel hits receive additive scores), and applies the RFC-008 post-fusion formula `base_score * (1 + (salience - 0.5) * salience_weight) * tier_multiplier * spacing_strength` (`hot=1.0`, `warm=0.5`, `cold=0.1`, `frozen=0.0`; authoritative/durable CTI notes are capped at `cold`). `blend_rrf()` offers 3-way rank-based RRF fusion with the same post-fusion boosts. Final candidates (up to `rerank_max_candidates=8`, truncated to `rerank_doc_chars=256`) are reordered by `Xenova/ms-marco-MiniLM-L-6-v2` when `retrieval.rerank_enabled` is true.

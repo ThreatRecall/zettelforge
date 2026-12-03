@@ -4,13 +4,13 @@ description: "Use recall(), synthesize(), and traverse_graph() to discover tool 
 diataxis_type: "how-to"
 audience: "CTI analysts querying stored intelligence, agent developers building CTI tooling"
 tags: [recall, synthesize, traverse-graph, relationship-map, apt, tools, cti]
-last_updated: "2026-04-09"
-version: "2.0.0"
+last_updated: "2026-12-02"
+version: "2.9.0"
 ---
 
 # Query What Tools an APT Group Uses
 
-Retrieve tool-usage relationships for a threat actor using blended vector + graph retrieval, synthesis, and direct graph traversal.
+Retrieve tool-usage relationships for a threat actor using 3-way blended vector + graph + SQLite FTS5 lexical retrieval, synthesis, and direct graph traversal.
 
 ## Prerequisites
 
@@ -139,7 +139,7 @@ for actor in actors:
 
 **Task**: Query tool-usage relationships for threat actors from stored CTI intelligence.
 
-**Semantic query**: `mm.recall("What tools does APT28 use?", domain="cti", k=10)` returns `List[MemoryNote]`. Uses blended vector + graph retrieval with intent-aware weighting.
+**Semantic query**: `mm.recall("What tools does APT28 use?", domain="cti", k=10)` returns `List[MemoryNote]`. Uses 3-way blended vector + graph + SQLite FTS5 lexical retrieval with intent-aware weighting.
 
 **Synthesis**: `mm.synthesize("What tools does APT28 use?", format="relationship_map", k=10)` returns `Dict` with `synthesis.summary`, `sources[]`, and `metadata`. Requires running LLM.
 
