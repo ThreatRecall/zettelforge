@@ -256,7 +256,7 @@ class EnrichmentConfig:
 
 | Key | Type | Default | Env Override | Description |
 |:----|:-----|:--------|:-------------|:------------|
-| `enrichment.enabled` | `bool` | `True` | `ZETTELFORGE_ENRICHMENT_ENABLED` | Master switch for background enrichment dispatch (causal triple extraction, LLM NER, A-Mem evolution) and startup orphan replay (`replay_orphaned_enrichment_jobs()`). Set `False` for benchmarks, offline deterministic bulk ingestion, or zero-cloud-egress ingestion when using a cloud LLM provider. |
+| `enrichment.enabled` | `bool` | `True` | `ZETTELFORGE_ENRICHMENT_ENABLED` | Master switch for background enrichment dispatch (causal triple extraction, LLM NER, A-Mem evolution) and startup orphan replay (`replay_orphaned_enrichment_jobs()`). Set `False` for benchmarks or offline deterministic bulk ingestion. Note: disabling `enrichment.enabled` does **not** prevent synchronous LLM extraction/evolution calls (`remember(evolve=True)`, `remember_with_extraction()`, `remember_report()`) from calling the configured LLM provider. |
 
 ---
 
@@ -343,7 +343,7 @@ class GovernanceConfig:
 |:----|:-----|:--------|:-------------|:------------|
 | `governance.enabled` | `bool` | `True` | -- | Enable governance validation on `remember()` operations. Set `False` for benchmarks. |
 | `governance.min_content_length` | `int` | `1` | -- | Minimum character length for content passed to `remember()`. |
-| `governance.cloud_max_tlp` | `str` | `"TLP:AMBER"` | `ZETTELFORGE_CLOUD_MAX_TLP` | Maximum FIRST TLP 2.0 sensitivity allowed when `synthesize()` dispatches source notes to a cloud LLM provider (primary or `llm.fallback`). Higher-marked notes (e.g. `TLP:AMBER+STRICT`, `TLP:RED`) fail closed with `TLPEgressViolationError`. Scoped to `synthesize()` only — use a local LLM provider or `ZETTELFORGE_ENRICHMENT_ENABLED=false` for zero-cloud-egress background enrichment. |
+| `governance.cloud_max_tlp` | `str` | `"TLP:AMBER"` | `ZETTELFORGE_CLOUD_MAX_TLP` | Maximum FIRST TLP 2.0 sensitivity allowed when `synthesize()` dispatches source notes to a cloud LLM provider (primary or `llm.fallback`). Higher-marked notes (e.g. `TLP:AMBER+STRICT`, `TLP:RED`) fail closed with `TLPEgressViolationError`. Scoped to `synthesize()` only — for strict zero-cloud-egress across ingestion (`remember(evolve=True)`, `remember_with_extraction()`, `remember_report()`) and background enrichment, configure a local LLM provider (`ollama` or `local`) with no cloud fallback. |
 
 #### governance.pii (RFC-013, optional)
 
@@ -856,4 +856,4 @@ ZettelForge configuration uses a layered resolution system: environment variable
 
 **For air-gapped deployments:** Keep `backend: sqlite` and use `provider: local` with `llama-cpp-python` or `onnxruntime-genai`. Pre-download embedding and LLM models before going offline.
 
-**For cloud-connected deployments:** Use `provider: litellm` with `pip install zettelforge[litellm]` to access OpenAI, Anthropic, Google, Groq, Together AI, AWS Bedrock, and 100+ other providers through a single interface. Set `api_key` via `${ENV_VAR}` or rely on standard provider environment variables. Configure `governance.cloud_max_tlp` for synthesis egress protection, and disable `enrichment.enabled` (or keep a local provider) if `TLP:AMBER+STRICT` / `TLP:RED` notes must never leave the host during background enrichment.
+**For cloud-connected deployments:** Use `provider: litellm` with `pip install zettelforge[litellm]` to access OpenAI, Anthropic, Google, Groq, Together AI, AWS Bedrock, and 100+ other providers through a single interface. Set `api_key` via `${ENV_VAR}` or rely on standard provider environment variables. Configure `governance.cloud_max_tlp` for synthesis egress protection; if `TLP:AMBER+STRICT` / `TLP:RED` notes must never leave the host across ingestion (`remember(evolve=True)`, `remember_with_extraction()`, `remember_report()`) and background enrichment, keep a local LLM provider (`ollama` or `local`) with no cloud fallback.
