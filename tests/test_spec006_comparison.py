@@ -73,10 +73,34 @@ def test_reject_mismatched_receipts(candidate, track, path, value, message):
         compare.compare(BASE, candidate)
 
 
-@pytest.mark.parametrize("archive", ["results", "results-2.11"])
+@pytest.mark.parametrize("archive", ["results", "results-2.11", "results-2.12/baseline"])
 def test_runner_preserves_archives(monkeypatch, tmp_path, archive):
     output = BASE.parent / archive / "nested"
     monkeypatch.setattr(sys, "argv", ["run", "--data", str(tmp_path), "--output", str(output)])
     monkeypatch.setattr(run, "verify_checkout", lambda: pytest.fail("Archive guard bypassed"))
     with pytest.raises(SystemExit, match="2"):
         run.main()
+
+
+def test_published_comparison_and_supplemental_probes():
+    """Recompute the released comparison from aggregate files without network access."""
+    published = BASE.parent / "results-2.12"
+    paired = compare.compare(published / "baseline", published)
+    assert paired == json.loads((published / "deltas.json").read_bytes())
+    assert not paired["failed_checks"] and not paired["partial"]
+    assert paired["unverified"] == ["pilot", "rationale"]
+    assert paired["production_qualified"] is False
+    for directory, version, digest in (
+        (published / "baseline", "2.11", paired["baseline_source_sha256"]),
+        (published, "2.12", paired["source_sha256"]),
+    ):
+        for probe in ("writes", "decisions"):
+            result = json.loads((directory / f"{probe}-{version}.json").read_bytes())
+            assert result["runtime"]["source_sha256"] == digest
+            assert result["runtime"]["product"] == version + ".0"
+            if probe == "decisions":
+                assert result["failed_checks"] == []
+                assert result["production_qualified"] is False
+    replay = json.loads((published / "decisions-2.12.json").read_bytes())["decision_replay"]
+    assert len(replay["checks"]) == 20 and all(replay["checks"].values())
+    assert replay["revision_grid"] == {"cutoffs": 49, "exact": 49, "future_revisions": 0}

@@ -1,0 +1,151 @@
+{
+  "candidate_rows": 190699,
+  "excerpt_experiment": {
+    "metrics": {
+      "calls": 54,
+      "chars": 256,
+      "head": 8,
+      "hit1": 0.481481,
+      "hit10": 0.555556,
+      "judged_slots10": 0.553704,
+      "mrr10": 0.508025,
+      "ndcg10": 0.286751,
+      "p50_ms": 15.332,
+      "p95_ms": 18.586,
+      "recall10": 0.122988,
+      "recall5": 0.08633
+    },
+    "prefix_to_excerpt": {
+      "delta": 8.5e-05,
+      "improved": 3,
+      "tied": 47,
+      "worse": 4
+    }
+  },
+  "inputs": {
+    "grades.parquet": [
+      "https://huggingface.co/datasets/dmrau/trec_dl20-qrels/resolve/2e1a1ff81bed6a4bac2a243b836845ba230115d5/data/test-00000-of-00001-251954f1f758bd23.parquet",
+      "5734e29d3d63ce14819a48d8da18ec0d03125dd1cfd465a7d1434a47a0a83986"
+    ],
+    "top.gz": [
+      "https://msmarco-gkbqakfehxgtezgg.b01.azurefd.net/msmarcoranking/msmarco-passagetest2020-top1000.tsv.gz",
+      "f9e426ec2a254fc3aa4b18724885b4fd0e2eb4871959bf5d711f194b31fdc867"
+    ]
+  },
+  "judgments": 11386,
+  "metrics": {
+    "default": {
+      "calls": 54,
+      "chars": 256,
+      "head": 8,
+      "hit1": 0.481481,
+      "hit10": 0.555556,
+      "judged_slots10": 0.553704,
+      "mrr10": 0.508025,
+      "ndcg10": 0.286666,
+      "p50_ms": 15.793,
+      "p95_ms": 20.925,
+      "recall10": 0.122988,
+      "recall5": 0.087135
+    },
+    "lexical": {
+      "chars": 0,
+      "head": 0,
+      "hit1": 0.166667,
+      "hit10": 0.555556,
+      "judged_slots10": 0.553704,
+      "mrr10": 0.295238,
+      "ndcg10": 0.2363,
+      "recall10": 0.122988,
+      "recall5": 0.071896
+    },
+    "longer": {
+      "calls": 54,
+      "chars": 512,
+      "head": 8,
+      "hit1": 0.481481,
+      "hit10": 0.555556,
+      "judged_slots10": 0.553704,
+      "mrr10": 0.508025,
+      "ndcg10": 0.285322,
+      "p50_ms": 23.61,
+      "p95_ms": 47.626,
+      "recall10": 0.122988,
+      "recall5": 0.087135
+    },
+    "supplied": {
+      "chars": 0,
+      "head": 0,
+      "hit1": 0.018519,
+      "hit10": 0.203704,
+      "judged_slots10": 0.144444,
+      "mrr10": 0.062728,
+      "ndcg10": 0.039379,
+      "recall10": 0.020772,
+      "recall5": 0.00569
+    },
+    "wider": {
+      "calls": 54,
+      "chars": 256,
+      "head": 32,
+      "hit1": 0.5,
+      "hit10": 0.703704,
+      "judged_slots10": 0.775926,
+      "mrr10": 0.584465,
+      "ndcg10": 0.418369,
+      "p50_ms": 63.473,
+      "p95_ms": 118.24,
+      "recall10": 0.181759,
+      "recall5": 0.135979
+    }
+  },
+  "paired_ndcg10": {
+    "default_to_longer": {
+      "delta": -0.001344,
+      "improved": 3,
+      "tied": 45,
+      "worse": 6
+    },
+    "default_to_wider": {
+      "delta": 0.131702,
+      "improved": 32,
+      "tied": 14,
+      "worse": 8
+    },
+    "lexical_to_default": {
+      "delta": 0.050366,
+      "improved": 30,
+      "tied": 22,
+      "worse": 2
+    },
+    "supplied_to_lexical": {
+      "delta": 0.196921,
+      "improved": 34,
+      "tied": 15,
+      "worse": 5
+    }
+  },
+  "runtime": {
+    "baseline": "826ff366694351e7e64e74659ba2f5bbbed1dc78",
+    "embedding": "nomic-ai/nomic-embed-text-v1.5-Q",
+    "embedding_threads": 8,
+    "enrichment": false,
+    "fastembed": "0.9.1",
+    "generative_llm": false,
+    "lancedb": "0.42.1",
+    "logical_cpus": 16,
+    "platform": "Windows",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "product": "2.12.0",
+    "python": "3.12.13",
+    "rerank_threads": 8,
+    "reranker": "Xenova/ms-marco-MiniLM-L-6-v2",
+    "source_sha256": "591861cd251e831dc1a0fa934a21e3e3301d76f703ad9dda7d0c16d9c0a6e61c",
+    "sqlite": "3.50.4"
+  },
+  "scope": "MS MARCO noncommercial research. Supplied file order as reference only. Rerank SQLite FTS5 results within each topic's pool. Timed passage selection and cross-encoder only. Default uses the original prefix. The additional candidate experiment uses query-aware excerpts. NIST linear gain, binary grade >=2. Single warm pass. No CTI relevance claim.",
+  "selected_rows": 50024,
+  "topics": 54,
+  "topics_with_full_32": 53,
+  "track": "trec"
+}

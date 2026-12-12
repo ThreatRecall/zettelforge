@@ -1,11 +1,64 @@
 ---
 title: Evidence and benchmark results
-description: What changed between the v2.10.0 package and v2.11.0 source, how each benchmark was measured and what still needs independent review.
+description: Decision replay, v2.12.0 versus v2.11.0, the earlier package comparison and evidence still needed for deployment.
 diataxis_type: reference
 last_updated: "2026-12-11"
 ---
 
 # Evidence and benchmark results
+
+## Decision memory in v2.12.0 source
+
+**Production qualification remains open.** The opt-in
+[decision memory API](decision-memory.md) preserves what the analyst knew
+and separately projects the effect of later corrections.
+[Run the Wednesday case](../how-to/replay-a-decision.md) to see both answers.
+
+| Controlled comparison | v2.11.0 | v2.12.0 |
+|---|---|---|
+| Reviewed decision replay | Unavailable | 20 of 20 checks passed |
+| Effective and knowledge time pairs | Unavailable | 49 of 49 exact, zero future revisions |
+| Legacy edge lookup before and after a late correction | 1 then 0 | 1 then 0 |
+| Concurrent consolidation test, one eligible note | 6 promotions reported | Only the unchanged note promoted |
+
+The ordinary graph still replaces a mutable edge. Only the new reviewed
+journal preserves the original revision. A tighter current marking can still
+prevent access. The synthetic benchmark includes stale and conflicting feeds,
+out-of-order corrections, retractions, duplicate delivery, restart, unavailable
+embeddings, concurrent writes and identical case IDs in separate stores.
+
+The [replay experiment](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.12/decisions-2.12.json)
+timed 100 warmed historical lookups for one synthetic case. Median latency
+was 1.10 ms and p95 was 2.43 ms. The simulated feed ages of 46 and 73 hours
+exercise a 72-hour refresh interval. They say nothing about actual feed delivery.
+
+See the [paired results](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.12/README.md)
+and [reproduction instructions](../how-to/reproduce-benchmarks.md). The
+[original proposal](https://github.com/ThreatRecall/zettelforge/blob/master/specs/005-evidence-integrity/decision-replay.md)
+drew on [Torq’s discussion of SOC context graphs](https://torq.io/blog/ai-soc-context-graph/).
+The proposed blinded analyst study remains unverified.
+
+### Public and controlled regression results
+
+We reran both versions from source on the same available noncommercial
+research inputs. The 14 shared tracks agreed on all 263 compared non-timing
+values, including retrieval scores, repeated slices and source counts.
+All 32 controlled checks and 100 access decisions passed on both.
+CTI-Rationale and the blinded analyst study remain unverified.
+
+| Reranked lookup | Recall@10 on both | v2.11.0 p95 | v2.12.0 p95 |
+|---|---:|---:|---:|
+| Full report, ID | 18.87% | 161.4 ms | 143.8 ms |
+| Full report, name | 19.19% | 196.8 ms | 176.7 ms |
+| Chunked, ID | 20.80% | 261.5 ms | 83.6 ms |
+| Chunked, name | 20.54% | 97.9 ms | 93.0 ms |
+
+The runs overlapped other jobs on the same host. The latency figures describe
+these runs only. Automatic extraction recovered zero of 243 mapped AZERG
+triples in both versions. The new journal relies on reviewed assertions.
+The benchmark provides no evidence yet of faster or better analyst decisions.
+
+## Earlier comparison with the v2.10.0 package
 
 **The v2.11.0 source candidate cleared the three controlled failures in v2.10.0.
 Production qualification remains open.** The published packages still use v2.10.0.
@@ -16,7 +69,7 @@ and a mock generator. No model-generated answers were graded.
 · [Reproduce the suite](../how-to/reproduce-benchmarks.md)
 · [Evaluate an upgrade](../how-to/upgrade.md)
 
-## Can I trace a result back to its source?
+### Can I trace a result back to its source?
 
 | Check | v2.10.0 | v2.11.0 source |
 |---|---:|---:|
@@ -43,7 +96,7 @@ instance triggered a guard. A quote can still be irrelevant or contradict an ans
     can cite a real source. Check the quoted passage and assess each claim separately.
     See the [Python API](memory-manager-api.md) and [MCP protocol](mcp-protocol.md).
 
-## Does lookup recover more relevant reports?
+### Does lookup recover more relevant reports?
 
 CyberThreat-Eval supplies technique labels. We used each of the 306 technique IDs
 and names as queries over the same 182 reports. Recall@10 is the average share of
@@ -77,7 +130,7 @@ so the end-to-end speed change is unknown. See the
 The [retrieval reference](retrieval-policies.md) explains the tradeoff between depth,
 source diversity and cost.
 
-## Where are the limits?
+### Where are the limits?
 
 - **Automatic extraction.** AnnoCTR date matches rose from 0 to 114 of 272.
   Exact group titles improved from 32 to 48 of 213 and tool titles from 0 to 17 of 52.
@@ -98,16 +151,3 @@ source diversity and cost.
 See the [original findings](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/README.md)
 and [qualification protocol](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/PROTOCOL.md)
 for dataset versions, terms, measurement details and the analyst study design.
-
-## Proposed experiment for analyst decisions
-
-The current graph can test a validity window. It cannot reconstruct every
-revision an analyst knew about at a particular time. If a correction arrives
-on Friday with an effective date of Tuesday, a review should be able to show
-both Wednesday’s original evidence and the corrected history.
-
-Drawing on [Torq’s discussion of SOC context graphs](https://torq.io/blog/ai-soc-context-graph/),
-the [decision replay proposal](https://github.com/ThreatRecall/zettelforge/blob/master/specs/005-evidence-integrity/decision-replay.md)
-would record the rationale, policy version, evidence revisions and later outcome.
-It includes tests for expired exceptions, stale sources, tighter access and
-cross-tenant isolation. These are proposed tests for a future version.

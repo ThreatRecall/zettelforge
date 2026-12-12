@@ -1,0 +1,62 @@
+{
+  "decision_replay": {
+    "checks": {
+      "concurrent_clock_tie": true,
+      "conflicting_feed": true,
+      "corrected_history": true,
+      "current_access_applies_to_history": true,
+      "duplicate_and_reopen": true,
+      "exact_revision_grid": true,
+      "expired_exception": true,
+      "filtered_traversal": true,
+      "missing_feed": true,
+      "no_early_verdict": true,
+      "offline_historical_replay": true,
+      "pinned_evidence": true,
+      "policy_scoped": true,
+      "refresh_recovers": true,
+      "reversal_preserves_history": true,
+      "same_ids_isolated": true,
+      "source_allowlist": true,
+      "stale_feed": true,
+      "tenant_independent_access": true,
+      "unknown_parent_rejected": true
+    },
+    "historical_replay": {
+      "calls": 100,
+      "p50_ms": 1.099,
+      "p95_ms": 2.428
+    },
+    "revision_grid": {
+      "cutoffs": 49,
+      "exact": 49,
+      "future_revisions": 0
+    },
+    "simulated_lag_seconds": {
+      "fresh": 165600.0,
+      "stale": 262800.0
+    },
+    "status": "measured"
+  },
+  "failed_checks": [],
+  "legacy_wednesday_counts_before_after_correction": {
+    "jsonl": [
+      1,
+      0
+    ],
+    "sqlite": [
+      1,
+      0
+    ]
+  },
+  "production_qualified": false,
+  "runtime": {
+    "baseline": "826ff366694351e7e64e74659ba2f5bbbed1dc78",
+    "platform": "Windows",
+    "product": "2.12.0",
+    "python": "3.12.13",
+    "source_sha256": "591861cd251e831dc1a0fa934a21e3e3301d76f703ad9dda7d0c16d9c0a6e61c",
+    "sqlite": "3.50.4"
+  },
+  "scope": "Synthetic Monday exception, Wednesday decision and Friday correction effective Tuesday. No analyst judgments. Timing covers warmed historical replay of one case. Source age uses a simulated clock."
+}

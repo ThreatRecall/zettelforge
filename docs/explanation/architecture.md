@@ -14,6 +14,20 @@ ZettelForge uses two storage engines where most systems use one. SQLite (WAL mod
 
 > **Note:** The optional `zettelforge-enterprise` extension replaces SQLite with TypeDB for teams needing STIX 2.1 schema enforcement and inference rules. The architecture rationale below applies to both backends — only the ontology layer implementation differs.
 
+## Where reviewed decisions belong
+
+A mutable graph edge can answer whether an exception is valid on Wednesday.
+Replacing that edge on Friday can erase what a reviewer knew on Wednesday.
+The optional [decision journal](../reference/decision-memory.md) in v2.12.0
+source keeps both versions. It separates when an assertion applied from
+when the store received it. A case revision links to the exact evidence
+the reviewer used. Automatic relationship extraction never grants an exception.
+
+A reviewer can [compare the two answers](../how-to/replay-a-decision.md) without
+a vector search or a model call. The journal checks current permissions before
+returning any past record. It remains local SQLite storage even when ordinary
+graph queries use another backend.
+
 ## The Problem with One Database
 
 CTI analysis operates on two fundamentally different data types:

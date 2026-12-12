@@ -203,7 +203,7 @@ def main():
     args = parser.parse_args()
     data = args.data.resolve()
     output = args.output.resolve()
-    for protected in ("results", "results-2.11"):
+    for protected in ("results", "results-2.11", "results-2.12/baseline"):
         if output.is_relative_to((Path(__file__).parent / protected).resolve()):
             parser.error("Preserve the archived baselines. Choose a new output directory.")
     if data.is_relative_to(ROOT):

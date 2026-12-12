@@ -65,6 +65,22 @@ under a particular policy revision, ordered by decision time. A precedent never 
    package, run CI, review docs, merge after checks pass and verify the deployed
    Pages site. Publish no package as part of this change.
 
+## Review findings and verification
+
+A loaded test run exposed a race in background consolidation. The worker could
+restore its original snapshot after an analyst changed an observation. Require a
+conditional tier-only promotion. The [regression](../../tests/test_consolidation_race.py)
+interleaves five changes after enumeration, including a deletion and a tighter
+marking. Only the unchanged sixth row may be promoted.
+
+| Area | Verification |
+|---|---|
+| Inputs and time zones | [Record validation](../../tests/test_decision_models.py) |
+| Atomicity, access, lifecycle and directed lookup | [History tests](../../tests/test_decision_history.py) |
+| Two clocks, reversals, tenant boundaries, unavailable embeddings | [Controlled replay](../../benchmarks/qualification/decisions.py) |
+| Paired evidence and missing data | [Comparison tests](../../tests/test_spec006_comparison.py) and [results](../../benchmarks/qualification/results-2.12/README.md) |
+| Operation | [Walkthrough](../../docs/how-to/replay-a-decision.md) and [API contract](../../docs/reference/decision-memory.md) |
+
 ## Boundaries
 
 SQLite is authoritative for the opt-in reviewed graph. Live access decisions

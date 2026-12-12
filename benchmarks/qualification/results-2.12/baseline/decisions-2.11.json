@@ -1,0 +1,27 @@
+{
+  "decision_replay": {
+    "reason": "No independent knowledge-time or decision replay API.",
+    "status": "unsupported"
+  },
+  "failed_checks": [],
+  "legacy_wednesday_counts_before_after_correction": {
+    "jsonl": [
+      1,
+      0
+    ],
+    "sqlite": [
+      1,
+      0
+    ]
+  },
+  "production_qualified": false,
+  "runtime": {
+    "baseline": "826ff366694351e7e64e74659ba2f5bbbed1dc78",
+    "platform": "Windows",
+    "product": "2.11.0",
+    "python": "3.12.13",
+    "source_sha256": "e021215e3e077608b332e357347153a46ffcdea8a157afc4f5a4a30183fcda7b",
+    "sqlite": "3.50.4"
+  },
+  "scope": "Synthetic Monday exception, Wednesday decision and Friday correction effective Tuesday. No analyst judgments. Timing covers warmed historical replay of one case. Source age uses a simulated clock."
+}

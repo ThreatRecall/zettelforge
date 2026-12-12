@@ -14,6 +14,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - Open the optional tenant-bound SQLite journal directly or through `MemoryManager.decision_memory`. Existing notes, graph records and MCP tools remain unchanged.
 - Add a [replay example](docs/how-to/replay-a-decision.md), [API reference](docs/reference/decision-memory.md) and [benchmark comparison with v2.11.0](benchmarks/qualification/results-2.12/README.md).
 
+### Fixed
+
+- Prevent a delayed consolidation scan from overwriting a newer note, access marking, expiration or supersession, or restoring a deleted note. SQLite promotes only the epistemic tier when the evidence still matches. Other storage backends must implement atomic `promote_consolidated` to enable promotion.
+
 ## 2.11.0 — Source only
 
 ### Fixed

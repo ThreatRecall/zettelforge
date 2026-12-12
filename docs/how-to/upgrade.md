@@ -53,6 +53,13 @@ v2.10.0, follow the evidence checks below as well.
    separately under the same access restrictions before restoring a backup.
    A vector rebuild cannot recover the journal.
 
+**Concurrent edits.** A delayed consolidation in earlier source versions could
+restore a stale snapshot. The SQLite path now changes only the tier after
+checking the evidence and its lifecycle. Check earlier records against your
+source archive if an edit or restriction appears to have disappeared. External
+storage adapters must implement an atomic `promote_consolidated` operation.
+The default skips promotion when this capability is absent.
+
 ## Evaluate the 2.11.0 evidence and retrieval changes
 
 The published package remains 2.10.0. Review the [qualification results](../reference/qualification.md) before deciding whether to switch.
