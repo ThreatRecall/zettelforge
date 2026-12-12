@@ -63,6 +63,10 @@ def cutoffs(group):
 
 def observe(mm, case, cutoff):
     edges = mm.get_entity_relationships("incident", case, at_time=cutoff)
+    return observations(edges)
+
+
+def observations(edges):
     return {
         (
             edge["edge_properties"].get("valid_from"),
@@ -127,6 +131,22 @@ def evaluate(groups, counts):
             counts["final_matched"] += len(found & complete)
             counts["multiple_initiators_all_retained"] += int(multi and complete == found)
             counts["legacy_final_matched"] += len(legacy_claims(kg, case) & complete)
+        if config["product"] != "2.10.0":
+            from zettelforge.knowledge_graph import KnowledgeGraph
+
+            mm.flush()
+            mm.store.close()
+            mm.store.initialize()
+            reopened = KnowledgeGraph(str(kg.nodes_file.parent))
+            for case, group in groups.items():
+                for cutoff, expected in cutoffs(group):
+                    sqlite = observe(mm, case, cutoff)
+                    historical = observations(
+                        reopened.get_neighbors("incident", case, at_time=cutoff)
+                    )
+                    for backend, actual in (("sqlite", sqlite), ("legacy", historical)):
+                        counts[f"{backend}_reopened_exact_cutoffs"] += int(actual == expected)
+                        counts[f"{backend}_reopened_unexpected"] += len(actual - expected)
     correct = counts["correct_claim_cutoff_pairs"]
     return {
         "dataset": "EuRepoC attribution v1.3",

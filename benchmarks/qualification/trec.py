@@ -50,10 +50,16 @@ def load(data):
     return grades, queries, pools, total
 
 
-def rerank(model, query, pool, k, chars):
+def rerank(model, query, pool, k, chars, *, use_excerpt=False):
     ids = list(pool)[: max(k, 10)]
     if k:
-        scores = model.rerank(query, [pool[p][:chars] for p in ids[:k]])
+        if use_excerpt:
+            from zettelforge.passages import excerpt
+
+            docs = [excerpt(pool[p], query, chars)[0] for p in ids[:k]]
+        else:
+            docs = [pool[p][:chars] for p in ids[:k]]
+        scores = model.rerank(query, docs)
         order = sorted(zip(scores, ids[:k], strict=True), key=lambda item: item[0], reverse=True)
         ids = [i for _, i in order] + ids[k:]
     return ids[:10]
@@ -89,19 +95,27 @@ def run(data):
         list(model.rerank("benchmark warmup", ["first", "second"]))
         scores = {}
         metrics = {}
-        for mode, head, limit in [
+        arms = [
             ("supplied", 0, 0),
             ("lexical", 0, 0),
             ("default", k, chars),
             ("longer", k, 512),
             ("wider", 32, chars),
-        ]:
+        ]
+        if meta["product"] != "2.10.0":
+            arms.append(("excerpt", k, chars))
+        for mode, head, limit in arms:
             rows = []
             ms = []
             for q in sorted(queries):
                 start = time.perf_counter()
                 ids = rerank(
-                    model, queries[q], pools[q] if mode == "supplied" else lexical[q], head, limit
+                    model,
+                    queries[q],
+                    pools[q] if mode == "supplied" else lexical[q],
+                    head,
+                    limit,
+                    use_excerpt=mode == "excerpt",
                 )
                 ms.append(1000 * (time.perf_counter() - start))
                 g = grades[q]
@@ -129,11 +143,18 @@ def run(data):
                 ("default", "wider"),
             ]
         }
+        extra = {}
+        if "excerpt" in metrics:
+            extra["excerpt_experiment"] = {
+                "metrics": metrics.pop("excerpt"),
+                "prefix_to_excerpt": compare(scores["default"], scores["excerpt"], "ndcg10"),
+            }
     return {
+        **extra,
         "track": "trec",
         "inputs": FILES,
         "runtime": meta,
-        "scope": "MS MARCO noncommercial research. Supplied file order as reference only. Rerank SQLite FTS5 results within each topic's pool. Timed cross-encoder step only. NIST linear gain, binary grade >=2. Single warm pass. No CTI relevance claim.",
+        "scope": "MS MARCO noncommercial research. Supplied file order as reference only. Rerank SQLite FTS5 results within each topic's pool. Timed passage selection and cross-encoder only. Default uses the original prefix. The additional candidate experiment uses query-aware excerpts. NIST linear gain, binary grade >=2. Single warm pass. No CTI relevance claim.",
         "topics_with_full_32": sum(len(v) == 32 for v in lexical.values()),
         "candidate_rows": total,
         "selected_rows": sum(map(len, pools.values())),

@@ -85,6 +85,53 @@ def verify_checkout():
         raise RuntimeError("Use an editable install from this checkout")
 
 
+def candidate_failures(name, row):
+    """Check Spec 005 safety and readback requirements independently of relevance."""
+    if name == "invariants":
+        diagnostics = row["citation_id_diagnostics"]
+        if (
+            diagnostics["self_reported_sources_with_forged_id"] != "unverified"
+            or diagnostics["contradiction_claim_support"] != "unverified"
+        ):
+            yield "citation_scope"
+        if not row["checks"] or not all(row["checks"].values()):
+            yield "controlled_checks"
+    if name == "azerg" and row["metrics"]["explicit_negative_pairs"]["asserted"]:
+        yield "asserted_negative_pair"
+    if name == "eurepoc":
+        counts = row["counts"]
+        if counts["future_claims_returned"] or counts["exact_cutoffs"] != counts["cutoffs"]:
+            yield "temporal_claims"
+        for backend in ("legacy", "sqlite"):
+            if (
+                counts[backend + "_reopened_exact_cutoffs"] != counts["cutoffs"]
+                or counts[backend + "_reopened_unexpected"]
+                or counts["legacy_final_matched" if backend == "legacy" else "final_matched"]
+                != counts["unique_claims"]
+            ):
+                yield backend + "_claim_history"
+    if name == "cticonnect":
+        counts = row["counts"]
+        if (
+            counts["outside_set_sources"]
+            or not counts["source_quotes"]
+            or counts.get("exact_quote_offsets") != counts["source_quotes"]
+        ):
+            yield "source_intervals"
+    if name == "sql_probe":
+        for track, scores in row["metrics"].items():
+            if (
+                not scores["identical_order_and_scores"]
+                == scores["rank"]["calls"]
+                == scores["released"]["calls"]
+            ):
+                yield track + "_rank_equivalence"
+    if name.startswith("cyber"):
+        ingest = row["ingestion"]
+        if ingest["stored_sources"] != ingest["source_count"] or ingest["failed_writes_by_type"]:
+            yield name + "_readback"
+
+
 def inventory(directory, tracks):
     release = product_version()
     fingerprint = product_digest()
@@ -100,7 +147,12 @@ def inventory(directory, tracks):
                 raise ValueError(f"Missing release identity for {name}")
             if release == CANDIDATE and meta.get("source_sha256") != fingerprint:
                 raise ValueError(f"Different product source for {name}")
-        elif status != "unverified":
+            if release == CANDIDATE:
+                failed.extend(candidate_failures(name, result))
+        elif name == "pilot" and status == "partial":
+            if not result.get("phases") or result.get("production_qualified") is not False:
+                raise ValueError("Invalid partial pilot")
+        elif status != "unverified" or name not in {"pilot", "rationale"}:
             raise ValueError(f"Unexpected status for {name}")
         if name == "invariants":
             failed.extend(result["failed_checks"])
@@ -115,6 +167,7 @@ def inventory(directory, tracks):
         "results": entries,
         "failed_checks": sorted(set(failed)),
         "unverified": [k for k, v in entries.items() if v["status"] == "unverified"],
+        "partial": [k for k, v in entries.items() if v["status"] == "partial"],
         "omitted": sorted(set(TRACKS) - set(tracks)),
         "production_qualified": False,
         "decision": "failed" if failed else "requires independent review and signed budgets",

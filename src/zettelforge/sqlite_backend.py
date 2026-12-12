@@ -1321,10 +1321,18 @@ class SQLiteBackend(StorageBackend):
         to_type: str = "",
         to_value: str = "",
         include_expired: bool = False,
+        at_time: datetime | str | None = None,
         relationship: str = "",
     ) -> bool:
         from zettelforge.governance_validator import tlp_allowed
+        from zettelforge.knowledge_graph import _parse_utc_naive_ts, is_edge_temporally_valid
 
+        # A cutoff still constrains the edge when source TTLs are bypassed.
+        cutoff = _parse_utc_naive_ts(at_time) if at_time is not None else None
+        if (cutoff is not None or not include_expired) and not is_edge_temporally_valid(
+            edge_props, at_time=cutoff
+        ):
+            return False
         edge_tlp = str(edge_props.get("tlp") or "")
         if max_tlp is not None and not tlp_allowed(edge_tlp, max_tlp):
             return False
@@ -1345,6 +1353,13 @@ class SQLiteBackend(StorageBackend):
                 continue
             if max_tlp is not None and not tlp_allowed(row["tlp"], max_tlp):
                 return False
+            if cutoff is not None:
+                try:
+                    if _parse_utc_naive_ts(row["created_at"]) > cutoff:
+                        return False
+                except (TypeError, ValueError):
+                    # Local observations require a verifiable creation date.
+                    return False
             # SUPERSEDES cites the previous revision by definition. Its
             # target remains visible as a link, subject to its current TLP.
             if relationship == "SUPERSEDES" and ref_note_id == to_value and ref_note_id != note_id:
@@ -1356,6 +1371,7 @@ class SQLiteBackend(StorageBackend):
                     row["ttl_anchor"],
                     row["created_at"],
                     row["updated_at"],
+                    at_time=cutoff,
                 )
             ):
                 return False
@@ -1371,8 +1387,6 @@ class SQLiteBackend(StorageBackend):
         at_time: datetime | str | None = None,
         max_tlp: str | None = None,
     ) -> list[dict]:
-        from zettelforge.knowledge_graph import is_edge_temporally_valid
-
         with self._write_lock:
             self._check_open()
             # Resolve node_id
@@ -1404,12 +1418,11 @@ class SQLiteBackend(StorageBackend):
         neighbors = []
         for erow in erows:
             edge_props = json.loads(erow["properties"] or "{}")
-            if not include_expired and not is_edge_temporally_valid(edge_props, at_time=at_time):
-                continue
             if not self._edge_source_allowed(
                 edge_props,
                 max_tlp,
                 include_expired=include_expired,
+                at_time=at_time,
                 note_id=erow["note_id"] or "",
                 relationship=erow["relationship"],
                 to_type=erow["to_type"],
@@ -1450,7 +1463,6 @@ class SQLiteBackend(StorageBackend):
         max_tlp: str | None = None,
     ) -> list[list[dict]]:
         """BFS/DFS traversal up to max_depth.  Returns list of paths."""
-        from zettelforge.knowledge_graph import is_edge_temporally_valid
 
         with self._write_lock:
             self._check_open()
@@ -1487,14 +1499,11 @@ class SQLiteBackend(StorageBackend):
             seen_steps: set[tuple[str, str, str, str, str, str]] = set()
             for erow in erows:
                 edge_props = json.loads(erow["properties"] or "{}")
-                if not include_expired and not is_edge_temporally_valid(
-                    edge_props, at_time=at_time
-                ):
-                    continue
                 if not self._edge_source_allowed(
                     edge_props,
                     max_tlp,
                     include_expired=include_expired,
+                    at_time=at_time,
                     note_id=erow["note_id"] or "",
                     relationship=erow["relationship"],
                     to_type=erow["to_type"],
@@ -1636,7 +1645,6 @@ class SQLiteBackend(StorageBackend):
         max_tlp: str | None = None,
     ) -> list[dict]:
         """BFS over outgoing causal edges — traces forward from cause to effects."""
-        from zettelforge.knowledge_graph import is_edge_temporally_valid
 
         with self._write_lock:
             self._check_open()
@@ -1669,14 +1677,11 @@ class SQLiteBackend(StorageBackend):
             for erow in erows:
                 edge = dict(erow)
                 edge_props = json.loads(edge.get("properties") or "{}")
-                if not include_expired and not is_edge_temporally_valid(
-                    edge_props, at_time=at_time
-                ):
-                    continue
                 if not self._edge_source_allowed(
                     edge_props,
                     max_tlp,
                     include_expired=include_expired,
+                    at_time=at_time,
                     note_id=str(edge.get("note_id") or edge_props.get("note_id") or ""),
                 ):
                     continue
@@ -1700,7 +1705,6 @@ class SQLiteBackend(StorageBackend):
         max_tlp: str | None = None,
     ) -> list[dict]:
         """BFS over incoming causal edges — traces back to root causes."""
-        from zettelforge.knowledge_graph import is_edge_temporally_valid
 
         with self._write_lock:
             self._check_open()
@@ -1733,14 +1737,11 @@ class SQLiteBackend(StorageBackend):
             for erow in erows:
                 edge = dict(erow)
                 edge_props = json.loads(edge.get("properties") or "{}")
-                if not include_expired and not is_edge_temporally_valid(
-                    edge_props, at_time=at_time
-                ):
-                    continue
                 if not self._edge_source_allowed(
                     edge_props,
                     max_tlp,
                     include_expired=include_expired,
+                    at_time=at_time,
                     note_id=str(edge.get("note_id") or edge_props.get("note_id") or ""),
                 ):
                     continue

@@ -136,6 +136,19 @@ def evaluate(corpus, groups):
                         sources = []
                     recall, extras = retention(refs, sources)
                     totals["source_quotes"] += len(sources)
+                    if config["product"] != "2.10.0":
+                        for source in sources:
+                            note = mm.store.get_note_by_id(source["note_id"])
+                            start, end = source["quote_start"], source["quote_end"]
+                            if (
+                                not note
+                                or note.content.source_ref != source["source_ref"]
+                                or not (0 <= start < end <= len(note.content.raw))
+                                or note.content.raw[start:end] != source["quote"]
+                            ):
+                                raise ValueError("Source identity or quote interval mismatch")
+                            totals["exact_quote_offsets"] += 1
+                            totals["quotes_after_prefix"] += int(start >= 500)
                     totals["complete_body_in_quote"] += sum(
                         s["source_ref"] in corpus and corpus[s["source_ref"]] in s["quote"]
                         for s in sources
@@ -163,7 +176,7 @@ def evaluate(corpus, groups):
         "limitations": [
             "The supplied candidate lists have no distractors. This does not estimate open-corpus ranking.",
             "The mock generator isolates source selection. Textual entailment, answer quality and analyst utility are unmeasured.",
-            "The complete-body check inspects the shipped context builder once per stored report instance. Summaries can contain partial evidence.",
+            "Complete-body context coverage is a queryless, single-report diagnostic. Quote checks use actual returned multi-source responses.",
             "Context sets can share reports. No fitting or random QA split is used.",
         ],
     }

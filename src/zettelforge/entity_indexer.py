@@ -17,6 +17,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
@@ -659,7 +660,13 @@ _PREDICATE = re.compile(
     r"|(?P<attribution>(?:was|is|has\s+been)\s+attributed\s+to))\s+",
     re.IGNORECASE,
 )
-_CLAUSE_BREAK = re.compile(r"(?<!\.)[.!?](?=\s|$)|\n\s*\n|\Z")
+# Keep an abbreviation and its trailing whitespace in the same clause. Even
+# the last initial of "e.g." can otherwise detach a claim from its qualifier.
+_CLAUSE_BREAK = re.compile(
+    r"(?P<abbreviation>\b(?:[a-z]|eg|ie|ex|cf|vs|etc|incl|viz|fig|ref|mr|mrs|ms|dr|prof)"
+    r"\.(?=\s|$)\s*)|(?<!\.)[.!?](?=\s|$)|\n\s*\n|\Z",
+    re.IGNORECASE,
+)
 _VERBS = {
     "uses": "USES",
     "used": "USES",
@@ -719,6 +726,8 @@ def explicit_relations(
     """
     start = 0
     for boundary in _CLAUSE_BREAK.finditer(text):
+        if boundary.lastgroup == "abbreviation":
+            continue
         end = boundary.start()
         raw = text[start:end]
         sentence = raw.strip()
@@ -785,36 +794,35 @@ class EntityIndexer:
     def save(self) -> None:
         """Save index to disk atomically.
 
-        RFC-001 Warning 4: previous implementation opened ``index_path``
-        in ``"w"`` mode (truncating) BEFORE acquiring ``flock``, so a
-        concurrent reader / crash mid-write left the file empty or
-        partial. This implementation writes to a temp file in the same
-        directory under the in-process lock, then atomically renames
-        into place. ``flock`` is taken on the temp file to interlock
-        cross-process writers; the rename is atomic on POSIX.
+        Keep the snapshot and publication under the same per-instance lock
+        so a slower writer cannot overwrite a newer snapshot. Readers see the
+        old or new file. Independent processes must still coordinate writers.
         """
         self.index_path.parent.mkdir(parents=True, exist_ok=True)
-        # In-process critical section: serialize from a stable snapshot
-        # of self.index. This excludes concurrent add_note / remove_note
-        # via _flush_lock (RFC-001 Warning 6).
         with self._flush_lock:
             data = {k: {kk: list(vv) for kk, vv in v.items()} for k, v in self.index.items()}
-
-        fd, tmp_path = tempfile.mkstemp(
-            prefix=".entity_index.", suffix=".json.tmp", dir=str(self.index_path.parent)
-        )
-        try:
-            with os.fdopen(fd, "w") as f:
-                json.dump(data, f, indent=2)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp_path, self.index_path)  # atomic on POSIX
-        except Exception:
-            # Best-effort cleanup; raise so caller observes the failure.
-            if os.path.exists(tmp_path):
+            fd, tmp_path = tempfile.mkstemp(
+                prefix=".entity_index.", suffix=".json.tmp", dir=str(self.index_path.parent)
+            )
+            try:
+                with os.fdopen(fd, "w") as f:
+                    json.dump(data, f, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                # Windows can temporarily deny replacement while a reader
+                # has the destination open. Retry only this atomic step.
+                for delay in (0.01, 0.02, 0.04, 0.08, None):
+                    try:
+                        os.replace(tmp_path, self.index_path)
+                        break
+                    except PermissionError:
+                        if delay is None:
+                            raise
+                        time.sleep(delay)
+            except Exception:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp_path)
-            raise
+                raise
 
     def add_note(self, note_id: str, entities: dict[str, list[str]]) -> None:
         """Add note to entity index."""

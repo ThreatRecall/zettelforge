@@ -107,6 +107,11 @@ def test_calendar_mentions_validate_dates_without_guessing():
         "APT28 did not use Cobalt Strike.",
         "APT28 might have used Cobalt Strike.",
         "Possibly APT28 used Cobalt Strike.",
+        "Unconfirmed examples, e.g. APT28 used Cobalt Strike.",
+        "A disputed claim, i.e. APT28 targeted Paris.",
+        "Hypothetical example, E. G. APT28 used Cobalt Strike.",
+        "Unverified examples, e.g.\n\nAPT28 used Cobalt Strike.",
+        "Examples only, cf. APT28 targeted Paris.",
         "APT28 uses Cobalt Strike?",
         "The claim that APT28 uses Cobalt Strike was disputed.",
         "Cobalt Strike uses APT28.",
@@ -119,6 +124,13 @@ def test_calendar_mentions_validate_dates_without_guessing():
 )
 def test_unasserted_or_ambiguous_statement(resolver, line):
     assert not list(explicit_relations(line, resolver))
+
+
+def test_abbreviation_preserves_qualifier_and_next_claim_offsets(resolver):
+    text = "Possibly, e.g. APT28 used Cobalt Strike.  Fancy Bear targeted Paris."
+    (claim,) = explicit_relations(text, resolver)
+    assert claim[4] == "TARGETS"
+    assert text[claim[5] : claim[6]] == "Fancy Bear targeted Paris"
 
 
 def test_direction_and_offset_reference_the_source(resolver):

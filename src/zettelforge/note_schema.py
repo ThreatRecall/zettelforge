@@ -204,6 +204,8 @@ def is_note_expired(
     created_at: str,
     updated_at: str,
     ttl_days: dict[str, int] | None = None,
+    *,
+    at_time: datetime | str | None = None,
 ) -> bool:
     """Shared lifecycle computation for materialized notes and SQLite queries."""
     defaults: dict[str, int | None] = {
@@ -222,18 +224,24 @@ def is_note_expired(
     if not anchor:
         return False
 
-    def _to_utc_naive(ts: str) -> datetime:
-        dt = datetime.fromisoformat(ts)
+    def _to_utc_naive(ts: str | datetime) -> datetime:
+        dt = ts if isinstance(ts, datetime) else datetime.fromisoformat(ts)
         if dt.tzinfo is not None:
             return dt.astimezone(UTC).replace(tzinfo=None)
         return dt
 
+    cutoff = (
+        _to_utc_naive(at_time) if at_time is not None else datetime.now(UTC).replace(tzinfo=None)
+    )
     try:
         anchor_dt = _to_utc_naive(anchor)
-        last_access = _to_utc_naive(updated_at) if updated_at else anchor_dt
-        # TTL resets on access
-        effective_anchor = max(anchor_dt, last_access)
-        age_days = (datetime.now(UTC).replace(tzinfo=None) - effective_anchor).days
-        return age_days > ttl
+        # Later backfills or accesses cannot retroactively renew a source.
+        if at_time is not None and anchor_dt > cutoff:
+            anchor_dt = _to_utc_naive(created_at)
+        if updated_at:
+            last_access = _to_utc_naive(updated_at)
+            if at_time is None or last_access <= cutoff:
+                anchor_dt = max(anchor_dt, last_access)
+        return (cutoff - anchor_dt).days > ttl
     except (ValueError, TypeError):
         return False
