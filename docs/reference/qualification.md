@@ -56,22 +56,22 @@ positives, returning ten reports can still miss much of the evidence.
 | Technique name Recall@10 | 17.35% | **19.19%** |
 | ID queries with at least one hit in ten | 20.59% | **43.14%** |
 | Name queries with at least one hit in ten | 41.50% | **43.46%** |
-| ID lookup p95 | 127 ms | 142 ms |
-| Name lookup p95 | 108 ms | 191 ms |
+| ID lookup p95 | 127 ms | 160 ms |
+| Name lookup p95 | 108 ms | 173 ms |
 
 Exact IDs keep a literal candidate pool. Known identifiers also use the
 [offline ATT&CK vocabulary](../how-to/resolve-aliases.md). Reranking looks for
-a relevant passage inside long text. The repeat matched all 160 quality measurements. Repeat p95 was 97 ms for IDs and 103 ms for names. Searching by name with FTS5 alone still
+a relevant passage inside long text. The repeat matched all 160 quality measurements. Repeat p95 was 87 ms for IDs and 95 ms for names. Searching by name with FTS5 alone still
 recovered **20.27%**, ahead of the candidate's reranked results. Label-based
 search is a proxy for analyst relevance. Unlabeled results may be useful.
 
 The candidate's wider search experiment raised name Recall@10 from 19.19% to
 21.32%. Increasing both the pool and reranking depth to 32 increased p95 from
-84 to 173 ms within that probe. The bounded default remains unchanged.
+81 to 187 ms within that probe. The bounded default remains unchanged.
 
 With 1,509 chunks from the same 182 reports, reranked ID Recall@10 rose from
 5.86% to 20.80% and name Recall@10 from 18.55% to 20.54%. Candidate ingestion
-took 857 seconds. The baseline resumed from a checkpoint without a wall timer,
+took 881 seconds. The baseline resumed from a checkpoint without a wall timer,
 so the end-to-end speed change is unknown. See the
 [workload comparison](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.11/README.md).
 The [retrieval reference](retrieval-policies.md) explains the tradeoff between depth,
@@ -83,7 +83,7 @@ source diversity and cost.
   Exact group titles improved from 32 to 48 of 213 and tool titles from 0 to 17 of 52.
   The conservative relationship rules still recovered **0 of 243** mapped AZERG
   triples. Review proposed relationships against the original reports.
-- **Speed.** On the CCRB advisory collection, FTS5 p95 fell from 628 to 358 ms
+- **Speed.** On the CCRB advisory collection, FTS5 p95 fell from 628 to 324 ms
   with unchanged nDCG@10. In the ordering experiment all 232 query results
   preserved ordered IDs and scores. These runs overlapped on one Windows host.
   Neither the faster searches nor the slower reranked reads establish a service budget.

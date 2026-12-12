@@ -17,7 +17,7 @@ The [v2.10.0 baseline](../results/inventory.json) is the archived Spec 004 run a
 `cce4044c401f87b063c0c51462ce54c51c8e9ac5`. A [fresh controlled replay](control-2.10.json)
 from that tag reproduced every original check, handling matrix and collision count.
 The candidate has source fingerprint
-`1201a2a099e42d0faa1084119c2bed6c9e86fe2f1cecd2979ba98bdbb679035c`.
+`e021215e3e077608b332e357347153a46ffcdea8a157afc4f5a4a30183fcda7b`.
 Both use Python 3.12.13, SQLite 3.50.4, FastEmbed 0.9.1 and LanceDB 0.42.1
 on a shared 16-logical-CPU Windows host. The manager used local Nomic embeddings
 and MiniLM reranking where enabled. Enrichment and external generation were off.
@@ -68,10 +68,10 @@ techniques and selects distinct chunk sources before backfill.
 
 | Manager with reranking | Recall@10, old → new | MRR@10, old → new | p95 ms, old → new |
 |---|---:|---:|---:|
-| Article, ID | 0.0549 → 0.1887 | 0.0616 → 0.2506 | 127 → 142 |
-| Article, name | 0.1735 → 0.1919 | 0.1767 → 0.2460 | 108 → 191 |
-| Chunked, ID | 0.0586 → 0.2080 | 0.0923 → 0.2798 | 208 → 72 |
-| Chunked, name | 0.1855 → 0.2054 | 0.2142 → 0.2748 | 175 → 66 |
+| Article, ID | 0.0549 → 0.1887 | 0.0616 → 0.2506 | 127 → 160 |
+| Article, name | 0.1735 → 0.1919 | 0.1767 → 0.2460 | 108 → 173 |
+| Chunked, ID | 0.0586 → 0.2080 | 0.0923 → 0.2798 | 208 → 74 |
+| Chunked, name | 0.1855 → 0.2054 | 0.2142 → 0.2748 | 175 → 67 |
 
 With ID queries the share returning at least one known report rose from 20.59%
 to 43.14%. On 121 singleton queries, ID recall rose from 5.79% to 19.01%,
@@ -81,15 +81,15 @@ the candidate on overall name recall (20.27% vs 19.19%). Reranking the head
 improved the first relevant rank without adding sources to the ten.
 
 The [repeat on fresh indexes](cyber_repeat.json) matched all 160 candidate
-quality measurements. ID and name p95 were 97 and 103 ms, versus 91 and 89 ms
-in the baseline repeat. Article ingestion went from 179.55 to 133.89 seconds
-on the first runs and from 98.45 to 107.94 on the repeats. The direction
-changed, so there is no consistent full-article ingestion speedup.
+quality measurements. ID and name p95 were 87 and 95 ms, versus 91 and 89 ms
+in the baseline repeat. Article ingestion went from 179.55 to 140.26 seconds
+on the first runs and from 98.45 to 109.62 on the repeats. The two runs
+illustrate why shared-host timings cannot establish a deployment budget.
 
 In the [depth and query experiment](cyber_probe.json), increasing both the
 candidate pool and head to 32 for names raised candidate Recall@10 from
 0.1919 to 0.2132. Of 306 queries, 49 improved and 34 got worse. Within this
-probe p95 went from 84 to 173 ms. The baseline moved in the opposite
+probe p95 went from 81 to 187 ms. The baseline moved in the opposite
 direction on quality (0.1735 to 0.1256). The explicit ID-plus-name prompt
 regressed slightly at normal depth (0.1717 to 0.1706). Its wider arm improved
 from 0.1308 to 0.1955 across versions. Keep the bounded default until
@@ -122,39 +122,39 @@ is a consequence of abstention.
 
 | [CCRB](ccrb.json) FTS5 corpus | Documents | Queries | nDCG@10, both | p95 ms, old → new |
 |---|---:|---:|---:|---:|
-| ATT&CK | 1,493 | 480 | 0.1202 | 43.5 → 7.2 |
-| CVE | 24,296 | 456 | 0.8049 | 474.2 → 125.5 |
-| Advisories | 69,369 | 456 | 0.4241 | 627.5 → 357.8 |
+| ATT&CK | 1,493 | 480 | 0.1202 | 43.5 → 8.4 |
+| CVE | 24,296 | 456 | 0.8049 | 474.2 → 107.8 |
+| Advisories | 69,369 | 456 | 0.4241 | 627.5 → 324.3 |
 
 In the [paired SQL experiment](sql_probe.json) all 232 queries returned
 identical ordered IDs and scores using both sort expressions on the candidate.
-Advisory p95 fell from 818 to 279 ms in this sample. The full-corpus
+Advisory p95 fell from 976 to 334 ms in this sample. The full-corpus
 comparison also includes changes to decoding and eligibility.
 
 The [chunked run](cyber_chunks.json) retained all 182 sources in 1,509 notes.
 It verified text after whitespace normalization and matched the SQLite, FTS5
-and LanceDB ID multisets. Candidate ingestion took 857 seconds. The resumed
-baseline has no wall timer. Mean anomaly-check time fell from 540 to 424 ms
+and LanceDB ID multisets. Candidate ingestion took 881 seconds. The resumed
+baseline has no wall timer. Mean anomaly-check time fell from 540 to 445 ms
 over 1,509 events and remained the largest component. It merits profiling on
 high-diversity inputs. Per-note vector timings cover enqueueing in the candidate
 and omit the batch flush, so they cannot establish a speedup.
 
 The [vector write probe](writes-2.11.json) isolates 64 synthetic precomputed
 vectors on new tables. Three timed trials after warm-up gave medians of
-1,715 ms [on v2.10.0](writes-2.10.json), 1,543 ms for candidate single writes
-and 45 ms for two candidate batches of 32. Every trial verified all fields
+1,715 ms [on v2.10.0](writes-2.10.json), 2,690 ms for candidate single writes
+and 62 ms for two candidate batches of 32. Every trial verified all fields
 after readback. This timing excludes embedding, anomaly checks and graph writes.
 
 On [TREC DL 2020](trec.json), the fixed prefix control stayed at 0.286666 nDCG@10
 over 54 topics. Query-aware excerpts gave 0.286751, improving three topics,
-hurting four and tying 47. Component p95 rose from 34 to 58 ms. The 32-passage
-arm scored 0.418369 at 117 ms. A larger head needs separate workload evaluation.
+hurting four and tying 47. Component p95 went from 38 to 19 ms. The 32-passage
+arm scored 0.418369 at 134 ms. A larger head needs separate workload evaluation.
 
 [GUIDE](guide.json) used 704 historical incidents and 330 queries in 22 organizations
 from a third-party training-data projection. Both versions scored 0.8701 macro-F1
 with retrieval and 0.8637 without it. The within-version organization-bootstrap
 95% interval for the gain was −0.0080 to +0.0298, including zero. Manager p95
-fell from 132 to 63 ms. This incident-outcome proxy needs prospective validation.
+went from 132 to 92 ms. This incident-outcome proxy needs prospective validation.
 
 ## What to do next
 

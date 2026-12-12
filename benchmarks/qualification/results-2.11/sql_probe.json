@@ -6,13 +6,13 @@
       "identical_sets_and_scores": 76,
       "rank": {
         "calls": 76,
-        "p50_ms": 210.642,
-        "p95_ms": 279.414
+        "p50_ms": 223.162,
+        "p95_ms": 334.051
       },
       "released": {
         "calls": 76,
-        "p50_ms": 580.844,
-        "p95_ms": 818.122
+        "p50_ms": 615.934,
+        "p95_ms": 976.39
       }
     },
     "attack": {
@@ -21,13 +21,13 @@
       "identical_sets_and_scores": 80,
       "rank": {
         "calls": 80,
-        "p50_ms": 6.129,
-        "p95_ms": 11.766
+        "p50_ms": 5.109,
+        "p95_ms": 14.997
       },
       "released": {
         "calls": 80,
-        "p50_ms": 16.666,
-        "p95_ms": 30.814
+        "p50_ms": 16.086,
+        "p95_ms": 41.448
       }
     },
     "cve": {
@@ -36,13 +36,13 @@
       "identical_sets_and_scores": 76,
       "rank": {
         "calls": 76,
-        "p50_ms": 94.199,
-        "p95_ms": 147.029
+        "p50_ms": 92.994,
+        "p95_ms": 151.933
       },
       "released": {
         "calls": 76,
-        "p50_ms": 305.754,
-        "p95_ms": 386.658
+        "p50_ms": 304.436,
+        "p95_ms": 449.339
       }
     }
   },
@@ -61,7 +61,7 @@
     "python": "3.12.13",
     "rerank_threads": 8,
     "reranker": "Xenova/ms-marco-MiniLM-L-6-v2",
-    "source_sha256": "1201a2a099e42d0faa1084119c2bed6c9e86fe2f1cecd2979ba98bdbb679035c",
+    "source_sha256": "e021215e3e077608b332e357347153a46ffcdea8a157afc4f5a4a30183fcda7b",
     "sqlite": "3.50.4"
   },
   "scope": "Every sixth CCRB test query starting at zero. Alternate execution order after warm-up. Top 10 IDs and scores using ORDER BY rank_score (released ordering) vs ORDER BY notes_fts.rank on this build. One domain, no exclusions or explicit ceiling. Test mixed permissions before deployment.",

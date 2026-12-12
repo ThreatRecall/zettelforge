@@ -18,7 +18,7 @@
     "python": "3.12.13",
     "rerank_threads": null,
     "reranker": null,
-    "source_sha256": "1201a2a099e42d0faa1084119c2bed6c9e86fe2f1cecd2979ba98bdbb679035c",
+    "source_sha256": "e021215e3e077608b332e357347153a46ffcdea8a157afc4f5a4a30183fcda7b",
     "sqlite": "3.50.4"
   },
   "context_sets": 54,

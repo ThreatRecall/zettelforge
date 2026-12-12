@@ -161,9 +161,9 @@ Every `remember()` call triggers a pipeline:
 1. **Governance & Security Validation** -- input validation, CTI-calibrated AGE-127 prompt-injection guard, optional Presidio PII scan, and MemSAD write-time anomaly scoring
 2. **Entity Extraction & IOC Refanging** -- non-mutating IOC refanging + regex and LLM NER extract 24 entity types (CVEs, intrusion sets, threat actors, tools, campaigns, ATT&CK techniques, Sigma/YARA rules, IPv4/IPv6/CIDR/ASN, domains, URLs, MD5/SHA1/SHA256, emails, people, locations, organizations, events, activities, temporal references) and resolve aliases against the bundled MITRE/MISP table
 3. **Knowledge Graph & Salience Update** -- entities become nodes (suppressing non-routable IP/CIDR hubs), edges record TLP provenance and temporal bounds, Von Restorff salience score is computed, and LLM infers causal triples
-4. **Vector + Lexical Indexing** -- 768-dim fastembed (ONNX, in-process, 7ms/embed) stored in LanceDB alongside an automatically maintained CTI-friendly SQLite FTS5 BM25 index
+4. **Vector + Lexical Indexing** -- 768-dimensional FastEmbed vectors (ONNX, in-process) stored in LanceDB alongside an automatically maintained CTI-friendly SQLite FTS5 BM25 index
 5. **Retention** -- keep independent observations and record explicit replacement links
-6. **Dual-Stream Write & Crash-Safe Ledger** -- fast path returns in ~45ms; causal enrichment and LLM NER are recorded with durable worker ownership in the SQLite enrichment ledger, deferred to a background worker, and automatically replayed on startup after crashes (when `ZETTELFORGE_ENRICHMENT_ENABLED=true`)
+6. **Dual-Stream Write & Crash-Safe Ledger** -- the synchronous path persists the note; causal enrichment and LLM NER are recorded with durable worker ownership in the SQLite enrichment ledger, deferred to a background worker, and automatically replayed on startup after crashes (when `ZETTELFORGE_ENRICHMENT_ENABLED=true`)
 
 Every `recall()` call blends three retrieval channels:
 
@@ -234,7 +234,7 @@ Seven tools are exposed: `zettelforge_remember`, `zettelforge_recall` (excludes 
 
 ## Benchmarks
 
-Across 306 technique-ID queries on 182 CyberThreat-Eval reports, reranked Recall@10 rose from **5.49% to 18.87%**. The corresponding first-run p95 rose from **127 to 142 ms**. Known labels are a search proxy. Automatic relationship extraction still recovered **0 of 243** mapped AZERG triples.
+Across 306 technique-ID queries on 182 CyberThreat-Eval reports, reranked Recall@10 rose from **5.49% to 18.87%**. The corresponding first-run p95 went from **127 to 160 ms**. Known labels are a search proxy. Automatic relationship extraction still recovered **0 of 243** mapped AZERG triples.
 
 The [Spec 004 baseline](benchmarks/qualification/README.md) found three controlled failures on v2.10.0. The [Spec 005 candidate](specs/005-evidence-integrity/spec.md) passed all 32 controlled checks and the 100 allowed or denied source decisions. **Production qualification remains open.** Blinded analyst judgments, independently reviewed claim support, a later confirmation set and target-host budgets are still missing. See the [results](benchmarks/qualification/results-2.11/README.md) and [reproduction protocol](benchmarks/qualification/PROTOCOL.md).
 
