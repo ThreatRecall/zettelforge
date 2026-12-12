@@ -27,6 +27,7 @@ Optional extensions (e.g. zettelforge-enterprise) add:
 # ontology and registers Phase 1 collectors with TRANSFORM_REGISTRY.
 from zettelforge import osint
 from zettelforge.blended_retriever import BlendedRetriever
+from zettelforge.decision_memory import Decision, DecisionMemory, Fact, Scope, SourceStatus
 from zettelforge.edition import (
     Edition,
     EditionError,
@@ -61,7 +62,7 @@ from zettelforge.vector_retriever import VectorRetriever
 # importable for advanced use but are not part of the advertised public API
 # and are therefore excluded from __all__ below.
 
-__version__ = "2.11.0"
+__version__ = "2.12.0"
 __all__ = [
     # Ontology reference tables (TypedEntityStore / OntologyValidator are
     # importable from zettelforge.ontology but are not part of the public API
@@ -69,10 +70,13 @@ __all__ = [
     "ENTITY_TYPES",
     "RELATION_TYPES",
     "BlendedRetriever",
+    "Decision",
+    "DecisionMemory",
     # Edition
     "Edition",
     "EditionError",
     "ExtractedFact",
+    "Fact",
     # Two-Phase Pipeline
     "FactExtractor",
     # Retrieval
@@ -88,7 +92,9 @@ __all__ = [
     # Note Constructor
     "NoteConstructor",
     "QueryIntent",
+    "Scope",
     "ScoredResult",
+    "SourceStatus",
     "SynthesisGenerator",
     "SynthesisValidator",
     "UpdateOperation",

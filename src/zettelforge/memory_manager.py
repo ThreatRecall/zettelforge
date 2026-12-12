@@ -29,6 +29,7 @@ from zettelforge.backend_factory import get_storage_backend
 from zettelforge.config import get_config
 from zettelforge.consolidation import ConsolidationMiddleware
 from zettelforge.cti_vocabulary import is_technique_name, technique_name
+from zettelforge.decision_memory import DecisionMemory
 from zettelforge.enrichment_ledger import EnrichmentJobRecord
 from zettelforge.entity_indexer import EntityIndexer
 from zettelforge.extensions import has_extension
@@ -168,6 +169,14 @@ class MemoryManager:
     """
     Main interface for agent memory operations.
     """
+
+    def decision_memory(self, *, tenant_id: str) -> DecisionMemory:
+        """Open the optional reviewed graph beside this manager's notes."""
+        return DecisionMemory(
+            self._lance_store.jsonl_path.parent,
+            tenant_id=tenant_id,
+            note_lookup=self.store.get_note_by_id,
+        )
 
     def __init__(self, jsonl_path: str | None = None, lance_path: str | None = None):
         # Derive data_dir from jsonl_path if provided (tests pass custom paths)
