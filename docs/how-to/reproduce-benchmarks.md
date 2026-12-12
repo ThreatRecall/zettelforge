@@ -4,8 +4,8 @@ description: "Run the CTI Retrieval, LOCOMO, MemPalace, RAGAS, and CTIBench benc
 diataxis_type: "how-to"
 audience: "Researcher / Benchmark reviewer"
 tags: [benchmarks, reproducibility, cti, locomo, ragas, ctibench]
-last_updated: "2026-04-16"
-version: "2.2.0"
+last_updated: "2026-12-11"
+version: "2.10.0"
 ---
 
 # Reproduce the Published Benchmarks
@@ -31,8 +31,22 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e .[dev]
 ```
 
-Each benchmark writes a JSON results file alongside its script so your
-output can be diffed against the reference files already in the repo.
+## Source retrieval and storage cost in v2.10.0
+
+Run the following from the tagged checkout. Both scripts print results to the terminal.
+
+```bash
+python benchmarks/cti_source_recall.py
+python benchmarks/cti_index_cost.py
+```
+
+The first script needs a working local fastembed model. It compares retrieved
+source IDs with 20 labeled questions. The second uses synthetic data to
+measure SQLite ordering and the cost of approximate vector search. See the
+[comparison with v2.9.0](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/benchmarks/cti-2.10.md)
+for the baseline command and parameters.
+
+The historical benchmarks below use separate scoring methods.
 
 ## 1. CTI Retrieval (domain benchmark)
 
@@ -83,7 +97,7 @@ python benchmarks/ctibench_benchmark.py
 
 Published reference: **F1 = 0.146** (v2.2.0, after fixing the ingestion
 pipeline and dropping ICS matrix noise). The v2.0.0 result was
-**F1 = 0.000** — see [BENCHMARK_REPORT §5](../../benchmarks/BENCHMARK_REPORT.md)
+**F1 = 0.000** — see [BENCHMARK_REPORT §5](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/BENCHMARK_REPORT.md)
 for the methodology change.
 
 ## 6. MemoryAgentBench (ICLR 2026, optional)
@@ -102,17 +116,15 @@ If your numbers differ from the published ones, check:
 
 - **LLM backend** — local llama-cpp runs will underperform cloud
   judges on LOCOMO by a wide margin (see
-  [BENCHMARK_REPORT §6](../../benchmarks/BENCHMARK_REPORT.md)).
+  [BENCHMARK_REPORT §6](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/BENCHMARK_REPORT.md)).
 - **Embedding dimensions** — all published runs use 768-dim
   `nomic-embed-text-v1.5-Q`. Switching to another embedding changes
-  the vector store and invalidates results until you
-  `python scripts/rebuild_index.py`.
+  vector space. Stop clients before following the [offline rebuild guide](configure-lancedb.md).
 - **Backend** — SQLite vs a lingering JSONL data directory changes
   entity-index behaviour. Ensure `ZETTELFORGE_BACKEND=sqlite` (the
   v2.2.0 default).
-- **Governance** — set `governance.enabled: false` in `config.yaml`
-  for benchmark runs; otherwise some permissive inputs will raise
-  `GovernanceViolationError`.
+- **Governance** — record the policy in effect and any rejected fixtures
+  alongside the scores.
 
 ## Related
 

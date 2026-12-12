@@ -29,7 +29,7 @@ ZettelForge v2.4.1 shipped with RFC-007 telemetry that immediately revealed a pr
 
 RFC-009 redesigns the enrichment pipeline end-to-end so this class of failure cannot silently persist: durable outbox, prioritized single queue, lifecycle state machine, LLM provider hardening with circuit breaker, and a three-tier evaluation loop with a release-blocking SLO gate.
 
-Full operational context: [`tasks/vigil-telemetry-audit-2026-04-24.md`](../../tasks/vigil-telemetry-audit-2026-04-24.md).
+Full operational context: `tasks/vigil-telemetry-audit-2026-04-24.md` (internal audit).
 
 ## Problem statement
 

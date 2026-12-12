@@ -234,7 +234,9 @@ Seven tools are exposed: `zettelforge_remember`, `zettelforge_recall` (excludes 
 
 ## Benchmarks
 
-Evaluated against published academic benchmarks:
+In the [v2.10.0 source retrieval comparison](benchmarks/cti-2.10.md), the expected report ranked first on 20 of 20 fixture questions, up from 17. Median latency increased from 6.88 ms to 7.56 ms. The fixture covers eight reports and measures source retrieval only.
+
+The following historical results use different metrics and configurations.
 
 | Benchmark | What it measures | Score |
 |---|---|---|

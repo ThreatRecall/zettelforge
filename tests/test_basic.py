@@ -4,6 +4,7 @@ Basic tests for ZettelForge
 
 import tempfile
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -392,21 +393,31 @@ class TestNoteConstructor:
         assert len(note.embedding.vector) > 0
 
 
+@contextmanager
+def _temporary_manager():
+    """Close SQLite before removing the database directory on Windows."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
+        try:
+            yield mm
+        finally:
+            mm.flush()
+            mm.store.close()
+
+
 class TestMemoryManager:
     """Test MemoryManager integration"""
 
     def test_manager_initialization(self):
         """Test manager initialization"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
+        with _temporary_manager() as mm:
             assert mm is not None
             stats = mm.get_stats()
             assert "total_notes" in stats
 
     def test_remember_and_recall(self):
         """Test basic remember and recall flow"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
+        with _temporary_manager() as mm:
 
             # Store a memory
             note, status = mm.remember(
@@ -419,12 +430,11 @@ class TestMemoryManager:
 
             # Recall by entity
             results = mm.recall_cve("CVE-2024-3094")
-            assert len(results) >= 0  # May be 0 if embedding not available
+            assert [item.id for item in results] == [note.id]
 
     def test_remember_includes_sigma_rule_entities(self):
         """remember() stores extracted Sigma rule IDs in semantic entities."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
+        with _temporary_manager() as mm:
             note, status = mm.remember(
                 "Detection via sigma:apt28_cobalt_strike",
                 domain="security_ops",
@@ -437,8 +447,7 @@ class TestMemoryManager:
         """A partial caller Metadata must not clobber the domain argument."""
         from zettelforge.note_schema import DetectionMeta, Metadata
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
+        with _temporary_manager() as mm:
             note, status = mm.remember(
                 "Sigma rule fired on host",
                 domain="security_ops",
@@ -453,8 +462,7 @@ class TestMemoryManager:
         """Reusing one Metadata template must not share state across notes."""
         from zettelforge.note_schema import DetectionMeta, Metadata
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
+        with _temporary_manager() as mm:
             template = Metadata(detection=DetectionMeta(rule_level="high"))
             note1, _ = mm.remember("First rule fired", domain="security_ops", metadata=template)
             note2, _ = mm.remember("Second rule fired", domain="security_ops", metadata=template)
@@ -468,8 +476,7 @@ class TestMemoryManager:
         """metadata= is incompatible with the multi-fact evolve pipeline."""
         from zettelforge.note_schema import DetectionMeta, Metadata
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
+        with _temporary_manager() as mm:
             with pytest.raises(ValueError, match="not supported with evolve=True"):
                 mm.remember(
                     "Some content",
@@ -479,8 +486,7 @@ class TestMemoryManager:
 
     def test_remember_with_evolve_false(self):
         """Test that evolve=False stores directly (default backward-compat path)."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
+        with _temporary_manager() as mm:
             note, status = mm.remember(
                 "APT28 targets government agencies",
                 domain="cti",
@@ -492,8 +498,7 @@ class TestMemoryManager:
 
     def test_remember_evolve_accepts_flag(self):
         """Test that remember() accepts evolve parameter without error."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
+        with _temporary_manager() as mm:
             # evolve=True triggers LLM pipeline, which may fail without LLM.
             # The key test is that the parameter is accepted and falls through
             # to direct store when extraction yields no facts.
@@ -507,8 +512,7 @@ class TestMemoryManager:
 
     def test_ingest_relationship(self):
         """Test direct KG edge ingestion for OpenCTI sync."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
+        with _temporary_manager() as mm:
             mm.ingest_relationship(
                 from_type="actor",
                 from_value="apt28",

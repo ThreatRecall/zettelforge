@@ -196,7 +196,12 @@ def test_ingest_rules_dir_skips_symlinks(tmp_path: Path, mm: MemoryManager) -> N
     victim = tmp_path.parent / "outside_victim.yar"
     victim.write_text((FIXTURES / "malware_hash.yar").read_text())
     link = tmp_path / "evil.yar"
-    link.symlink_to(victim)
+    try:
+        link.symlink_to(victim)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows account lacks permission to create a test symlink")
+        raise
 
     result = ingest_rules_dir(tmp_path, mm, tier="non_cccs")
     # Exactly one rule makes it in; the symlink is refused.
