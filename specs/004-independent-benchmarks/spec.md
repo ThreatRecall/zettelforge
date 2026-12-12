@@ -5,6 +5,10 @@ Baseline **ZettelForge Community v2.10.0**, commit
 [Spec 003](../003-cti-memory-integrity/spec.md). It evaluates the released
 code without tuning it. The operator authorized noncommercial research.
 
+[Run the suite](../../benchmarks/qualification/PROTOCOL.md) ·
+[Read the qualification decision](../../benchmarks/qualification/README.md) ·
+[Inspect aggregate evidence](../../benchmarks/qualification/results/inventory.json)
+
 ## Decision
 
 Can an analyst retrieve independent supporting sources, distinguish evidence

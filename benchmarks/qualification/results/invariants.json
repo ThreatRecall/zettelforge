@@ -1,0 +1,117 @@
+{
+  "checks": {
+    "actor_filters_expired": false,
+    "actor_lookup_hides_superseded": true,
+    "cti_domain_only": true,
+    "current_visible_all_paths": true,
+    "embedding_retry_after_recovery": true,
+    "empty_embedding_persisted_without_placeholder": true,
+    "explicit_supersession": true,
+    "external_retrieval_list_rejects_forgery": true,
+    "fallback_respects_marking": true,
+    "general_domain_only": true,
+    "history_includes_expired": true,
+    "idempotent_supersession": true,
+    "independent_source_preserved": true,
+    "invented_id_rejected": true,
+    "lexical_fallback": true,
+    "no_cross_domain_replacement": true,
+    "no_implicit_retarget": true,
+    "no_marking_downgrade_by_replacement": true,
+    "preserve_distinct_source_assertions": true,
+    "preserve_sources_on_id_collision": false,
+    "recall_filters_expired": true,
+    "reverse_link": true,
+    "source_refs_round_trip": true,
+    "superseded_hidden": true,
+    "superseded_history_available": true,
+    "synthesis_filters_expired": false,
+    "uncited_distinguished": true,
+    "unknown_ceiling_clear_only": true,
+    "unknown_label_hidden_at_strict": true,
+    "unknown_label_normalized_to_red": true,
+    "unknown_label_readable_at_red": true,
+    "valid_source_id": true
+  },
+  "citation_id_diagnostics": {
+    "contradiction_with_valid_id": "verified",
+    "self_reported_sources_with_forged_id": "verified"
+  },
+  "command": "python -m benchmarks.qualification.invariants --output benchmarks/qualification/results/invariants.json",
+  "config": {
+    "backend": "sqlite",
+    "baseline": "cce4044c401f87b063c0c51462ce54c51c8e9ac5",
+    "embedding": "nomic-ai/nomic-embed-text-v1.5-Q",
+    "embedding_provider": "fastembed",
+    "embedding_threads": 2,
+    "enrichment": false,
+    "fastembed": "0.9.1",
+    "generative_llm": false,
+    "lancedb": "0.42.1",
+    "llm": "mock",
+    "logical_cpus": 16,
+    "platform": "Windows",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "product": "2.10.0",
+    "python": "3.12.13",
+    "rerank_threads": null,
+    "reranker": null,
+    "sqlite": "3.50.4"
+  },
+  "failed_checks": [
+    "actor_filters_expired",
+    "preserve_sources_on_id_collision",
+    "synthesis_filters_expired"
+  ],
+  "forced_collision": {
+    "distinct_generated_ids": 1,
+    "input_sources": 2,
+    "limitation": "Deterministic fault injection only. No incidence rate is estimated.",
+    "method": "SQLiteBackend.write_note with blank IDs. Forced same timestamp and first four UUID digits, distinct full UUIDs.",
+    "sources_read_back": 1
+  },
+  "limitations": [
+    "Explicit caller ceilings, five mixed-sensitivity notes, shared actor and five distinct source assertions. No authenticated transport or tenant boundary is tested.",
+    "Retention checks require consistent exclusion of expired intelligence from current reads. They do not test deletion from storage.",
+    "An empty provider result simulates embedding loss. Citation status verifies IDs only. Contradiction and forged-list diagnostics use deliberately invalid responses."
+  ],
+  "markings_low_to_high": [
+    "CLEAR",
+    "GREEN",
+    "AMBER",
+    "AMBER+STRICT",
+    "RED"
+  ],
+  "matrix": {
+    "recall": {
+      "allowed": 15,
+      "denied": 10,
+      "disclosures": 0,
+      "misses": 0,
+      "unexpected": 0
+    },
+    "recall_actor": {
+      "allowed": 15,
+      "denied": 10,
+      "disclosures": 0,
+      "misses": 0,
+      "unexpected": 0
+    },
+    "synthesize_sources": {
+      "allowed": 15,
+      "denied": 10,
+      "disclosures": 0,
+      "misses": 0,
+      "unexpected": 0
+    },
+    "traverse_graph": {
+      "allowed": 15,
+      "denied": 10,
+      "disclosures": 0,
+      "misses": 0,
+      "unexpected": 0
+    }
+  },
+  "scope": "Controlled synthetic Python API regression cases",
+  "status": "measured"
+}
