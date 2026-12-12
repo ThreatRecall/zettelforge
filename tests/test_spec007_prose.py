@@ -1,0 +1,55 @@
+# ruff: noqa: S101
+"""A report's original characters remain the only evidence for a suggestion."""
+
+import pytest
+
+from zettelforge import extract_relationships
+
+
+@pytest.mark.parametrize(
+    ("line", "subject", "target"),
+    [
+        (
+            "**APT81** used [Cobalt Strike](https://example.org/notice) in June",
+            "apt81",
+            "cobalt-strike",
+        ),
+        ("Analysis of APT81's use of Cobalt Strike", "apt81", "cobalt-strike"),
+        ("### Background\nThe group named Frost Finch used SilverKey", "frost-finch", "silverkey"),
+        ("Ambervale used BrightPine to collect data", "ambervale", "brightpine"),
+        ("A vendor explained how APT81 used Cobalt Strike last year", "apt81", "cobalt-strike"),
+        (
+            "Variants of EmberMoth use the Stone137 hashing algorithm for verification",
+            "embermoth",
+            "stone137",
+        ),
+        ("The report explains how APT81 deployed RedPine to collect data", "apt81", "redpine"),
+    ],
+)
+def test_report_frame_and_evidence(line, subject, target):
+    source = "Résumé.  " + line + ". Subsequent paragraph."
+    (suggestion,) = extract_relationships(source)
+    assert (suggestion.from_value, suggestion.relationship, suggestion.to_value) == (
+        subject,
+        "USES",
+        target,
+    )
+    assert source[suggestion.start : suggestion.end] == line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "### Rejected\nAPT81 used SilverKey.",
+        "A vendor denied that APT81 used Cobalt Strike.",
+        "The authors disputed APT81's use of SilverKey.",
+        "**APT81** did [not](https://example.org/notice) use SilverKey.",
+        "~~APT81 used SilverKey~~.",
+        "An analysis of APT81 and APT82's use of Cobalt Strike.",
+        "Ambervale and GoldWren used BrightPine to collect data.",
+        "Two versions of AmberMoth and AmberPine use BlueFile.",
+        "An investigation of APT81 using Mimikatz.",
+    ],
+)
+def test_formatted_negation_and_ambiguous_attribution(line):
+    assert not extract_relationships(line)

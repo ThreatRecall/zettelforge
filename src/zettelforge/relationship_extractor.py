@@ -8,6 +8,7 @@ calls, cross-sentence joins, validity intervals or pronoun resolution.
 import re
 from dataclasses import dataclass
 
+from ._relation_context import nested_clause, plain_clause
 from .cti_vocabulary import alias_target, is_technique_name
 from .entity_indexer import _CLAUSE_BREAK, _UNCERTAIN, mention_type
 
@@ -38,15 +39,15 @@ _REJECT = re.compile(
     r"disprov\w*|den(?:y|ies|ial)|false|example\w*|hypothes\w*|simulat\w*|"
     r"test(?:ed|ing)?|claim\w*|doubt\w*|appear\w*|seem\w*|plan(?:s|ned)?|"
     r"attempt(?:s|ed)?|fail(?:s|ed)?|mistakenly|incorrectly|hypothetically|"
-    r"wrongly|untrue|refut\w*|retract\w*|debunk\w*|supposed\w*|believ\w*)\b|[?;|&/]",
+    r"dismiss\w*|contradict\w*|reject\w*|incorrect|wrongly|untrue|refut\w*|retract\w*|debunk\w*|supposed\w*|believ\w*)\b|[?;|&/]",
     re.I,
 )
 # Keep auxiliaries adjacent to their verb. In particular, "X was used ..."
 # must never fall through to the active rule if 'by Y' is absent.
 _PREDICATE = re.compile(
-    r" (?:also )?(?:(?P<aux>is|was|has been|had been|has|had|is being|was being) )?"
-    r"(?:(?P<observed>observed|seen|found|known)(?P<infinitive> to)? )?"
-    r"(?:(?:actively|also|currently|previously|recently|frequently|widely|primarily|first|initially|specifically) )?"
+    r" (?:(?:then|also|further|subsequently|later|still) )?(?:(?P<aux>is|was|has been|had been|has|had|is being|was being) )?"
+    r"(?:(?:also|recently|previously) )?(?:(?P<observed>observed|seen|found|known)(?P<infinitive> to)? )?"
+    r"(?:(?:actively|also|currently|previously|recently|frequently|widely|primarily|first|initially|specifically|consistently|regularly|successfully|extensively|often|commonly|mainly|repeatedly|notably) )?"
     r"(?:(?P<USES>use|uses|used|using|deploys|deployed|deploying|"
     r"utilizes|utilized|utilizing|employs|employed|employing|leverages|leveraged|leveraging)"
     r"|(?P<TARGETS>target|targets|targeted|targeting)"
@@ -56,26 +57,30 @@ _PREDICATE = re.compile(
 )
 _LEAD = re.compile(
     r"^(?:(?:in|during|since) (?:[a-z]+ )?(?:19|20)[0-9]{2},? |"
-    r"(?:recently|previously|meanwhile|additionally|more recently),? |"
+    r"(?:recently|previously|meanwhile|additionally|more recently|most recently|later|next|finally|furthermore|subsequently),? |"
     r"(?:we|researchers|analysts) (?:have )?(?:found|observed|confirmed|discovered) that )",
     re.I,
 )
 _OBSERVED = re.compile(r"^(?:we|researchers|analysts) (?:have )?(?:observed|saw|detected) ", re.I)
 _TRAILING = re.compile(
-    r" (?:to|for|during|against|since|(?<!known )as|in|on|via|through|with|from|at|which|that|by) "
-    r"|, (?:a|an|which|where|according to|including|specifically|primarily|similar|often) ",
+    r" (?:last|this|earlier this|late last|early last) (?:year|month|week)$|"
+    r" (?:to|for|during|against|since|(?<!known )as|in|on|via|through|with|from|at|which|that|by|across|within|using|while|before|after|including|when|among|throughout|alongside|over|during) "
+    r"|, (?:a|an|which|where|according to|including|specifically|primarily|similar|often|resulting|allowing|enabling|using|targeting|providing|making|giving) ",
     re.I,
 )
 # A type noun next to a name supplies evidence of its role without relying on
 # a static dictionary of groups, software or victims.
 _ROLES = {
-    "actor": "actor|group|gang|apt group|threat actor|threat group|hacking group|ransomware gang",
-    "tool": "malware|tool|backdoor|trojan|rat|ransomware|botnet|loader|implant|framework|utility|spyware|adware|downloader|surveillanceware|web shell|payload|dropper|rootkit|stealer|infostealer|wiper|worm|virus|uploader|dll|app",
+    "actor": "actor|group|gang|apt group|threat actor|threat group|attacker group|hacking group|ransomware gang|ransomware group|cybercrime group|hacker group|ransomware operator",
+    "tool": "malware|tool|backdoor|trojan|rat|ransomware|botnet|loader|implant|framework|utility|spyware|adware|downloader|surveillanceware|web shell|payload|dropper|rootkit|stealer|infostealer|wiper|worm|virus|uploader|dll|app|application|tunneler|tunneller|exploit kit|executable|software|malware family|red team tool|administration tool|remote access tool|script|program|client|module|plugin|bot",
     "campaign": "campaign|operation",
     "cve": "vulnerability|flaw",
 }
 _ROLE = "|".join(f"(?P<{kind}>{pattern})" for kind, pattern in _ROLES.items())
-_PREFIX = re.compile(rf"^(?:{_ROLE}) (?:(?:dubbed|named|called|known as|tracked as) )?", re.I)
+_PREFIX = re.compile(
+    rf"^(?:{_ROLE}) (?:(?:dubbed|named|called|known as|tracked as|referred to as|identified as) )?",
+    re.I,
+)
 _SUFFIX = re.compile(rf" (?:{_ROLE})$", re.I)
 _PROPER = re.compile(r"[A-Z][\w.-]{1,48}(?: [A-Z][\w.-]{0,48}){0,4}")
 _PRONOUN = re.compile(
@@ -112,7 +117,10 @@ _NAMED_ALIAS = re.compile(
 )
 
 _ORG = re.compile(r" (?:university|bank|agency|corp|inc|ltd|department|ministry|council)$", re.I)
-_ASSET = re.compile(r" (?:devices?|systems?|servers?|platforms?|networks?|machines?)$", re.I)
+_ASSET = re.compile(
+    r" (?:devices?|systems?|servers?|platforms?|networks?|machines?|appliances?|computers?|endpoints?|users?)$",
+    re.I,
+)
 _SECTOR = re.compile(
     r"(?:financial|defen[sc]e|government|banking|energy|healthcare|technology|"
     r"military|telecommunications|education|transportation|manufacturing) "
@@ -121,11 +129,49 @@ _SECTOR = re.compile(
 )
 _SOURCES = {"actor", "intrusion_set", "tool", "campaign", "entity"}
 _TARGETS = {
-    "USES": {"tool", "attack_pattern"},
+    "USES": {"tool", "attack_pattern", "mechanism"},
     "EXPLOITS": {"cve"},
     "TARGETS": {"location", "organization", "asset", "target"},
     "ATTRIBUTED_TO": {"actor", "intrusion_set"},
 }
+
+
+# Closed reporting frames and introductory phrases. Do not scan backwards
+# for the nearest name, which would attach a list or an unrelated subject.
+_INTRO = re.compile(
+    r"^(?:(?:in|during|after|as of|according to|following|throughout|since|"
+    r"earlier in|later in|on|to|over|as part of|based on) [^,:;]{1,150}, "
+    r"|(?:[\w -]{1,55}): )",
+    re.I,
+)
+_REPORTED = re.compile(
+    r"^(?:[\w.-]+ ){1,9}(?:says?|said|reports?|reported|shows?|showed|reveals?|"
+    r"revealed|confirms?|confirmed|found|discovered|noted|documented|indicates?|"
+    r"observed|identified|detected|spotted|saw|determined|demonstrated)"
+    r" (?P<that>that )?(?P<subject>.+)$",
+    re.I,
+)
+_ASIDE = re.compile(
+    r"^([^,()]{2,86}?)(?:, (?:an? |the |based in |active since |first seen )[^,]{1,118},"
+    r"| \((?:an? |the |based in |active since |first seen )[^()]{1,118}\))$",
+    re.I,
+)
+_MODIFIERS = re.compile(
+    r"^(?:(?:(?-i:new)|known|custom(?:-built)?|malicious|legitimate|popular|"
+    r"open-source|publicly available|commercial|sophisticated|previously unseen|"
+    r"modified|newly discovered|widely used|advanced persistent threat \(APT\)) ){1,3}",
+    re.I,
+)
+_CVE_DESCRIPTION = re.compile(
+    r"^(?:an? |the )?(?:[\w-]+ ){0,9}(?:vulnerability|bug|flaw|issue) "
+    r"(?:(?:tracked as|identified as|known as|assigned|in [\w. -]{1,54}) )?"
+    r"(?:\((CVE-\d{4}-\d{4,})\)|(CVE-\d{4}-\d{4,}))(?=[ ,.\)]|$)",
+    re.I,
+)
+_ACTION = re.compile(
+    r",? and (?:then )?(?=(?:also )?(?:uses|used|deploys|deployed|leveraged|leverages|targets|targeted|exploits|exploited) )",
+    re.I,
+)
 
 
 def _named(value: str) -> bool:
@@ -140,6 +186,11 @@ def _definition(text: str) -> tuple[str, str] | None:
     if not match:
         return None
     name = re.sub(r"^the ", "", match["name"], flags=re.I)
+    # Some scraped reports repeat a section title immediately before the subject.
+    halves = name.split()
+    mid = len(halves) // 2
+    if mid and halves[:mid] == halves[mid:]:
+        name = " ".join(halves[:mid])
     description = (match["definition"] or match["apposition"]).rstrip(",")
     description = re.sub(r",? (?:that|which)$", "", description, flags=re.I)
     description = re.sub(
@@ -165,8 +216,19 @@ def _definition(text: str) -> tuple[str, str] | None:
 
 def _classify(value: str, relation: str, *, source: bool) -> tuple[str, str] | None:
     value = re.sub(r"^(?:the|a|an) ", "", value, flags=re.I)
+    value = _MODIFIERS.sub("", value)
+    if value and value[0] in "'\"\u2018\u201c" and value[-1] in "'\"\u2019\u201d":
+        value = value[1:-1].strip()
     if not value or len(value) > 128:
         return None
+    if source:
+        aside = _ASIDE.fullmatch(value)
+        if (
+            aside
+            and mention_type(_PREFIX.sub("", aside[1]))
+            and not _LIST.search(value[value.index(aside[1]) + len(aside[1]) + 2 :])
+        ):
+            value = aside[1]
     alias = _NAMED_ALIAS.match(value)
     if alias:
         # Parentheses alone cannot establish alias identity.
@@ -190,13 +252,18 @@ def _classify(value: str, relation: str, *, source: bool) -> tuple[str, str] | N
         else:
             return None
 
+    if not bucket and source and _EXECUTABLE.fullmatch(value):
+        bucket = "tool"
     if not bucket and source and _named(value) and _DISTINCTIVE.search(value):
         bucket = "entity"
     if not bucket and not source:
         if relation == "USES":
             if is_technique_name(value):
                 bucket = "attack_pattern"
-            elif _EXECUTABLE.fullmatch(value) or (_named(value) and _DISTINCTIVE.search(value)):
+            elif _EXECUTABLE.fullmatch(value) or (
+                _named(value)
+                and (_DISTINCTIVE.search(value) or value.endswith((" API", " SDK", " CLI", " IDE")))
+            ):
                 bucket = "tool"
         elif relation == "TARGETS":
             if _SECTOR.fullmatch(value):
@@ -212,6 +279,21 @@ def _classify(value: str, relation: str, *, source: bool) -> tuple[str, str] | N
 
 def _objects(text: str, relation: str) -> list[tuple[str, str]]:
     """Allow only complete, role-compatible enumerations under a single predicate."""
+    if relation == "EXPLOITS":
+        described = _CVE_DESCRIPTION.match(text)
+        if described and not _LIST.search(
+            text[: described.start(1) if described[1] else described.start(2)]
+        ):
+            text = (described[1] or described[2]) + text[described.end() :]
+    if relation == "USES":
+        if described_object := _described_object(text):
+            return [described_object]
+        text = re.sub(
+            r"^(?:a |the )?(?:range of |multiple |several )?(?:custom |legitimate |popular |open-source )?(?:tools?|malware families|utilities|backdoors|payloads|tools and techniques),? (?:including|such as|namely) ",
+            "",
+            text,
+            flags=re.I,
+        )
     where = _LOCATIVE.fullmatch(text) if relation == "TARGETS" else None
     text = _TRAILING.split(where[1] if where else text, 1)[0]
     items = _LIST.split(text)
@@ -232,21 +314,20 @@ def _objects(text: str, relation: str) -> list[tuple[str, str]]:
     return result
 
 
-def _parse(sentence: str, start: int, end: int) -> list[RelationshipCandidate]:
-    text = " ".join(sentence.split())
+def _clause(text: str, start: int, end: int) -> list[RelationshipCandidate]:
     verb = _PREDICATE.search(text)
     if not verb or not verb.lastgroup:
         return []
-    # Distinguish the month from modal "may" only when tied to a year.
-    if _UNCERTAIN.search(re.sub(r"\bMay (?:19|20)\d\d\b", "", text)) or _REJECT.search(text):
-        return []
-
     relation = verb.lastgroup
     left = _LEAD.sub("", text[: verb.start()])
     right = text[verb.end() :]
     auxiliary = (verb["aux"] or "").lower()
     be = auxiliary in {"is", "was", "has been", "had been", "is being", "was being"}
     form = verb[relation].lower()
+    variants = _VARIANTS.fullmatch(left)
+    if variants and form in {"use", "target", "exploit"} and not auxiliary and not verb["observed"]:
+        left = variants[1]
+        form += "s"
     description = _definition(left)
     reverse = False
     if relation == "ATTRIBUTED_TO":
@@ -295,12 +376,6 @@ def _parse(sentence: str, start: int, end: int) -> list[RelationshipCandidate]:
         objects = _objects(right, relation)
     if not src or src[0] not in _SOURCES:
         return []
-    if (
-        src[0] == "entity"
-        and not reverse
-        and not any(mention_type(value.replace("-", " ")) for _, value in objects)
-    ):
-        return []
     if relation == "ATTRIBUTED_TO" and src[0] not in {"campaign", "tool"}:
         return []
     return [
@@ -308,6 +383,162 @@ def _parse(sentence: str, start: int, end: int) -> list[RelationshipCandidate]:
         for dst in objects
         if src[1] != dst[1]
     ]
+
+
+# Distinct names immediately adjacent to a finite verb can be recoverable
+# even when an introductory phrase or a descriptive tail is unfamiliar.
+# Never choose between multiple subjects or strip an unknown suffix from
+# a name. A generic entity is deliberately not promoted to an actor.
+_NAME = r"[A-Z][\w.-]{1,47}(?: [A-Z][\w.-]{0,47}){0,3}"
+_LEFT_NAME = re.compile(
+    rf"(?:^|, |: |\bthat |\bwhen |\bwhere |\bhow |\bwhile )(?:[Tt]he )?({_NAME})$"
+)
+_RIGHT_NAME = re.compile(
+    rf"^(?:the |a |an )?({_NAME})(?=$|, | \(| (?:to|for|in|on|with|as|from|via|through|during|at|by|against|using|before|which|since|after|while|malware|ransomware|backdoor|utility|tool|trojan|campaign|vulnerability|exploit|servers?|devices?|users?|systems?|files?|scripts?)\b)"
+)
+_GENERIC_NAME = re.compile(
+    r"\b(?:administrators?|attack|security|software|systems?|threat|malware|campaign|data|file|"
+    r"shell|trojan|backdoor|server|ransomware|payloads?|commands?|script|application|methods?|"
+    r"exploit|vulnerability|hackers?|criminals?|tools?|techniques?|january|february|march|april|"
+    r"june|july|august|september|october|november|december|figure|table|section|analysis|"
+    r"our|for|the|new|how|why|where|when|then|according|also|more|other|unknown|first)\b",
+    re.I,
+)
+
+
+_VARIANTS = re.compile(
+    r"^(?:(?:the|both|all) )?(?:(?:known|recent|latest|newer|older|earlier|new|observed|"
+    r"analyzed|analysed|two|three|four|different|multiple|several) ){0,3}"
+    r"(?:variants|versions|samples|builds|iterations) of (.+)$",
+    re.I,
+)
+_MECHANISM = re.compile(
+    rf"^(?:the |an? )?(?P<name>{_NAME}) "
+    r"(?:(?:hashing|encryption|compression|encoding|authentication|network|communication) )?"
+    r"(?:algorithms?|ciphers?|protocols?|functions?|APIs?|libraries|library|classes|class|"
+    r"interfaces?|methods?|routines?|formats?|mechanisms?|encoding|encryption|hashing)\b"
+)
+_SOFTWARE_DESCRIPTION = re.compile(
+    rf"^(?:the |an? )?({_NAME}), (?:an?|the) (?:[\w-]+ ){{0,5}}"
+    r"(?:utility|tool|program|implant|backdoor|ransomware|malware|trojan|loader|framework)\b"
+)
+
+
+def _described_object(text: str) -> tuple[str, str] | None:
+    """A typed noun following the name disambiguates an otherwise unknown object."""
+    for pattern, role in ((_MECHANISM, "mechanism"), (_SOFTWARE_DESCRIPTION, "tool")):
+        match = pattern.match(text)
+        if match and _named(match[1]) and not _GENERIC_NAME.search(match[1]):
+            value = match[1]
+            if mention_type(value) in {None, "tool", "attack_pattern"}:
+                return role, value.lower().replace(" ", "-")
+    return None
+
+
+def _named_pair(text: str, start: int, end: int) -> list[RelationshipCandidate]:
+    """Require a single explicit action and directly adjacent named participants."""
+    verb = _PREDICATE.search(text)
+    if (
+        not verb
+        or not verb.lastgroup
+        or verb["observed"]
+        or _PREDICATE.search(text, verb.end() - 1)
+    ):
+        return []
+    relation = verb.lastgroup
+    form = verb[relation].lower()
+    if not (form.endswith("ed") or form.endswith("s")) or relation == "ATTRIBUTED_TO":
+        return []
+    left, right = text[: verb.start()], text[verb.end() :]
+    passive = (verb["aux"] or "").lower() in {
+        "is",
+        "was",
+        "has been",
+        "had been",
+        "is being",
+        "was being",
+    }
+    if passive:
+        if not form.endswith("ed") or not right.lower().startswith("by "):
+            return []
+        right = right[3:]
+    if re.search(
+        r"\b(?:and|with|including|both|alongside|another|other|all|multiple)\b", left, re.I
+    ):
+        return []
+    first = _LEFT_NAME.search(left)
+    second = _RIGHT_NAME.match(right)
+    if not first or not second:
+        return []
+    if first.start() > 0 and left[first.start()] == "," and not _INTRO.match(left + ", "):
+        return []
+    if _LIST.match(right[second.end() :]) or (passive and _LIST.search(right)):
+        return []
+    a, b = (second[1], first[1]) if passive else (first[1], second[1])
+    if a.casefold() == b.casefold() or not _named(a) or not _named(b):
+        return []
+    src = _classify(a, relation, source=True)
+    dst = _classify(b, relation, source=False)
+    if not src and not _GENERIC_NAME.search(a) and len(a) > 3:
+        src = "entity", a.lower().replace(" ", "-")
+    if not dst and relation == "USES" and not _GENERIC_NAME.search(b) and len(b) > 3:
+        dst = "tool", b.lower().replace(" ", "-")
+    if not src or not dst or src[0] not in _SOURCES or dst[0] not in _TARGETS[relation]:
+        return []
+    if src[0] == "entity" and not (
+        _DISTINCTIVE.search(a) or _DISTINCTIVE.search(b) or mention_type(b)
+    ):
+        return []
+    return [RelationshipCandidate(*src, relation, *dst, start, end)]
+
+
+def _parse(sentence: str, start: int, end: int) -> list[RelationshipCandidate]:
+    """Keep qualifiers and evidence at sentence scope even when parsing a subclause."""
+    text = " ".join(sentence.split())
+    if not _PREDICATE.search(text) and not ("'s " in text or "\u2019s " in text):
+        return []
+    # Distinguish the month from modal "may" only when tied to a year.
+    if _UNCERTAIN.search(re.sub(r"\bMay (?:19|20)\d\d\b", "", text)) or _REJECT.search(text):
+        return []
+    # Remove a Markdown heading only after checking the full evidence for qualifiers.
+    body = re.sub(r"^#{1,6} [^\n]{1,120}\r?\n", "", sentence)
+    text = _LEAD.sub("", _INTRO.sub("", " ".join(body.split())))
+    report = _REPORTED.match(text)
+    if report and (report["that"] or not _PREDICATE.search(text[: report.start("subject")])):
+        subject = report["subject"]
+        action = _PREDICATE.search(subject)
+        if action and action.lastgroup:
+            form = action[action.lastgroup].lower()
+            if form.endswith("ing") and not action["aux"]:
+                subject = "We observed " + subject
+            elif form in {"use", "exploit", "target"} and not action["aux"]:
+                subject = (
+                    subject[: action.start()]
+                    + " was observed to "
+                    + subject[action.end() - len(form) - 1 :]
+                )
+            text = subject
+    actions = _ACTION.split(text, maxsplit=1)
+    first = _clause(actions[0], start, end)
+    if not first and len(actions) == 1:
+        complement = nested_clause(text, _PREDICATE.search(text))
+        if complement and (result := _clause(complement, start, end)):
+            return result
+        return _named_pair(text, start, end)
+    if not first or len(actions) == 1:
+        return first
+    # Share only a direct active subject, never a passive object or a relative
+    # clause. If the second action has no complete object, keep the first claim.
+    verb = _PREDICATE.search(actions[0])
+    if (
+        verb
+        and verb["aux"] in (None, "has", "had")
+        and not verb["observed"]
+        and " by " not in actions[0].lower()
+    ):
+        second = _clause(actions[0][: verb.start()] + " " + actions[1], start, end)
+        first.extend(second)
+    return first
 
 
 def extract_relationships(text: str) -> list[RelationshipCandidate]:
@@ -331,7 +562,7 @@ def extract_relationships(text: str) -> list[RelationshipCandidate]:
             continue
         sentence = raw.strip()
         offset = end - len(raw.lstrip())
-        for candidate in _parse(sentence, offset, offset + len(sentence)):
+        for candidate in _parse(plain_clause(sentence), offset, offset + len(sentence)):
             key = (
                 candidate.from_type,
                 candidate.from_value,

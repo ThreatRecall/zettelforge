@@ -134,7 +134,7 @@ def test_direction_and_sentence_evidence(sentence, expected):
         "It targeted Paris, allegedly.",
         "APT28 was known using Cobalt Strike.",
         "APT28 used to target Paris.",
-        "APT28 had targeted Paris and used Cobalt Strike.",
+        "APT28 and APT29 had targeted Paris and used Cobalt Strike.",
         "APT28 used a CVE exploited by APT29.",
         "APT28 used a tool called Another Item, a claim since denied.",
     ],
@@ -249,3 +249,73 @@ def test_coordinated_objects_require_single_agent(statement, kind, labels):
 )
 def test_ambiguous_names_lists_and_platform_descriptions(text):
     assert not extract_relationships(text)
+
+
+@pytest.mark.parametrize(
+    ("statement", "subject", "actions"),
+    [
+        (
+            "After reviewing the report, analysts confirmed that APT81 deployed AmberMist for delivery",
+            "apt81",
+            [("USES", "ambermist")],
+        ),
+        (
+            "According to a recent report, APT81 used open-source tools such as Mimikatz and Cobalt Strike",
+            "apt81",
+            [("USES", "mimikatz"), ("USES", "cobalt-strike")],
+        ),
+        (
+            "The report: APT81 exploited a critical vulnerability in MyApp (CVE-2024-9999)",
+            "apt81",
+            [("EXPLOITS", "cve-2024-9999")],
+        ),
+        (
+            "APT81 exploited the critical vulnerability tracked as CVE-2024-1111 to gain access",
+            "apt81",
+            [("EXPLOITS", "cve-2024-1111")],
+        ),
+        (
+            "In March 2023, Green Labs identified BlueMoth targeting Paris using a new approach",
+            "bluemoth",
+            [("TARGETS", "paris")],
+        ),
+        ("Researchers observed APT28 use Mimikatz", "apt28", [("USES", "mimikatz")]),
+        (
+            "APT28 had targeted Paris and used Cobalt Strike",
+            "apt28",
+            [("TARGETS", "paris"), ("USES", "cobalt-strike")],
+        ),
+        (
+            "The threat actor APT28 (active since 2016) leveraged a custom tool named AmberSky",
+            "apt28",
+            [("USES", "ambersky")],
+        ),
+        (
+            "BlueMoth was also observed leveraging a new tunneler named AmberSky",
+            "bluemoth",
+            [("USES", "ambersky")],
+        ),
+    ],
+)
+def test_reports_keep_authoritative_quote_and_direct_subject(statement, subject, actions):
+    text = "Note. " + statement + "."
+    assert [
+        (t.from_value, t.relationship, t.to_value, text[t.start : t.end])
+        for t in extract_relationships(text)
+    ] == [(subject, rel, obj, statement) for rel, obj in actions]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "After reviewing the report, analysts denied that APT81 deployed AmberMist.",
+        "According to the note, APT81 and APT82 used Cobalt Strike.",
+        "The false report: APT81 exploited a vulnerability in MyApp (CVE-2024-9999).",
+        "The report: APT81 exploited a vulnerability in MyApp (CVE-2024-9999) or a different bug.",
+        "The threat actor APT28 (active with APT29) leveraged a custom tool named AmberSky.",
+        "Researchers observed APT81 and APT82 targeting Paris.",
+        "The report: APT81 used a tool later identified as unrelated, a claim since disputed.",
+    ],
+)
+def test_report_context_cannot_remove_qualifications(statement):
+    assert not extract_relationships(statement)
