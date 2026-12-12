@@ -1353,12 +1353,13 @@ class MemoryManager:
             current = []
             with self.store.write_transaction():
                 for candidate in results:
+                    due = cfg.spacing.enabled and should_reinforce(candidate, mod_spacing)
                     note = self.store.get_note_by_id(candidate.id)
                     if not note or not eligible(note) or not _is_tier_eligible(note):
                         continue
                     current.append(note)
                     if (
-                        cfg.spacing.enabled
+                        due
                         and not note.is_expired()
                         and not note.links.superseded_by
                         and should_reinforce(note, mod_spacing)

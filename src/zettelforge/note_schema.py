@@ -122,7 +122,7 @@ class Metadata(BaseModel):
 class MemoryNote(BaseModel):
     """Complete memory note schema"""
 
-    id: str  # note_YYYYMMDD_HHMMSS_xxxx
+    id: str  # note_YYYYMMDD_HHMMSS_<uuid hex> or legacy ID
     version: int = 1
     created_at: str  # ISO 8601 timestamp
     updated_at: str  # ISO 8601 timestamp
