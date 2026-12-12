@@ -10,6 +10,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from ._relation_context import nested_clause, plain_clause
+from ._report_clauses import action_lists
+from ._report_clauses import procedure as parse_procedure
 from .cti_vocabulary import alias_target, is_technique_name
 from .entity_indexer import _CLAUSE_BREAK, _UNCERTAIN, mention_type
 
@@ -616,6 +618,20 @@ def _table_rows(text: str) -> Iterator[RelationshipCandidate]:
             start + len(line),
             "technique_capability" if capability else "technique_procedure",
         )
+        # A procedure may separately name an object. Require an affirmative,
+        # self-contained statement by the same subject. Quote the entire row.
+        if not capability and not re.search(r"[.!?]\s", procedure):
+            for item in _statements(procedure.rstrip("."), start, start + len(line)):
+                if (item.from_type, item.from_value) == subject:
+                    yield item
+
+
+def _statements(sentence: str, start: int, end: int) -> Iterator[RelationshipCandidate]:
+    direct = _parse(sentence, start, end)
+    if direct:
+        yield from direct
+    elif item := parse_procedure(sentence, start, end):
+        yield item
 
 
 def _prose(text: str) -> Iterator[RelationshipCandidate]:
@@ -632,7 +648,7 @@ def _prose(text: str) -> Iterator[RelationshipCandidate]:
             continue
         sentence = raw.strip()
         offset = end - len(raw.lstrip())
-        yield from _parse(plain_clause(sentence), offset, offset + len(sentence))
+        yield from _statements(plain_clause(sentence), offset, offset + len(sentence))
 
 
 def extract_relationships(text: str) -> list[RelationshipCandidate]:
@@ -644,7 +660,7 @@ def extract_relationships(text: str) -> list[RelationshipCandidate]:
     """
     output = []
     seen = set()
-    for stream in (_table_rows(text), _prose(text)):
+    for stream in (_table_rows(text), _prose(text), action_lists(text)):
         for candidate in stream:
             key = (
                 candidate.from_type,
