@@ -1317,12 +1317,19 @@ class MemoryManager:
             exact = _technique_pattern(query)
             literal_ids = {n.id for n in results if exact.search(n.content.raw)}
             results.sort(key=lambda n: n.id not in literal_ids)
-        results = _distinct_passages(results)[:k]
+        # A small requested result count must not reduce the reranker to
+        # a single document. Keep the bounded head plus any requested tail.
+        retrieval_cfg = get_config().retrieval
+        pool_size = (
+            max(k, retrieval_cfg.rerank_max_candidates)
+            if retrieval_cfg.rerank_enabled and k > 0
+            else k
+        )
+        results = _distinct_passages(results)[:pool_size]
 
         # ── Cross-encoder reranking (policy-bounded) ────────────────────────
         # The reranker is the dominant read-path cost. Only the head of the
         # blended ranking is reranked; the tail keeps its blended order.
-        retrieval_cfg = get_config().retrieval
         if retrieval_cfg.rerank_enabled and len(results) > 1:
             try:
                 reranker = _get_reranker()
@@ -1349,6 +1356,9 @@ class MemoryManager:
 
         if literal_ids:
             results.sort(key=lambda n: n.id not in literal_ids)
+        if len(results) > k:
+            # Reordering can promote several chunks from the same report.
+            results = _distinct_passages(results)[:k]
 
         # Batch access writes. A result may have changed during ranking, so
         # never persist its stale content, markings or supersession links.

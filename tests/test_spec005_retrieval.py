@@ -240,3 +240,26 @@ def test_batch_upserts_and_retries_each_committed_id(manager, monkeypatch):
 def test_sparse_divergence_matches_individual_reference_scores(texts):
     expected = [_lexical_jsd(text, texts[:i] + texts[i + 1 :], 2) for i, text in enumerate(texts)]
     assert _leave_one_out_jsd(texts, 2) == pytest.approx(expected, abs=1e-12)
+
+
+def test_single_result_reranks_eligible_head_before_truncation(manager, monkeypatch):
+    notes = [
+        manager.remember(f"Calendar {word}", source_ref=word)[0]
+        for word in ("morning", "evening", "midday")
+    ]
+    monkeypatch.setattr(manager.retriever, "retrieve", Mock(return_value=[]))
+    monkeypatch.setattr(
+        manager.store,
+        "search_lexical",
+        Mock(return_value=[(n, 3 - i) for i, n in enumerate(notes)]),
+    )
+    cfg = config.get_config().retrieval
+    cfg.rerank_enabled = True
+    cfg.rerank_max_candidates = 2
+    model = Mock()
+    model.rerank.return_value = [0.1, 0.9]
+    monkeypatch.setattr("zettelforge.memory_manager._get_reranker", lambda: model)
+    results = manager.recall("calendar", k=1)
+    model.rerank.assert_called_once_with("calendar", ["Calendar morning", "Calendar evening"])
+    assert [n.id for n in results] == [notes[1].id]
+    assert [manager.store.get_note_by_id(n.id).metadata.access_count for n in notes] == [0, 1, 0]
