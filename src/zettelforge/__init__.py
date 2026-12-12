@@ -52,6 +52,7 @@ from zettelforge.ontology import (
     get_ontology_store,
     get_ontology_validator,
 )
+from zettelforge.relationship_extractor import RelationshipCandidate, extract_relationships
 from zettelforge.synthesis_generator import SynthesisGenerator, get_synthesis_generator
 from zettelforge.synthesis_validator import SynthesisValidator, get_synthesis_validator
 from zettelforge.vector_retriever import VectorRetriever
@@ -62,7 +63,7 @@ from zettelforge.vector_retriever import VectorRetriever
 # importable for advanced use but are not part of the advertised public API
 # and are therefore excluded from __all__ below.
 
-__version__ = "2.12.0"
+__version__ = "2.13.0"
 __all__ = [
     # Ontology reference tables (TypedEntityStore / OntologyValidator are
     # importable from zettelforge.ontology but are not part of the public API
@@ -92,6 +93,7 @@ __all__ = [
     # Note Constructor
     "NoteConstructor",
     "QueryIntent",
+    "RelationshipCandidate",
     "Scope",
     "ScoredResult",
     "SourceStatus",
@@ -100,6 +102,7 @@ __all__ = [
     "UpdateOperation",
     "VectorRetriever",
     "edition_name",
+    "extract_relationships",
     "get_edition",
     "get_intent_classifier",
     "get_knowledge_graph",

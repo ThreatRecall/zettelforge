@@ -160,6 +160,9 @@ class GraphRetriever:
                 continue
 
             for edge in self.kg.get_outgoing_edges(current_id):
+                # Unreviewed suggestions are for direct inspection only.
+                if edge.get("edge_type") == "candidate":
+                    continue
                 edge_props = edge.get("properties") or {}
                 if not include_expired_edges and not is_edge_temporally_valid(
                     edge_props, at_time=at_time

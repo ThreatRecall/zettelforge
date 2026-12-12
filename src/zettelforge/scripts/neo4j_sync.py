@@ -89,6 +89,10 @@ def read_source_graph(backend: SQLiteBackend) -> dict[str, Any]:
 
     deduped: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
     for e in raw_edges:
+        # This projection loses per-note evidence and cannot distinguish
+        # an unreviewed suggestion from an assertion with the same endpoints.
+        if e["edge_type"] == "candidate":
+            continue
         key = (e["from_type"], e["from_value"], e["to_type"], e["to_value"], e["relationship"])
         # Last writer wins, mirroring the backend's MERGE-on-identity semantics.
         deduped[key] = e
