@@ -73,7 +73,7 @@ def calendar_mentions(text: str) -> Iterator[str]:
                 date.fromisoformat(match["iso"])
             else:
                 month = (match["month"] or match["m"]).rstrip(".").lower()
-                day = re.sub(r"\D+$", "", match["day"] or match["d"] or "1")
+                day = "".join(c for c in (match["day"] or match["d"] or "1") if c.isdecimal())
                 date(int(match["year"] or match["y"]), _MONTH_NUMBERS[month], int(day))
         except (ValueError, KeyError):
             continue

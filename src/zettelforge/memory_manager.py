@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 import weakref
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -96,7 +97,12 @@ def _has_valid_memory_defense_vector(note: Any) -> bool:
         return False
 
 
-def _search_terms(search, query: str, title: str | None, **filters):
+def _search_terms(
+    search: Callable[..., list[tuple[MemoryNote, float]]],
+    query: str,
+    title: str | None,
+    **filters: object,
+) -> list[tuple[MemoryNote, float]]:
     """Reserve exact ID candidates independently of the much larger title pool."""
     matches = search(query, **filters)
     if not title:

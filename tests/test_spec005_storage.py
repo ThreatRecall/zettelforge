@@ -185,11 +185,14 @@ def test_distinct_claims_corrections_and_unqualified_edges_survive_replay(store,
         attrs = {"note_id": "one", "valid_from": "2023-03-04", "edge_type": "asserted"}
         first = write(*CLAIM, properties=attrs)
         assert attrs["edge_type"] == "asserted"
-        assert write(*CLAIM, properties=attrs) == first
+        replay = write(*CLAIM, properties=attrs)
+        assert replay == first
         other = write(*CLAIM, properties={**attrs, "note_id": "two", "valid_from": "2024-03-04"})
-        assert write(*CLAIM, properties={"note_id": "one", "valid_until": "2024-03-03"}) == first
+        correction = write(*CLAIM, properties={"note_id": "one", "valid_until": "2024-03-03"})
+        assert correction == first
         plain = write(*CLAIM)
-        assert write(*CLAIM) == plain
+        repeated = write(*CLAIM)
+        assert repeated == plain
         assert len({plain, other, first}) == 3
     store.close()
     store.initialize()
@@ -222,7 +225,8 @@ def test_recover_old_jsonl_shared_id_and_later_correction(tmp_path):
         "one": "2021-01-01",
         "two": "2023-01-01",
     }
-    assert replayed.add_edge(*CLAIM, properties={"note_id": "two"}) == restored_id
+    restored = replayed.add_edge(*CLAIM, properties={"note_id": "two"})
+    assert restored == restored_id
 
 
 def test_graph_filters_sources_and_still_checks_markings_for_history(store, tmp_path):
