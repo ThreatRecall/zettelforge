@@ -28,7 +28,7 @@ The [MCP probe](https://github.com/ThreatRecall/zettelforge/blob/master/benchmar
 exercised discovery, replay, corrections, history, traversal, precedents and
 denials, including revocation while the process remained open. For 100 warmed
 local calls with a small synthetic journal, median historical replay took
-2.07 ms and p95 was 5.66 ms. Host authentication and performance on a large
+1.914 ms and p95 was 4.155 ms. Host authentication and performance on a large
 deployment require separate checks. [Try the reader](../how-to/review-decisions-over-mcp.md).
 
 The [ATT&CK probe](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.13/attack-relations-2.13.json)
@@ -48,6 +48,17 @@ judged pair. Precision is unknown. The test split was evaluated repeatedly
 during development, so a fresh blinded evaluation is still necessary.
 The separate ATT&CK result cannot satisfy the AZERG requirement.
 [Review an extracted relationship](../how-to/review-relationships.md).
+
+### Rerun against v2.12.0
+
+The [paired measurements](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.13/deltas.json)
+cover 14 shared workloads. Both versions passed 32 controls and 100 access
+decisions. All compared retrieval quality scores were unchanged. Across
+306 CyberThreat-Eval technique ID queries, reranked Recall@10 stayed at
+18.87% for whole reports and 20.80% for 1,000-character chunks. Ingestion
+of 1,509 notes took 1,224.3 s and 1,008.0 s respectively. Concurrent work
+limits timing comparisons. CTI-Rationale and blinded analyst judgments
+remain unverified. [Reproduce the suite](../how-to/reproduce-benchmarks.md).
 
 ## Decision memory in v2.12.0 source
 

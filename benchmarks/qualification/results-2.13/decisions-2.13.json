@@ -24,8 +24,8 @@
     },
     "historical_replay": {
       "calls": 100,
-      "p50_ms": 0.966,
-      "p95_ms": 1.183
+      "p50_ms": 1.03,
+      "p95_ms": 1.205
     },
     "revision_grid": {
       "cutoffs": 49,
@@ -55,7 +55,7 @@
     "platform": "Windows",
     "product": "2.13.0",
     "python": "3.12.13",
-    "source_sha256": "fbf3e55a7b86003b0b914c1232ac1a0e252c8c34625482f3dcef9d009bd7feec",
+    "source_sha256": "c6eb5112f2a3ae90ed61de46999cf78341cd9b22878e243aba034e831d983cd0",
     "sqlite": "3.50.4"
   },
   "scope": "Synthetic Monday exception, Wednesday decision and Friday correction effective Tuesday. No analyst judgments. Timing covers warmed historical replay of one case. Source age uses a simulated clock."

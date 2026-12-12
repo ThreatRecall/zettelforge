@@ -277,6 +277,10 @@ mapped relationships. All 25 new suggestions had valid evidence spans and
 fell outside the judged pairs. Neither version hit any of 73 explicit
 negatives. The split was evaluated repeatedly during development.
 
+The 14 common workloads showed no change in retrieval quality. Both versions
+passed the 32 controls and 100 access decisions. CTI-Rationale and blinded
+analyst judgments remain unverified.
+
 [Spec 006](specs/006-decision-memory/spec.md) tests late corrections, competing
 writers, stale feeds, restricted evidence and policy-scoped precedent search.
 The [v2.12.0 comparison](benchmarks/qualification/results-2.12/README.md)

@@ -21,7 +21,7 @@
     "python": "3.12.13",
     "rerank_threads": null,
     "reranker": null,
-    "source_sha256": "fbf3e55a7b86003b0b914c1232ac1a0e252c8c34625482f3dcef9d009bd7feec",
+    "source_sha256": "c6eb5112f2a3ae90ed61de46999cf78341cd9b22878e243aba034e831d983cd0",
     "sqlite": "3.50.4"
   },
   "entity_annotations": 1347,

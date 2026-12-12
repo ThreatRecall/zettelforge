@@ -5,7 +5,8 @@ extraction improved on ATT&CK descriptions and missed the AZERG requirement.**
 Production qualification remains open. Keep candidate edges subject to review.
 
 [Spec 007](../../../specs/007-decision-mcp-relations/spec.md) ·
-[Fresh baseline](baseline/inventory.json) · [Protocol](../PROTOCOL.md) ·
+[Candidate inventory](inventory.json) · [Fresh baseline](baseline/inventory.json) ·
+[All deltas](deltas.json) · [Protocol](../PROTOCOL.md) ·
 [Earlier comparison](../results-2.12/README.md)
 
 ## Can a reviewer inspect a case without ordinary note access?
@@ -16,8 +17,8 @@ Production qualification remains open. Keep candidate edges subject to review.
 | [Python journal](decisions-2.13.json) | [20/20](baseline/decisions-2.12.json) | 20/20 |
 | Effective and knowledge time pairs | 49/49 exact | 49/49 exact |
 | Future revisions returned | 0 | 0 |
-| Python replay p50 / p95 | 0.957 / 1.050 ms | 0.966 / 1.183 ms |
-| MCP replay p50 / p95 | Unavailable | 2.065 / 5.659 ms |
+| Python replay p50 / p95 | 0.957 / 1.050 ms | 1.030 / 1.205 ms |
+| MCP replay p50 / p95 | Unavailable | 1.914 / 4.155 ms |
 
 The [stdio scenario](../decision_mcp.py) uses four synthetic cases. It
 checks tool discovery, current policy, a correction, a pinned historical
@@ -59,7 +60,8 @@ through candidates. Two more predictions were unjudged. The data has only
 positive reference links, so precision cannot be estimated. The product
 shares ATT&CK vocabulary and sources may overlap development material.
 This probe was added after inspecting AZERG coverage. Its first candidate
-run used the completed extraction rules.
+run used the initial procedure and list rules. Corrections for rejected claims,
+passive observations and fenced examples during review left the score unchanged.
 
 ### AZERG end-to-end requirement
 
@@ -89,6 +91,7 @@ confirmation. Earlier aggregate observations are retained separately.
 | [Formatted prose](development/formatted.json) | 3 | 0 |
 | [Technique tables](development/tables.json) | 22 | 0 |
 | [Procedure arguments and lists](development/procedures.json) | 25 | 0 |
+| [Before parser review](development/pre-review.json) | 25 | 0 |
 
 ### Next evaluation
 
@@ -99,10 +102,61 @@ capability versus actual use. Include rejected examples and blinded negative
 pairs. Measure how often analysts correct suggestions and whether review
 time changes before considering any promotion into ranked retrieval.
 
+## Common workloads
+
+The [candidate inventory](inventory.json) and [baseline](baseline/inventory.json)
+each cover 16 tracks. Fourteen were measured. CTI-Rationale and blinded
+analyst judgments remain unverified on both. Across the [paired results](deltas.json),
+270 of 273 non-timing fields were identical. The two counts of directed
+predictions and unjudged predictions both rose by 25 on AZERG. Its precision
+delta is undefined. Counts and repeated slices are correlated.
+
+### CyberThreat-Eval
+
+The runs used 182 public reports and 306 queries per query form. Recall@10
+measures the average fraction of known positive source reports recovered.
+Unknown pairs may also be relevant. This table uses reranking.
+
+| Query | v2.12.0 Recall@10 | v2.13.0 Recall@10 | v2.12.0 p95 | v2.13.0 p95 |
+|---|---:|---:|---:|---:|
+| [Full reports, technique ID](cyber.json) | 18.87% | 18.87% | 158.0 ms | 133.8 ms |
+| [Full reports, technique name](cyber.json) | 19.19% | 19.19% | 130.1 ms | 110.9 ms |
+| [Repeat, technique ID](cyber_repeat.json) | 18.87% | 18.87% | 96.6 ms | 92.6 ms |
+| [Repeat, technique name](cyber_repeat.json) | 19.19% | 19.19% | 91.3 ms | 87.5 ms |
+| [Chunks, technique ID](cyber_chunks.json) | 20.80% | 20.80% | 285.9 ms | 67.5 ms |
+| [Chunks, technique name](cyber_chunks.json) | 20.54% | 20.54% | 405.0 ms | 62.8 ms |
+
+Both runs wrote and read back 1,509 chunked notes. Ingestion took
+1,224.3 s on the baseline and 1,008.0 s on the candidate. Mean graph
+update time per event was 24.51 ms and 16.70 ms respectively.
+The [wider pool](cyber_probe.json) yielded 21.32% name Recall@10 at depth
+32 in both versions. The default remained eight.
+
+### Additional evidence
+
+| Check | Both versions |
+|---|---|
+| [Invariants](invariants.json) | 32 checks and 100 access decisions passed. No disclosure, miss or unexpected result. |
+| [EuRepoC](eurepoc.json) | 1,838 exact reopened cutoffs in each store. No future claims returned. |
+| [CTIConnect](cticonnect.json) | 1,007 exact quote offsets out of 1,007. All requested sources retained for 333 of 341 questions. |
+| [AnnoCTR](annoctr.json) | Date recall 41.91%. Report lookup recall 46.67% for groups and 41.67% for tools. |
+| [SMAH-CTI](smah.json) | Standalone recall of 18.84% for actors and 1.19% for technique IDs. |
+| [CCRB](ccrb.json) | nDCG@10 of 0.1202 for ATT&CK, 0.8049 for CVEs and 0.4241 for advisories. |
+| [SQL probe](sql_probe.json) | Identical order and scores across both expressions for 232 of 232 calls. |
+| [TREC DL](trec.json) | Default nDCG@10 of 0.286666. The excerpt experiment reached 0.286751. |
+| [GUIDE](guide.json) | Macro-F1 of 0.8701 with memory and 0.8637 without. The uncertainty interval includes zero gain. |
+
+The [vector control](writes-2.13.json) wrote 64 precomputed rows. The
+[baseline](baseline/writes-2.12.json) recorded median times of 1,425 ms
+for individual writes and 36 ms in batches of 32. The candidate measured
+2,517 ms and 72 ms respectively. This isolated operation excludes graph
+extraction. The observed variation warrants a dedicated host and repeated
+trials before setting a timing budget.
+
 ## Reproduction
 
 The baseline is [v2.12.0 source at e289768](https://github.com/ThreatRecall/zettelforge/commit/e289768d254b4de31c653a3231fe4f5bdcfd9628).
-The v2.13.0 product was measured at [62e4a19](https://github.com/ThreatRecall/zettelforge/commit/62e4a195ddf74ce9f3da9d44334a822c2a0d31bc).
+The v2.13.0 product was measured at [6b9457c](https://github.com/ThreatRecall/zettelforge/commit/6b9457c4a942d8c9f4f654810a9ffc9919faf363).
 The baseline's own runner records its previous version, v2.11.0.
 Use the [protocol](../PROTOCOL.md) dependencies, Git history and tags,
 authorized noncommercial research inputs and separate output directories.
@@ -137,6 +191,7 @@ and LanceDB 0.42.1 with local Nomic embeddings and MiniLM reranking where
 enabled. Generative inference and remote fallback were disabled. Parallel
 track groups had distinct output directories. Collect their JSON files
 by version and run `benchmarks.qualification.run` with `--inventory-only`
-in the corresponding checkout. Each inventory hashes its track files.
+in the corresponding checkout. Run `python -m pytest tests/test_spec007_archive.py`
+to recompute the published comparison offline. Each inventory hashes its track files.
 Supplemental probes carry matching product digests separately. Concurrent
 workloads affected timing. Use isolated repeated trials for capacity planning.

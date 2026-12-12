@@ -1,18 +1,18 @@
 {
   "median_ms": {
-    "1": 2649.921,
-    "32": 70.563
+    "1": 2517.012,
+    "32": 72.297
   },
   "milliseconds_by_batch_size": {
     "1": [
-      3050.294,
-      2649.921,
-      2514.571
+      2517.012,
+      2367.899,
+      2648.041
     ],
     "32": [
-      56.975,
-      70.563,
-      81.549
+      79.834,
+      72.297,
+      71.52
     ]
   },
   "runtime": {
@@ -30,7 +30,7 @@
     "python": "3.12.13",
     "rerank_threads": 8,
     "reranker": "Xenova/ms-marco-MiniLM-L-6-v2",
-    "source_sha256": "fbf3e55a7b86003b0b914c1232ac1a0e252c8c34625482f3dcef9d009bd7feec",
+    "source_sha256": "c6eb5112f2a3ae90ed61de46999cf78341cd9b22878e243aba034e831d983cd0",
     "sqlite": "3.50.4"
   },
   "scope": "64 synthetic 768-dimensional vectors. Fresh table per trial. One warm-up then three trials per batch size. Time includes all writes and excludes data preparation, embedding, readback and cleanup.",

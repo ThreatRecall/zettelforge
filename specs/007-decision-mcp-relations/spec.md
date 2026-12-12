@@ -65,6 +65,38 @@ predictions also meant the run gave no estimate of precision.
    Pages. Verify tests, distributions, checks and deployed documentation.
    Keep package publication separate.
 
+## Implementation and review
+
+The [server profile](../../src/zettelforge/mcp/decisions.py) opens a
+tenant-bound read-only journal. [Protocol tests](../../tests/test_decision_mcp.py)
+exercise it separately from ordinary MCP. The
+[extractor](../../src/zettelforge/relationship_extractor.py) limits a pass to
+65,536 characters, 1,024 characters per statement or row and 32 distinct
+suggestions. It recognizes reporting clauses, contiguous action lists and
+technique tables. It labels capabilities separately from reported procedures.
+[Stored graph tests](../../tests/test_spec007_relationships.py) verify evidence
+binding, invalidation, import collisions, ranking and export exclusions.
+
+Review found two storage disagreements and three parser errors. A candidate-only
+name could reach full-store export, and a conflicting causal import could be
+mirrored only to JSONL. Both are covered by regression tests. The parser
+now requires affirmative reporting context, keeps passive observation subjects
+and masks fenced examples before splitting text. The tests check original
+offsets after masking and both source assertions and candidates at ingestion.
+
+| Criterion | Observed outcome |
+|---|---|
+| 1–2. Restricted review | 19/19 MCP checks, 20/20 journal checks and 49/49 time pairs passed. |
+| 3–4. Directed evidence | 25/25 AZERG suggestions bound to source text. ATT&CK group-to-software matches rose from 2 to 84 of 158 descriptions. This positive-only probe shares vocabulary with the product. |
+| 5. Qualification | **Unmet.** No suggestion matched a judged AZERG triple. Both versions recovered 0/243 and hit 0/73 explicit negatives. Precision is unknown. Preserve `no_directed_candidate_matches`. |
+| 6. Delivery | [Operator walkthrough](../../docs/how-to/review-decisions-over-mcp.md), [relationship review](../../docs/how-to/review-relationships.md) and [paired results](../../benchmarks/qualification/results-2.13/README.md). |
+
+The AZERG split was run repeatedly during development. The separate
+ATT&CK diagnostic was introduced after examining coverage. Require fresh
+adjudicated examples, including negative pairs and named targets, before
+drawing production conclusions. Neither a passing code check nor a successful
+documentation deployment clears the outstanding qualification criterion.
+
 ## Scope and limits
 
 This implements a local reader and deterministic English-language suggestions.

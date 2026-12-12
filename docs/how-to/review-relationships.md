@@ -44,6 +44,11 @@ Offsets are Python character positions including the start and excluding the end
 | `candidate` with `technique_procedure` | A technique table ties a named subject and its described action to an ID. |
 | `candidate` with `technique_capability` | The table describes what the subject **can** do. Do not use this as proof that the action occurred. |
 
+The parser can retain the actor in passive observations such as
+“APT81 was observed to use AmberMoth.” It skips Markdown fenced blocks
+within a note. When ingesting chunks, make sure examples remain inside
+a marked block in each chunk. It has no access to surrounding chunks.
+
 The parser also recognizes some named applications, services and actions
 listed under a subject heading. A blank line or an unsupported bullet ends
 the heading's scope. An affirmative procedure can support a separate
