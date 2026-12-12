@@ -4,7 +4,7 @@ ZettelForge MCP server — Model Context Protocol interface.
 Exposes ZettelForge's memory system as MCP tools that any AI agent
 (Claude Code, OpenClaw, etc.) can call via stdio transport.
 
-Tools:
+Default tools (also exported as TOOLS):
     zettelforge_remember    — Store threat intelligence
     zettelforge_recall      — Search and retrieve memories
     zettelforge_synthesize  — RAG synthesis over memories
@@ -12,6 +12,10 @@ Tools:
     zettelforge_graph       — Knowledge graph traversal
     zettelforge_stats       — Memory system statistics
     zettelforge_sync        — Trigger OpenCTI sync (enterprise)
+
+Setting ZETTELFORGE_MCP_DECISION_ROOT, _TENANT_ID, _DOMAIN and _MAX_TLP
+with the same prefix selects a separate, read-only profile. Use tools/list
+to discover replay, history, traversal and precedent search in this mode.
 
 Run with::
 
