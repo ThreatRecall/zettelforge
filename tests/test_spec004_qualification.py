@@ -3,6 +3,7 @@
 
 import json
 import math
+from types import SimpleNamespace
 
 import pytest
 
@@ -184,6 +185,24 @@ def test_runtime_audit_rejects_silent_fallback(tmp_path):
     log.write_bytes(b"normal run\nreranking_failed_using_original_order\n")
     with pytest.raises(RuntimeError, match="fallback"):
         run.check_log(log)
+
+
+def test_reopened_passages_keep_original_text_in_order():
+    def note(i, text):
+        return SimpleNamespace(content=SimpleNamespace(source_ref=f"doc#c{i}", raw=text))
+
+    first = note(0, "One.")
+    last = note(1, "Two.")
+    bodies = {"doc": "One.\n\nTwo."}
+    cyber.verify_text([last, first], bodies)
+    with pytest.raises(ValueError, match="Duplicate"):
+        cyber.verify_text([first, first], bodies)
+    with pytest.raises(ValueError, match="mismatch"):
+        cyber.verify_text([first, note(2, "Two.")], bodies)
+    with pytest.raises(ValueError, match="mismatch"):
+        cyber.verify_text([first, note(1, "Altered.")], bodies)
+    with pytest.raises(ValueError, match="Incomplete"):
+        cyber.verify_text([], bodies)
 
 
 def test_phase_aggregation_includes_rotated_logs(tmp_path):

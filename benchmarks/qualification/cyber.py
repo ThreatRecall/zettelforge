@@ -3,12 +3,14 @@
 import argparse
 import json
 import re
+import shutil
 import sqlite3
 import statistics
 import time
 from collections import Counter, defaultdict
-from contextlib import closing
+from contextlib import ExitStack, closing
 from hashlib import sha256
+from pathlib import Path
 
 from .common import avg, compare, fetch, ranking, runtime, timing, write_result
 
@@ -112,7 +114,39 @@ def summarize(rows):
     return result
 
 
-def run(data, chunk_size=0, *, probe=False):
+def verify_text(notes, bodies):
+    """Verify ordered readback up to the whitespace normalized by sentence packing."""
+    grouped = defaultdict(dict)
+    for note in notes:
+        ref, _, number = note.content.source_ref.partition("#c")
+        i = int(number or 0)
+        if i in grouped[ref]:
+            raise ValueError("Duplicate chunk")
+        grouped[ref][i] = note.content.raw
+    if grouped.keys() != bodies.keys():
+        raise ValueError("Incomplete source set")
+    for ref, parts in grouped.items():
+        if (
+            sorted(parts) != list(range(len(parts)))
+            or " ".join(parts[i] for i in range(len(parts))).split() != bodies[ref].split()
+        ):
+            raise ValueError("Source text mismatch")
+
+
+def restore(checkpoint, root):
+    """Copy only local benchmark indexes. Never score in the original store."""
+    (root / "ingest").mkdir()
+    db = checkpoint / "ingest" / "zettelforge.db"
+    with (
+        closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as source,
+        closing(sqlite3.connect(root / "ingest" / db.name)) as dest,
+    ):
+        source.backup(dest)
+    shutil.copytree(checkpoint / "vectors", root / "vectors")
+    shutil.copyfile(checkpoint / "entity_index.json", root / "entity_index.json")
+
+
+def run(data, chunk_size=0, *, probe=False, checkpoint=None):
     files = {
         p: json.loads(fetch(data, p.split("/")[-1], BASE + p, digest).read_bytes())
         for p, digest in HASHES.items()
@@ -143,7 +177,7 @@ def run(data, chunk_size=0, *, probe=False):
         out["experiment"] = (
             "Exploratory. Increase manager k and reranking depth to 32, then display ten. Compare technique name with ID plus name. Each arm has a separate copy of the same index."
         )
-    with runtime() as (root, meta):
+    with runtime() as (root, meta), ExitStack() as cleanup:
         from zettelforge import MemoryManager
         from zettelforge.config import get_config
         from zettelforge.governance_validator import GovernanceViolationError
@@ -157,10 +191,14 @@ def run(data, chunk_size=0, *, probe=False):
             path.mkdir(exist_ok=True)
             return MemoryManager(str(path / "notes.jsonl"), str(root / "vectors"))
 
+        if checkpoint:
+            restore(checkpoint, root)
         mm = manager(root / "ingest")
+        cleanup.callback(mm.store.close)
+        cleanup.callback(mm.indexer._flush_sync)
         started = time.perf_counter()
         rejects = Counter()
-        for ref, body in sorted(bodies.items()):
+        for ref, body in [] if checkpoint else sorted(bodies.items()):
             try:
                 kwargs = dict(source_type="threat_report", domain="cti", source_ref=ref)
                 if chunk_size:
@@ -181,8 +219,17 @@ def run(data, chunk_size=0, *, probe=False):
         ):
             raise RuntimeError("Invalid note identity or embedding")
         table = mm._lance_store.lancedb.open_table("notes_cti")
-        if table.count_rows() != len(notes) or not mm.store._fts_available:
-            raise RuntimeError("Index coverage incomplete")
+        table.checkout_latest()
+        vector_ids = table.to_arrow().column("id").to_pylist()
+        lexical_ids = [r[0] for r in mm.store._conn.execute("SELECT note_id FROM notes_fts")]
+        if not mm.store._fts_available or any(
+            Counter(ids) != Counter(lookup.keys()) for ids in (vector_ids, lexical_ids)
+        ):
+            raise RuntimeError(
+                f"Index mismatch for {len(notes)} notes, {len(vector_ids)} vectors, {len(lexical_ids)} lexical rows"
+            )
+        if not rejects:
+            verify_text(notes, bodies)
         out["ingestion"] = {
             "source_count": len(bodies),
             "stored_sources": len(set(lookup.values())),
@@ -191,11 +238,18 @@ def run(data, chunk_size=0, *, probe=False):
             "body_chars": sum(map(len, bodies.values())),
             "notes_over_1000_chars": sum(len(n.content.raw) > 1000 for n in notes),
             "notes_over_256_chars": sum(len(n.content.raw) > 256 for n in notes),
-            "seconds": round(ingest_seconds, 3),
+            "seconds": None if checkpoint else round(ingest_seconds, 3),
         }
         cfg = get_config().retrieval
         if chunk_size:
-            out["ingestion"]["phase_profile"] = phase_profile(root)
+            out["ingestion"]["phase_profile"] = phase_profile(checkpoint or root)
+        if checkpoint:
+            if len(notes) != 1509 or out["ingestion"]["phase_profile"].get("events") != len(notes):
+                raise RuntimeError("Expected all 1,509 passage writes and timing records")
+            out["ingestion"]["resumed"] = True
+            out["ingestion"]["verification"] = (
+                "Source text verified after whitespace normalization. Exact SQLite, FTS5 and LanceDB note IDs. Ingestion wall timer unavailable after restart."
+            )
         out["runtime"].update(rerank_k=cfg.rerank_max_candidates, rerank_chars=cfg.rerank_doc_chars)
         # Fail if the production reranker is unavailable instead of reporting fallback as reranking.
         if not list(_get_reranker().rerank("warm up", ["first", "second"])):
@@ -251,7 +305,6 @@ def run(data, chunk_size=0, *, probe=False):
             }
             for mode in modes
         }
-        mm.store.close()
     return out
 
 
@@ -261,9 +314,16 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True)
     parser.add_argument("--chunk-size", type=int, default=0)
     parser.add_argument(
+        "--resume-from", type=Path, help="Local trusted completed 1,000-character benchmark index"
+    )
+    parser.add_argument(
         "--probe", action="store_true", help="Test combined queries and a wider rerank pool"
     )
     args = parser.parse_args()
     if args.chunk_size < 0:
         parser.error("Invalid chunk size")
-    write_result(args.output, run(args.data, args.chunk_size, probe=args.probe))
+    if args.resume_from and (args.chunk_size != 1000 or args.probe):
+        parser.error("Resume is reserved for the 1,000-character passage study")
+    write_result(
+        args.output, run(args.data, args.chunk_size, probe=args.probe, checkpoint=args.resume_from)
+    )

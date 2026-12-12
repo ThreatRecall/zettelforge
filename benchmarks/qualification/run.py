@@ -26,11 +26,13 @@ TRACKS = (
     "ccrb",
     "sql_probe",
     "trec",
+    "cyber_repeat",
     "rationale",
     "pilot",
 )
 RESEARCH = {"smah", "eurepoc", "trec"}
 VARIANTS = {
+    "cyber_repeat": ("cyber", "cyber", []),
     "cyber_chunks": ("cyber", "cyber", ["--chunk-size", "1000"]),
     "cyber_probe": ("cyber", "cyber", ["--probe"]),
     "sql_probe": ("sql_probe", "ccrb", []),
