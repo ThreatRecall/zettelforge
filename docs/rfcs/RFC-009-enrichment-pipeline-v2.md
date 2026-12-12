@@ -13,7 +13,7 @@ audience: Backend / AI engineers
 tags: [rfc, enrichment, dataflow, llm, outbox, lifecycle, evaluation]
 ---
 
-> **Revision note:** v1.1 integrates findings from two parallel critique passes. Critique audit trail and per-finding response in [`tasks/rfc-009-critique-2026-04-24.md`](../../tasks/rfc-009-critique-2026-04-24.md). Changes from v1.0 are flagged with `[v1.1]` markers in-section.
+> **Revision note:** v1.1 integrates findings from two parallel critique passes. Critique audit trail and per-finding response in `tasks/rfc-009-critique-2026-04-24.md` (internal audit). Changes from v1.0 are flagged with `[v1.1]` markers in-section.
 
 # RFC-009: Enrichment Pipeline Dataflow v2
 

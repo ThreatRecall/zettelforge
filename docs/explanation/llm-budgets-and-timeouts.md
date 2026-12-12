@@ -12,7 +12,7 @@ version: "2.6.0"
 
 ZettelForge makes five distinct kinds of LLM calls (causal triple extraction, synthesis, fact extraction, conversational NER, neighbor evolution). Each has a hardcoded `max_tokens` budget and shares a single configurable `llm.timeout`. The defaults trade ingest latency for end-to-end correctness on a reference reasoning model (`qwen3.5:9b`, Q4_K_M). This page explains why the defaults look the way they do and when you should override them.
 
-If you just want the table of values, see the [Configuration Reference §Per-call-site `max_tokens` budgets](../reference/configuration.md#per-call-site-max_tokens-budgets-hardcoded-v252). This page is the *why*.
+If you just want the table of values, see the [Configuration Reference §Per-call-site `max_tokens` budgets](../reference/configuration.md#per-call-site-max_tokens-budgets-v260-config-driven). This page is the *why*.
 
 ## The hidden-thinking-token problem
 
