@@ -12,7 +12,7 @@ available to its author, and what a later correction changes. A case closed
 Wednesday under an exception that was retrospectively shortened on Friday
 should be reviewable even though the exception can no longer support a new case.
 Reviewers can also follow typed relationships and retrieve comparable precedents
-under a particular policy revision. A precedent never grants an exception.
+under a particular policy revision, ordered by decision time. A precedent never grants an exception.
 
 ## Acceptance criteria
 
@@ -33,7 +33,9 @@ under a particular policy revision. A precedent never grants an exception.
    and external reports. Record analyst, case, disposition, rationale, policy
    revision, decision instant and exact revision IDs. Reject evidence unavailable
    or invalid at the decision instant. Link exceptions to bounded evidence.
-   Preserve corrections, review outcomes and reversals as revisions.
+   Preserve corrections, review outcomes and reversals as revisions. A reversal
+   may refer to withdrawn evidence inherited from its immediate parent.
+   Any new evidence still has to pass the time checks.
 4. **Replay and traversal.** Return original and corrected evidence at the
    decision instant, review reasons, and access-filtered directed graph queries
    at both cutoffs. Track missing, stale or conflicting sources, owner, last
@@ -43,7 +45,9 @@ under a particular policy revision. A precedent never grants an exception.
 5. **Access.** Use a separate tenant-bound SQLite file per data directory.
    Require an explicit current domain, TLP ceiling and optional source allowlist.
    Apply current restrictions even to old revisions and fail closed on any
-   inaccessible dependency, including linked notes. Do not expose hidden IDs,
+   inaccessible dependency, including linked notes. Keep accessible superseded
+   notes available for historical inspection and exclude them from current
+   precedent search. Create new journals with owner-only permissions on POSIX. Do not expose hidden IDs,
    evidence, decision text or traversal paths. No shared result cache, remote
    generation, inferred verdicts or unreviewed promotion from automatic extraction.
    Callers authenticate and select trusted storage roots and scopes. Isolate

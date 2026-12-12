@@ -17,7 +17,7 @@ Use ZettelForge to store reports and investigation notes, search them by text or
 The Community backend uses SQLite, FTS5 and LanceDB. You can search locally after downloading the models. Set a handling ceiling when reading marked content and check provider settings before enabling cloud synthesis.
 
 !!! info "Released packages and current source"
-    Package installs use **v2.10.0**. The **v2.11.0 source candidate** addresses three controlled failures, including source loss under an ID collision and expired evidence in actor lookup and synthesis. See the [qualification comparison](reference/qualification.md) for measured gains, regressions and missing production evidence. Read the [upgrade guide](how-to/upgrade.md) before evaluating it on an existing store.
+    Package installs use **v2.10.0**. The **v2.12.0 source candidate** adds a reviewed decision journal to the Python API. [Replay an analyst decision](how-to/replay-a-decision.md), read the [qualification comparison](reference/qualification.md) or check the [upgrade guide](how-to/upgrade.md) before evaluating it on an existing store.
 
 **New here?** Start with the [5-minute Quickstart](tutorials/01-quickstart.md), `pip install zettelforge`, or `npx --yes zettelforge` for MCP clients.
 
@@ -126,7 +126,9 @@ Exact specifications for every public class, method, and configuration option.
 
 | Reference | Description |
 |-----------|-------------|
-| [Evidence and benchmark results](reference/qualification.md) | Compare the v2.11.0 source candidate with v2.10.0 and review the limits of the evidence. |
+| [Replay an analyst decision](how-to/replay-a-decision.md) | Compare the evidence an analyst saw with a later correction. |
+| [Decision memory API](reference/decision-memory.md) | Record and traverse reviewed facts, reconcile sources and inspect decision history. |
+| [Evidence and benchmark results](reference/qualification.md) | Compare the v2.12.0 and v2.11.0 source runs and review earlier evidence against v2.10.0. |
 | [Memory Manager API](reference/memory-manager-api.md) | `MemoryManager` public methods (including `max_tlp`, `replay_orphaned_enrichment_jobs`, `reinforce_note`, `refresh_memory_tiers`, `flush`, `validate_synthesis`) and `MemoryNote` / `DetectionMeta` schemas. |
 | [Configuration](reference/configuration.md) | All `config.yaml` sections (including `neo4j`, `salience`, `spacing`, `decay`, `retrieval_weights`, `governance.cloud_max_tlp`, `governance.memory_defense`), defaults, and environment variable overrides. |
 | [Retrieval Policies](reference/retrieval-policies.md) | Intent-to-policy weight mapping, 3-way normalized fusion (vector + graph + FTS5 BM25), RFC-008 salience/spacing/tier boosts, and cross-encoder reranking. |
@@ -166,7 +168,7 @@ Background context and design rationale for the system's architecture.
 
 ## LLM Quick Reference
 
-ZettelForge (v2.10.0 packages, v2.11.0 source, MIT license) is an agentic memory system for cyber threat intelligence. It requires **Python 3.11+**. By default, storage uses SQLite (WAL mode + CTI-friendly FTS5 BM25 index) together with LanceDB for vector-indexed notes; an opt-in Neo4j path-query seam (`zettelforge[neo4j]`, `ZETTELFORGE_NEO4J_PATHFINDING=true`) accelerates undirected shortest-path queries via a derived read-replica synced by `python -m zettelforge.scripts.neo4j_sync`; TypeDB 3.x via Docker on port 1729 is an optional enterprise graph backend. Embeddings run in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768-dim, ONNX). The default LLM provider is Ollama (`provider: ollama`, `model: qwen3.5:9b`).
+ZettelForge (v2.10.0 packages, v2.12.0 source, MIT license) is an agentic memory system for cyber threat intelligence. It requires **Python 3.11+**. By default, storage uses SQLite (WAL mode + CTI-friendly FTS5 BM25 index) together with LanceDB for vector-indexed notes; an opt-in Neo4j path-query seam (`zettelforge[neo4j]`, `ZETTELFORGE_NEO4J_PATHFINDING=true`) accelerates undirected shortest-path queries via a derived read-replica synced by `python -m zettelforge.scripts.neo4j_sync`; TypeDB 3.x via Docker on port 1729 is an optional enterprise graph backend. Embeddings run in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768-dim, ONNX). The default LLM provider is Ollama (`provider: ollama`, `model: qwen3.5:9b`).
 
 Three additional LLM providers are available as optional extras:
 

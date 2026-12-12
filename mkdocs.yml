@@ -74,6 +74,7 @@ nav:
     - Set Up MCP Server: how-to/set-up-mcp-server.md
     - Store Threat Actor: how-to/store-threat-actor.md
     - Troubleshoot: how-to/troubleshoot.md
+    - Replay an analyst decision: how-to/replay-a-decision.md
     - Upgrade: how-to/upgrade.md
     - Use Detection Rules: how-to/use-detection-rules.md
     - Use Web Interface: how-to/use-web-interface.md
@@ -96,6 +97,7 @@ nav:
     - KG Edge Schema: reference/kg-edge-schema.md
     - MCP Protocol: reference/mcp-protocol.md
     - Memory Manager API: reference/memory-manager-api.md
+    - Decision memory API: reference/decision-memory.md
     - Module Inventory: reference/module-inventory.md
     - Retrieval Policies: reference/retrieval-policies.md
     - Security Update 2.9.0: security-update-2.9.0.md

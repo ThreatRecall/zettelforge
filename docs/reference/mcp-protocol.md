@@ -5,12 +5,12 @@ diataxis_type: "reference"
 audience: "Tool integrators, MCP client developers, LLM agent framework authors"
 tags: [mcp, protocol, json-rpc, schema, server, reference]
 last_updated: "2026-12-11"
-version: "2.11.0"
+version: "2.12.0"
 ---
 
 # MCP Protocol Reference
 
-This page describes **v2.11.0 source**. The published **v2.10.0** release exposes the same seven tool names. Check `result.serverInfo.version` in the `initialize` response and the schema returned by `tools/list` before relying on the new synthesis domain filter or evidence fields.
+This page describes **v2.12.0 source**. [Decision memory](decision-memory.md) is available to Python applications only. The seven MCP tools continue to use the ordinary note store and knowledge graph. The published **v2.10.0** release exposes the same seven tool names. Check `result.serverInfo.version` in the `initialize` response and the schema returned by `tools/list` before relying on the new synthesis domain filter or evidence fields.
 
 Launch the server with `python -m zettelforge.mcp` from the environment containing your chosen version. The client sends one JSON-RPC message per line. Tool results contain JSON encoded as a string in `result.content[0].text`.
 The ZettelForge MCP server implements the [Model Context Protocol](https://modelcontextprotocol.io) specification (protocol version `2024-11-05`) over stdio transport using JSON-RPC 2.0.
@@ -450,7 +450,7 @@ Only one entry is shown. The server returns all seven tools.
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"version\": \"2.11.0\",\n  \"total_notes\": 142,\n  \"retrievals\": 3891,\n  \"entity_index\": {\n    \"actor\": 12,\n    \"cve\": 34,\n    \"tool\": 28,\n    \"campaign\": 7,\n    \"person\": 3,\n    \"location\": 9\n  }\n}"
+        "text": "{\n  \"version\": \"2.12.0\",\n  \"total_notes\": 142,\n  \"retrievals\": 3891,\n  \"entity_index\": {\n    \"actor\": 12,\n    \"cve\": 34,\n    \"tool\": 28,\n    \"campaign\": 7,\n    \"person\": 3,\n    \"location\": 9\n  }\n}"
       }
     ]
   }
@@ -571,7 +571,7 @@ The client sends `initialize` as the first message to negotiate protocol version
     },
     "serverInfo": {
       "name": "zettelforge",
-      "version": "2.11.0"
+      "version": "2.12.0"
     }
   }
 }

@@ -4,7 +4,17 @@ All notable changes to ZettelForge are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — 2.11.0 source candidate
+## [Unreleased] — 2.12.0 source candidate
+
+### Added
+
+- Record analyst decisions with policy revisions, rationales, outcomes, linked exceptions and exact evidence revisions.
+- Query reviewed facts and traverse typed edges at separate effective and knowledge times. Replay corrected history under current restrictions.
+- Reconcile feed freshness and access. Filter precedents by policy revision, source health, validity and review status.
+- Open the optional tenant-bound SQLite journal directly or through `MemoryManager.decision_memory`. Existing notes, graph records and MCP tools remain unchanged.
+- Add a [replay example](docs/how-to/replay-a-decision.md), [API reference](docs/reference/decision-memory.md) and [benchmark comparison with v2.11.0](benchmarks/qualification/results-2.12/README.md).
+
+## 2.11.0 — Source only
 
 ### Fixed
 
