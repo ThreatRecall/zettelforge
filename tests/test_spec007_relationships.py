@@ -40,6 +40,24 @@ def uses(mm, tlp="GREEN", **kwargs):
     ]
 
 
+def test_fenced_assertions_and_observation_frames_at_ingest(manager):
+    manager.remember(
+        "```text\nExamples.\nAPT28 used Cobalt Strike.\nAPT28 deployed Mimikatz.\n```\n"
+        "The report ruled out that APT28 used Cobalt Strike.",
+        domain="cti",
+        tlp="GREEN",
+        evolve=False,
+    )
+    assert not uses(manager)
+    for frame in ("APT28 was observed to use", "Researchers observed APT28 use"):
+        note, _ = manager.remember(
+            f"{frame} Cobalt Strike.", domain="cti", tlp="GREEN", evolve=False
+        )
+        (relationship,) = [e for e in uses(manager) if e["note_id"] == note.id]
+        assert relationship["edge_type"] == "candidate"
+        assert valid_evidence(relationship["edge_properties"], note.content.raw)
+
+
 def test_ordinary_ingest_is_bound_to_evidence_and_never_enters_journal(manager, tmp_path):
     note, _ = manager.remember(TEXT, domain="cti", source_ref="alpha", tlp="GREEN", evolve=False)
     manager.remember(TEXT, domain="general", source_ref="other", tlp="CLEAR", evolve=False)

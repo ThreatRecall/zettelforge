@@ -23,6 +23,7 @@ from datetime import date
 from pathlib import Path
 from typing import ClassVar
 
+from zettelforge._relation_context import mask_fences
 from zettelforge.alias_resolver import AliasResolver, bundled_mention_patterns
 from zettelforge.cti_vocabulary import mentions
 from zettelforge.json_parse import extract_json
@@ -733,6 +734,7 @@ def explicit_relations(
     statement is a claim by this source. No temporal bounds are inferred.
     """
     start = 0
+    text = mask_fences(text)
     for boundary in _CLAUSE_BREAK.finditer(text):
         if boundary.lastgroup == "abbreviation":
             continue

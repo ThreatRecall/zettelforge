@@ -9,7 +9,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from ._relation_context import nested_clause, plain_clause
+from ._relation_context import mask_fences, nested_clause, plain_clause
 from ._report_clauses import action_lists
 from ._report_clauses import procedure as parse_procedure
 from .cti_vocabulary import alias_target, is_technique_name
@@ -40,7 +40,8 @@ _REJECT = re.compile(
     r"\b(?:or|nor|either|neither|except|but|however|instead|rather than|"
     r"along with|as well as|whether|can|cannot|will|unlikely|suspect\w*|"
     r"alleg\w*|rumou?red|potential|possible|perhaps|uncertain|unverified|"
-    r"disprov\w*|den(?:y|ies|ial)|false|example\w*|hypothes\w*|simulat\w*|"
+    r"disprov\w*|den(?:y|ies|ial)|rul(?:e|es|ed|ing) out|insufficient|unsubstantiated|"
+    r"lack(?:s|ed|ing)? (?:of )?evidence|false|example\w*|hypothes\w*|simulat\w*|"
     r"test(?:ed|ing)?|claim\w*|doubt\w*|appear\w*|seem\w*|plan(?:s|ned)?|"
     r"attempt(?:s|ed)?|fail(?:s|ed)?|mistakenly|incorrectly|hypothetically|"
     r"dismiss\w*|contradict\w*|reject\w*|incorrect|wrongly|untrue|refut\w*|retract\w*|debunk\w*|supposed\w*|believ\w*)\b|[?;|&/]",
@@ -149,7 +150,7 @@ _INTRO = re.compile(
     re.I,
 )
 _REPORTED = re.compile(
-    r"^(?:[\w.-]+ ){1,9}(?:says?|said|reports?|reported|shows?|showed|reveals?|"
+    r"^(?:[\w.-]+ ){1,9}(?:says?|said|(?<!^the )(?<!^a )reports?|reported|shows?|showed|reveals?|"
     r"revealed|confirms?|confirmed|found|discovered|noted|documented|indicates?|"
     r"observed|identified|detected|spotted|saw|determined|demonstrated)"
     r" (?P<that>that )?(?P<subject>.+)$",
@@ -394,9 +395,7 @@ def _clause(text: str, start: int, end: int) -> list[RelationshipCandidate]:
 # Never choose between multiple subjects or strip an unknown suffix from
 # a name. A generic entity is deliberately not promoted to an actor.
 _NAME = r"[A-Z][\w.-]{1,47}(?: [A-Z][\w.-]{0,47}){0,3}"
-_LEFT_NAME = re.compile(
-    rf"(?:^|, |: |\bthat |\bwhen |\bwhere |\bhow |\bwhile )(?:[Tt]he )?({_NAME})$"
-)
+_LEFT_NAME = re.compile(rf"^(?:[Tt]he )?({_NAME})$")
 _RIGHT_NAME = re.compile(
     rf"^(?:the |a |an )?({_NAME})(?=$|, | \(| (?:to|for|in|on|with|as|from|via|through|during|at|by|against|using|before|which|since|after|while|malware|ransomware|backdoor|utility|tool|trojan|campaign|vulnerability|exploit|servers?|devices?|users?|systems?|files?|scripts?)\b)"
 )
@@ -470,11 +469,9 @@ def _named_pair(text: str, start: int, end: int) -> list[RelationshipCandidate]:
         r"\b(?:and|with|including|both|alongside|another|other|all|multiple)\b", left, re.I
     ):
         return []
-    first = _LEFT_NAME.search(left)
+    first = _LEFT_NAME.fullmatch(left)
     second = _RIGHT_NAME.match(right)
     if not first or not second:
-        return []
-    if first.start() > 0 and left[first.start()] == "," and not _INTRO.match(left + ", "):
         return []
     if _LIST.match(right[second.end() :]) or (passive and _LIST.search(right)):
         return []
@@ -508,7 +505,10 @@ def _parse(sentence: str, start: int, end: int) -> list[RelationshipCandidate]:
     body = re.sub(r"^#{1,6} [^\n]{1,120}\r?\n", "", sentence)
     text = _LEAD.sub("", _INTRO.sub("", " ".join(body.split())))
     report = _REPORTED.match(text)
-    if report and (report["that"] or not _PREDICATE.search(text[: report.start("subject")])):
+    # A passive observation spans the proposed frame boundary. Keep its
+    # original subject and auxiliary together for the ordinary clause parser.
+    predicate = _PREDICATE.search(text)
+    if report and (not predicate or predicate.start() >= report.start("subject")):
         subject = report["subject"]
         action = _PREDICATE.search(subject)
         if action and action.lastgroup:
@@ -660,6 +660,8 @@ def extract_relationships(text: str) -> list[RelationshipCandidate]:
     """
     output = []
     seen = set()
+    # Retain one extra character to detect an incomplete final statement.
+    text = mask_fences(text[: _MAX_SCAN + 1])
     for stream in (_table_rows(text), _prose(text), action_lists(text)):
         for candidate in stream:
             key = (

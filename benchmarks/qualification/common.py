@@ -129,13 +129,13 @@ def runtime():
             AMEM_EMBEDDING_MODEL="nomic-ai/nomic-embed-text-v1.5-Q",
             ZETTELFORGE_RERANK_ENABLED="true",
         )
-        import zettelforge
+        from zettelforge import __file__ as package_file
         from zettelforge import __version__
         from zettelforge.config import get_config
 
         if __version__ not in BASELINES:
             raise RuntimeError("Unexpected product version")
-        fingerprint = product_digest(Path(zettelforge.__file__).resolve().parents[2])
+        fingerprint = product_digest(Path(package_file).resolve().parents[2])
         verify_digest(__version__, fingerprint)
         cfg = get_config()
         cfg.llm.fallback = ""

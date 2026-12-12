@@ -25,11 +25,11 @@ FORBIDDEN = b"hidden-canary"
 @asynccontextmanager
 async def session(root, version, **settings):
     """One fresh server per profile, importing exactly the measured checkout."""
-    import zettelforge
+    from zettelforge import __file__ as package_file
 
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ZETTELFORGE_", "AMEM_"))}
     env.update(
-        PYTHONPATH=str(Path(zettelforge.__file__).resolve().parents[1]),
+        PYTHONPATH=str(Path(package_file).resolve().parents[1]),
         AMEM_DATA_DIR=str(root / "empty"),
         ZETTELFORGE_TELEMETRY_DIR=str(root / "telemetry"),
         ZETTELFORGE_EMBEDDING_PROVIDER="mock",
