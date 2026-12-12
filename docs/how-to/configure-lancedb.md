@@ -12,6 +12,13 @@ version: "2.10.0"
 
 Configure LanceDB vector search for optimal retrieval quality. Adjust embedding model, index parameters, similarity threshold, and entity boost to balance precision and recall for your CTI workload.
 
+## Windows storage
+
+Use a local NTFS directory for the store and check vector readback after the first write.
+During qualification on Windows, LanceDB 0.42.1 failed to create its manifest on an exFAT
+volume. The same smoke test succeeded on NTFS. A successful text search alone can come
+from the SQLite fallback. See [vector checks and recovery](maintain-lancedb.md).
+
 ## Prerequisites
 
 - ZettelForge installed (`pip install zettelforge`)

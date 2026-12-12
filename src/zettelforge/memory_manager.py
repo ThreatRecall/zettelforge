@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 import weakref
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -27,6 +28,7 @@ from zettelforge.alias_resolver import AliasResolver
 from zettelforge.backend_factory import get_storage_backend
 from zettelforge.config import get_config
 from zettelforge.consolidation import ConsolidationMiddleware
+from zettelforge.cti_vocabulary import is_technique_name, technique_name
 from zettelforge.enrichment_ledger import EnrichmentJobRecord
 from zettelforge.entity_indexer import EntityIndexer
 from zettelforge.extensions import has_extension
@@ -50,6 +52,7 @@ from zettelforge.ocsf import (
     log_api_activity,
     log_authorization,
 )
+from zettelforge.passages import excerpt
 from zettelforge.prompt_injection_guard import assert_no_prompt_injection
 from zettelforge.storage_backend import BackendClosedError
 from zettelforge.synthesis_generator import get_synthesis_generator
@@ -92,6 +95,42 @@ def _has_valid_memory_defense_vector(note: Any) -> bool:
         return any(float(value) != 0.0 for value in vector)
     except (TypeError, ValueError):
         return False
+
+
+def _search_terms(
+    search: Callable[..., list[tuple[MemoryNote, float]]],
+    query: str,
+    title: str | None,
+    **filters: object,
+) -> list[tuple[MemoryNote, float]]:
+    """Reserve exact ID candidates independently of the much larger title pool."""
+    matches = search(query, **filters)
+    if not title:
+        return matches
+    pattern = _technique_pattern(query)
+    exact = [(n, score) for n, score in matches if pattern.search(n.content.raw)]
+    ids = {n.id for n, _ in exact}
+    return exact + [(n, score) for n, score in search(title, **filters) if n.id not in ids]
+
+
+def _technique_pattern(query: str) -> re.Pattern:
+    return re.compile(rf"(?<!\w){re.escape(query.strip())}(?!\w|\.\d)", re.IGNORECASE)
+
+
+def _distinct_passages(notes: list[MemoryNote]) -> list[MemoryNote]:
+    """Prefer one passage per chunked report, retaining the rest for backfill."""
+    first, others = [], []
+    seen = set()
+    for note in notes:
+        match = re.fullmatch(r"(.+)#c\d+", note.content.source_ref)
+        if match:
+            source = (note.metadata.domain, match[1])
+            if source in seen:
+                others.append(note)
+                continue
+            seen.add(source)
+        first.append(note)
+    return first + others
 
 
 def _get_reranker():
@@ -148,6 +187,7 @@ class MemoryManager:
             self.store._rewrite_note = self.store.rewrite_note
 
         # LanceDB access: keep a MemoryStore for vector indexing only
+        self._chunk_buffer = threading.local()
         self._lance_store = MemoryStore(jsonl_path=jsonl_path, lance_path=lance_path)
 
         # [RFC-009 Phase 0.5 / task #39] Force fastembed to load now so the
@@ -511,7 +551,11 @@ class MemoryManager:
 
         self.stats["notes_created"] += 1
         _p = time.perf_counter()
-        self._refresh_vector(note)
+        pending = getattr(self._chunk_buffer, "pending", None)
+        if pending is None:
+            self._refresh_vector(note)
+        else:
+            pending.append(note.id)
         phase_timings_ms["lance_index"] = (time.perf_counter() - _p) * 1000
         self.indexer.add_note(note.id, resolved_entities)
 
@@ -662,16 +706,33 @@ class MemoryManager:
             chunks.append(" ".join(current))
 
         notes: list[MemoryNote] = []
-        for i, chunk in enumerate(chunks):
-            note, _ = self.remember(
-                chunk,
-                source_type=source_type,
-                source_ref=f"{source_ref}#c{i}",
-                domain=domain,
-                sync=sync,
-                tlp=tlp,
-            )
-            notes.append(note)
+        # Keep validation and SQLite commits per passage. Flush already accepted
+        # passages even when a subsequent write is rejected. Never share the
+        # buffer with concurrent single-note writes or enrichment workers.
+        for offset in range(0, len(chunks), 32):
+            pending: list[str] = []
+            self._chunk_buffer.pending = pending
+            try:
+                for i, chunk in enumerate(chunks[offset : offset + 32], start=offset):
+                    note, _ = self.remember(
+                        chunk,
+                        source_type=source_type,
+                        source_ref=f"{source_ref}#c{i}",
+                        domain=domain,
+                        sync=sync,
+                        tlp=tlp,
+                    )
+                    notes.append(note)
+            finally:
+                del self._chunk_buffer.pending
+                # Rehydrate after commit to include any simultaneous corrections.
+                self._lance_store.index_chunks(
+                    [
+                        current
+                        for nid in pending
+                        if (current := self.store.get_note_by_id(nid)) is not None
+                    ]
+                )
         return notes
 
     def remember_with_extraction(
@@ -830,10 +891,14 @@ class MemoryManager:
             return []
         try:
             fetch_k = max(k * 5, 50) if max_tlp else max(k * 2, k + 5)
-            scored = search_lex(
+            title = technique_name(query) if domain in (None, "cti", "threat_intel") else None
+            scored = _search_terms(
+                search_lex,
                 query,
+                title,
                 domain=domain,
                 k=fetch_k,
+                include_expired=include_expired,
                 exclude_superseded=exclude_superseded,
                 max_tlp=max_tlp,
             )
@@ -859,9 +924,7 @@ class MemoryManager:
             if not include_expired and note.is_expired():
                 continue
             results.append(note)
-            if len(results) >= k:
-                break
-        return results
+        return _distinct_passages(results)[:k]
 
     def recall(
         self,
@@ -890,6 +953,8 @@ class MemoryManager:
         RFC-014.
         """
         assert_no_prompt_injection(query, field="recall.query")
+        if k <= 0:
+            return []
         telemetry_caller = caller if caller is not None else actor
         timeout = get_config().governance.limits.recall_timeout_seconds
         if timeout > 0:
@@ -963,7 +1028,19 @@ class MemoryManager:
         actor: str | None = None,
         max_tlp: str | None = None,
     ) -> list[MemoryNote]:
-        from zettelforge.governance_validator import tlp_allowed
+        def eligible(note: MemoryNote) -> bool:
+            return note.eligible(
+                domain=domain,
+                max_tlp=max_tlp,
+                include_expired=include_expired,
+                exclude_superseded=exclude_superseded,
+            )
+
+        title = technique_name(query) if domain in (None, "cti", "threat_intel") else None
+        lookup = title or query
+        lexical_first = bool(title) or (
+            domain in {"cti", "threat_intel"} and is_technique_name(query)
+        )
 
         assert_no_prompt_injection(query, field="recall.query")
         caller = caller if caller is not None else actor
@@ -1006,21 +1083,19 @@ class MemoryManager:
             vector_k = k
         try:
             vector_scored: list[tuple] = self.retriever.retrieve(
-                query=query,
+                query=lookup,
                 domain=domain,
                 k=vector_k,
+                max_tlp=max_tlp,
+                include_expired=include_expired,
+                exclude_superseded=exclude_superseded,
                 include_links=include_links,
                 return_scores=True,
             )
         except Exception:
             self._logger.warning("vector_retrieval_failed_falling_back_to_lexical", exc_info=True)
             vector_scored = []
-        if exclude_superseded:
-            vector_scored = [(n, s) for n, s in vector_scored if not n.links.superseded_by]
-        if max_tlp:
-            vector_scored = [
-                (n, s) for n, s in vector_scored if tlp_allowed(n.metadata.tlp, max_tlp)
-            ]
+        vector_scored = [(n, s) for n, s in vector_scored if eligible(n)]
         _vector_latency_ms = (time.perf_counter() - _vector_start) * 1000
 
         # Temporal boost: for temporal queries, prioritize notes containing dates from the query
@@ -1058,26 +1133,28 @@ class MemoryManager:
         from zettelforge.blended_retriever import BlendedRetriever
         from zettelforge.graph_retriever import GraphRetriever, StoreGraphSource
 
-        graph_retriever = GraphRetriever(StoreGraphSource(self.store))
+        graph_retriever = GraphRetriever(
+            StoreGraphSource(
+                self.store,
+                domain=domain,
+                include_expired=include_expired,
+                exclude_superseded=exclude_superseded,
+                max_tlp=max_tlp,
+            )
+        )
         _graph_start = time.perf_counter()
         graph_results = graph_retriever.retrieve_note_ids(
             query_entities=resolved,
             max_depth=2,
-            include_expired_edges=False,
+            include_expired_edges=include_expired,
             max_tlp=max_tlp,
         )
-        if (exclude_superseded or max_tlp) and graph_results:
-            filtered_graph = []
-            for gr in graph_results:
-                g_note = self.store.get_note_by_id(gr.note_id)
-                if g_note is None:
-                    continue
-                if exclude_superseded and g_note.links.superseded_by:
-                    continue
-                if max_tlp and not tlp_allowed(g_note.metadata.tlp, max_tlp):
-                    continue
-                filtered_graph.append(gr)
-            graph_results = filtered_graph
+        graph_results = [
+            hit
+            for hit in graph_results
+            if (candidate := self.store.get_note_by_id(hit.note_id)) is not None
+            and eligible(candidate)
+        ]
         _graph_latency_ms = (time.perf_counter() - _graph_start) * 1000
 
         # Lexical BM25 retrieval channel (SQLite FTS5, Spec 002 Phase 3)
@@ -1085,22 +1162,20 @@ class MemoryManager:
         search_lex = getattr(self.store, "search_lexical", None)
         if callable(search_lex):
             try:
-                lexical_scored = search_lex(
+                lexical_scored = _search_terms(
+                    search_lex,
                     query,
+                    title,
                     domain=domain,
                     k=vector_k,
+                    include_expired=include_expired,
                     exclude_superseded=exclude_superseded,
                     max_tlp=max_tlp,
                 )
             except Exception:
                 self._logger.debug("lexical_search_failed", exc_info=True)
                 lexical_scored = []
-            if exclude_superseded:
-                lexical_scored = [(n, s) for n, s in lexical_scored if not n.links.superseded_by]
-            if max_tlp:
-                lexical_scored = [
-                    (n, s) for n, s in lexical_scored if tlp_allowed(n.metadata.tlp, max_tlp)
-                ]
+            lexical_scored = [(n, s) for n, s in lexical_scored if eligible(n)]
 
         blender = BlendedRetriever()
         cfg = get_config()
@@ -1143,7 +1218,7 @@ class MemoryManager:
             graph_results=graph_results,
             policy=policy,
             note_lookup=lambda nid: self.store.get_note_by_id(nid),
-            k=k,
+            k=vector_k,
             salience_scores=salience_scores,
             tier_multipliers=tier_multipliers,
             salience_weight=rw_cfg.salience_weight,
@@ -1158,7 +1233,7 @@ class MemoryManager:
         # vector candidates (up to k), use the bare-note projection of eligible vector results.
         eligible_vector = [note for note, _ in vector_scored if _is_tier_eligible(note)]
         if len(results) < min(k, len(eligible_vector)):
-            results = eligible_vector[:k]
+            results = eligible_vector[:vector_k]
 
         # Causal retrieval boost: traverse causal edges when intent is CAUSAL
         if intent.value == "causal":
@@ -1216,33 +1291,56 @@ class MemoryManager:
         for etype, values in resolved.items():
             for evalue in values:
                 if evalue:
-                    entity_notes = self.recall_entity(etype, evalue, k=3, max_tlp=max_tlp)
+                    entity_notes = self.recall_entity(
+                        etype,
+                        evalue,
+                        k=3,
+                        max_tlp=max_tlp,
+                        domain=domain,
+                        include_expired=include_expired,
+                        exclude_superseded=exclude_superseded,
+                    )
                     for en in entity_notes:
                         if en.id not in result_ids and _is_tier_eligible(en):
                             results.append(en)
                             result_ids.add(en.id)
 
-        # Apply policy before exposing any augmented candidates to the reranker.
-        results = [
-            note
-            for note in results
-            if (not domain or note.metadata.domain == domain)
-            and (not exclude_superseded or not note.links.superseded_by)
-            and tlp_allowed(note.metadata.tlp, max_tlp)
-        ]
+        # For recognized CTI names preserve the lexical pool. Fill gaps with
+        # blended candidates and select distinct reports before reranking.
+        if lexical_first:
+            lexical = [n for n, _ in lexical_scored if _is_tier_eligible(n)]
+            ids = {n.id for n in lexical}
+            results = lexical + [n for n in results if n.id not in ids]
+        results = [n for n in results if eligible(n)]
+        literal_ids = set()
+        if title:
+            exact = _technique_pattern(query)
+            literal_ids = {n.id for n in results if exact.search(n.content.raw)}
+            results.sort(key=lambda n: n.id not in literal_ids)
+        # A small requested result count must not reduce the reranker to
+        # a single document. Keep the bounded head plus any requested tail.
+        retrieval_cfg = get_config().retrieval
+        pool_size = (
+            max(k, retrieval_cfg.rerank_max_candidates)
+            if retrieval_cfg.rerank_enabled and k > 0
+            else k
+        )
+        results = _distinct_passages(results)[:pool_size]
 
         # ── Cross-encoder reranking (policy-bounded) ────────────────────────
         # The reranker is the dominant read-path cost. Only the head of the
         # blended ranking is reranked; the tail keeps its blended order.
-        retrieval_cfg = get_config().retrieval
         if retrieval_cfg.rerank_enabled and len(results) > 1:
             try:
                 reranker = _get_reranker()
                 if reranker is not None:
                     head = results[: retrieval_cfg.rerank_max_candidates]
                     tail = results[len(head) :]
-                    docs = [n.content.raw[: retrieval_cfg.rerank_doc_chars] for n in head]
-                    scores = list(reranker.rerank(query, docs))
+                    docs = [
+                        excerpt(n.content.raw, lookup, retrieval_cfg.rerank_doc_chars)[0]
+                        for n in head
+                    ]
+                    scores = list(reranker.rerank(lookup, docs))
                     # B905: strict=True — scores and docs have identical
                     # length by construction (one score per doc), so a length
                     # mismatch would be a programming error, not a silent
@@ -1256,16 +1354,11 @@ class MemoryManager:
             except Exception:
                 self._logger.warning("reranking_failed_using_original_order", exc_info=True)
 
-        # Filter expired notes (persistence semantics)
-        if not include_expired:
-            pre_filter_count = len(results)
-            results = [n for n in results if not n.is_expired()]
-            filtered_count = pre_filter_count - len(results)
-            if filtered_count > 0:
-                self._logger.info("expired_notes_filtered", count=filtered_count, query=query[:50])
-
-        # Cap at k after entity augmentation and reranking
-        results = results[:k]
+        if literal_ids:
+            results.sort(key=lambda n: n.id not in literal_ids)
+        if len(results) > k:
+            # Reordering can promote several chunks from the same report.
+            results = _distinct_passages(results)[:k]
 
         # Batch access writes. A result may have changed during ranking, so
         # never persist its stale content, markings or supersession links.
@@ -1273,22 +1366,27 @@ class MemoryManager:
             if cfg.spacing.enabled:
                 from zettelforge.memory_spacing import should_reinforce
 
+            current = []
             with self.store.write_transaction():
-                for note in results:
-                    if cfg.spacing.enabled and should_reinforce(note, mod_spacing):
-                        fresh = self.store.get_note_by_id(note.id)
-                        if fresh is not None and should_reinforce(fresh, mod_spacing):
-                            self._reinforce(fresh)
-                            fresh.increment_access()
-                            self.store.rewrite_note(fresh)
-                            note.metadata.reinforcement_counter = (
-                                fresh.metadata.reinforcement_counter
-                            )
-                            note.metadata.memory_tier = fresh.metadata.memory_tier
-                            note.increment_access()
-                            continue
-                    note.increment_access()
-                    self.store.mark_access_dirty(note.id)
+                for candidate in results:
+                    due = cfg.spacing.enabled and should_reinforce(candidate, mod_spacing)
+                    note = self.store.get_note_by_id(candidate.id)
+                    if not note or not eligible(note) or not _is_tier_eligible(note):
+                        continue
+                    current.append(note)
+                    if (
+                        due
+                        and not note.is_expired()
+                        and not note.links.superseded_by
+                        and should_reinforce(note, mod_spacing)
+                    ):
+                        self._reinforce(note)
+                        note.increment_access()
+                        self.store.rewrite_note(note)
+                    else:
+                        note.increment_access()
+                        self.store.mark_access_dirty(note.id)
+            results = current
 
         # ── RFC-007 US-002: telemetry correlation slot ──────────────
         self._telemetry_query_id = query_id
@@ -1439,6 +1537,10 @@ class MemoryManager:
         entity_value: str,
         k: int = 5,
         max_tlp: str | None = None,
+        *,
+        domain: str | None = None,
+        include_expired: bool = False,
+        exclude_superseded: bool = True,
     ) -> list[MemoryNote]:
         """
         Fast lookup by entity type and value.
@@ -1446,7 +1548,6 @@ class MemoryManager:
         'campaign', 'person', 'location', 'organization', 'event', 'activity',
         'temporal'
         """
-        from zettelforge.governance_validator import tlp_allowed
 
         self.stats["entity_index_hits"] += 1
         lookup_keys = self._entity_lookup_keys(entity_type, entity_value)
@@ -1459,21 +1560,28 @@ class MemoryManager:
                     note_ids.append(nid)
                     seen_ids.add(nid)
 
-        # Bound lookups of potentially stale IDs in the global legacy fallback.
+        # The legacy index can include stale IDs. Apply the limit only after hydration.
         if not note_ids:
             for bucket, val in lookup_keys:
                 for nid in self.indexer.get_note_ids(bucket, val):
                     if nid not in seen_ids:
                         note_ids.append(nid)
                         seen_ids.add(nid)
-            note_ids = note_ids[: max(k * 4, 20) if max_tlp else k]
+            if note_ids and callable(existing := getattr(self.store, "existing_note_ids", None)):
+                local = existing(note_ids)
+                note_ids = [nid for nid in note_ids if nid in local]
 
         notes: list[MemoryNote] = []
         for nid in note_ids:
             if len(notes) >= k:
                 break
             note = self.store.get_note_by_id(nid)
-            if note and tlp_allowed(note.metadata.tlp, max_tlp):
+            if note and note.eligible(
+                domain=domain,
+                max_tlp=max_tlp,
+                include_expired=include_expired,
+                exclude_superseded=exclude_superseded,
+            ):
                 notes.append(note)
         return notes
 
@@ -1676,6 +1784,33 @@ class MemoryManager:
                     continue
                 self.store.add_kg_edge(
                     etype, evalue, "note", note.id, "MENTIONED_IN", properties=edge_props
+                )
+
+        if note.metadata.domain in {"cti", "threat_intel"}:
+            from zettelforge.entity_indexer import explicit_relations
+
+            for (
+                source_type,
+                source_value,
+                target_type,
+                target,
+                relation,
+                start,
+                end,
+            ) in explicit_relations(note.content.raw, self.resolver):
+                self.store.add_kg_edge(
+                    source_type,
+                    source_value,
+                    target_type,
+                    target,
+                    relation,
+                    properties={
+                        **edge_props,
+                        "edge_type": "asserted",
+                        "method": "explicit_text",
+                        "evidence_start": start,
+                        "evidence_end": end,
+                    },
                 )
 
         # Co-mentions support discovery, never attribution. For multiple possible
@@ -2062,7 +2197,7 @@ class MemoryManager:
                 new_note.links.supersedes.append(note_id)
             self.store.rewrite_note(old_note)
             self.store.rewrite_note(new_note)
-            self.store.remove_entity_mappings_for_note(note_id)
+            # Retain scoped mappings for explicit history. Current lookups filter on hydration.
             self.store.add_temporal_edge(
                 from_type="note",
                 from_value=superseded_by_id,
@@ -2263,6 +2398,7 @@ class MemoryManager:
         caller: str | None = None,
         actor: str | None = None,
         max_tlp: str | None = None,
+        domain: str | None = None,
     ) -> dict[str, Any]:
         """
         Synthesize an answer from retrieved memories (Phase 7 RAG-as-Answer).
@@ -2308,6 +2444,7 @@ class MemoryManager:
             k=k,
             tier_filter=tier_filter,
             max_tlp=max_tlp,
+            **({"domain": domain} if domain else {}),
         )
 
         duration_ms = (time.perf_counter() - start) * 1000
@@ -2338,7 +2475,9 @@ class MemoryManager:
         )
         return result
 
-    def validate_synthesis(self, response: dict) -> tuple[bool, list[str]]:
+    def validate_synthesis(
+        self, response: dict, *, retrieved_note_ids: set[str] | list[str] | None = None
+    ) -> tuple[bool, list[str]]:
         """
         Validate a synthesis response for quality.
 
@@ -2346,7 +2485,7 @@ class MemoryManager:
             (is_valid, list_of_errors)
         """
         validator = get_synthesis_validator()
-        return validator.validate_response(response)
+        return validator.validate_response(response, retrieved_note_ids=retrieved_note_ids)
 
     def check_synthesis_quality(self, response: dict) -> dict:
         """

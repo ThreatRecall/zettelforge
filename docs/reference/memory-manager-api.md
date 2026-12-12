@@ -9,11 +9,13 @@ tags:
   - memorynote
   - schema
   - python
-last_updated: "2026-12-02"
-version: "2.9.0"
+last_updated: "2026-12-11"
+version: "2.11.0"
 ---
 
 # MemoryManager API Reference
+
+This page covers **v2.11.0 source**. The published package is **v2.10.0**. New keyword arguments and citation checks require the source version. See [qualification results and limitations](qualification.md).
 
 Module: `zettelforge.memory_manager`
 
@@ -55,6 +57,8 @@ def remember(
     evolve: bool = False,
     sync: bool = False,
     metadata: Metadata | None = None,
+    *,
+    tlp: str | None = None,
 ) -> tuple[MemoryNote, str]
 ```
 
@@ -64,34 +68,31 @@ def remember(
 | `source_type` | `str` | `"conversation"` | Origin type. Values: `conversation`, `task_output`, `ingestion`, `observation`, `mcp`, `report`. |
 | `source_ref` | `str` | `""` | Source identifier (e.g., `subagent:task_id`, `conversation:session_id`). |
 | `domain` | `str` | `"general"` | Memory domain. Values: `general`, `cti`, `incident`, `threat_intel`, `project`, `personal`, `research`. |
-| `evolve` | `bool` | `False` | Enable memory evolution. When `True`, uses the two-phase Mem0-style pipeline: LLM extracts facts, compares each against existing notes, and decides ADD/UPDATE/DELETE/NOOP. Cannot be combined with `metadata=`. The MCP server and web API default to `evolve=True`. |
-| `sync` | `bool` | `False` | When `False` (default), causal enrichment and LLM NER are deferred to a background worker and the call returns in ~45ms (fast path). When `True`, the call blocks until background enrichment completes. |
-| `metadata` | `Metadata \| None` | `None` | Optional structured `Metadata` template (e.g. `Metadata(detection=DetectionMeta(...))` for Sigma/YARA ingestion, or `Metadata(tlp="TLP:AMBER")`). Deep-copied per note; unset `domain`/`tier` fall back to method arguments. Rejected if combined with `evolve=True`. |
+| `evolve` | `bool` | `False` | Enable memory evolution. When `True`, uses the two-phase Mem0-style pipeline: LLM extracts facts, compares each against existing notes, and decides ADD/UPDATE/DELETE/NOOP. Only the `tlp` field may be supplied in `metadata` with evolution enabled. The MCP server and web API default to `evolve=True`. |
+| `sync` | `bool` | `False` | When `False` (default), causal enrichment and LLM NER are deferred to a background worker so the caller can continue after the synchronous write. When `True`, the call blocks until background enrichment completes. |
+| `metadata` | `Metadata \| None` | `None` | Optional structured `Metadata` template (e.g. `Metadata(detection=DetectionMeta(...))` for Sigma/YARA ingestion, or `Metadata(tlp="TLP:AMBER")`). Use `evolve=False` for structured templates. |
+| `tlp` | `str \| None` | `None` | Keyword-only source marking. The most restrictive marking from the content header, `tlp` and `metadata.tlp` wins. |
 
-**Returns:** `tuple[MemoryNote, str]` -- the note and status. Status is one of: `"created"` (direct store or ADD), `"updated"` (existing note superseded by refinement), `"corrected"` (existing note superseded by contradiction), `"noop"` (content already captured).
+Direct storage returns the note and `"created"`. With evolution enabled, the manager returns the first result from `remember_with_extraction()` if there is one. Check the returned status and whether a note is present before reading its ID.
 
-**Side effects:** Runs governance validation (GOV-011, AGE-127 prompt-injection guard, optional Presidio PII scan, SEC-011 MemSAD anomaly gate), non-mutating IOC refanging (`hxxp://`, `[.]`, `[@]`, `[:]`) and entity extraction (24 types: 18 regex CTI/IOC types including `sigma_rule`, `yara_rule`, `ipv6`, `cidr`, `asn`, plus 6 LLM NER conversational types) with alias resolution (106 bundled MITRE/MISP mappings + user overrides), RFC-008 salience scoring, SQLite FTS5 indexing (`notes_fts`), supersession check, and knowledge graph update (suppressing RFC1918/loopback/link-local/unspecified IP and CIDR hub nodes, tagging edge `tlp` and `note_id` provenance, and queuing background causal triple extraction and LLM NER in the crash-safe SQLite enrichment ledger).
+New observations use the full UUID suffix in `note_YYYYMMDD_HHMMSS_<32 hex digits>`. SQLite retries a generated ID collision during insertion. Store IDs verbatim. Existing short IDs remain readable and citable. Allow space for longer IDs in downstream systems.
 
-**Raises:** `GovernanceViolationError` if governance validation fails, or `ValueError` if `metadata` is combined with `evolve=True`.
+Writes apply governance checks, index entities and SQLite FTS5 text, check supersession and update the graph. The bundled Enterprise ATT&CK 20.1 vocabulary adds actor and software names and aliases. Matching skips ambiguous terms. A calendar mention describes text in a note and does not set an edge's validity window. Background causal extraction and LLM entity recognition use the enrichment ledger.
+
+A governance failure raises `GovernanceViolationError`. Passing metadata fields beyond `tlp` with `evolve=True` raises `ValueError`.
 
 ```python
 mm = MemoryManager()
 
-# Direct store (fast, no LLM evolution)
+# Direct store
 note, status = mm.remember(
-    "APT28 deployed X-Agent via spearphishing targeting NATO members",
+    "The report mentions APT28.",
     source_type="report",
     source_ref="https://example.com/report-123",
-    domain="cti"
-)
-
-# With evolution (LLM compares against existing notes)
-note, status = mm.remember(
-    "APT28 stopped using X-Agent, switched to HeadLace backdoor",
     domain="cti",
-    evolve=True,  # X-Agent note gets superseded
+    tlp="TLP:AMBER",
 )
-# status == "updated" — old note marked superseded
+print(status, note.id)
 ```
 
 ### `remember_chunked`
@@ -105,10 +106,14 @@ def remember_chunked(
     domain: str = "general",
     chunk_size: int = 800,
     sync: bool = False,
+    *,
+    tlp: str | None = None,
 ) -> list[MemoryNote]
 ```
 
-Splits long content into chunks of up to `chunk_size` characters and stores each chunk via `remember()` with linked provenance. Useful for bulk ingestion without running the LLM two-phase extractor.
+Packs sentences toward a target of `chunk_size` characters. A longer sentence can form a larger chunk. Short inputs retain their original reference. For split reports, pass a distinct, nonempty `source_ref` so retrieval can group `#c0`, `#c1` and subsequent chunks under that report.
+
+Each chunk inherits the source marking. The manager validates each note and commits it independently in SQLite. Vector indexing batches up to 32 passages. Earlier accepted chunks can remain in storage if a later one fails.
 
 ### `remember_with_extraction`
 
@@ -121,8 +126,10 @@ def remember_with_extraction(
     domain: str = "general",
     context: str = "",
     min_importance: int = 3,
-    max_facts: int = 5
-) -> List[Tuple[Optional[MemoryNote], str]]
+    max_facts: int = 5,
+    *,
+    tlp: str | None = None,
+) -> list[tuple[MemoryNote | None, str]]
 ```
 
 | Parameter | Type | Default | Description |
@@ -134,6 +141,7 @@ def remember_with_extraction(
 | `context` | `str` | `""` | Rolling summary for disambiguation during extraction. |
 | `min_importance` | `int` | `3` | Facts scored below this threshold are discarded. Range: 1--10. |
 | `max_facts` | `int` | `5` | Maximum facts to extract per call. |
+| `tlp` | `str \| None` | `None` | Source marking applied to extracted facts. |
 
 **Returns:** `List[Tuple[Optional[MemoryNote], str]]` -- list of `(note_or_None, status)` tuples. Status values: `"added"`, `"updated"`, `"corrected"`, `"noop"`.
 
@@ -163,8 +171,10 @@ def remember_report(
     domain: str = "cti",
     min_importance: int = 3,
     max_facts: int = 10,
-    chunk_size: int = 3000
-) -> List[Tuple[Optional[MemoryNote], str]]
+    chunk_size: int = 3000,
+    *,
+    tlp: str | None = None,
+) -> list[tuple[MemoryNote | None, str]]
 ```
 
 | Parameter | Type | Default | Description |
@@ -175,7 +185,8 @@ def remember_report(
 | `domain` | `str` | `"cti"` | Memory domain. |
 | `min_importance` | `int` | `3` | Importance threshold for extracted facts. |
 | `max_facts` | `int` | `10` | Maximum facts per chunk. |
-| `chunk_size` | `int` | `3000` | Maximum characters per chunk before splitting on sentence boundaries. |
+| `chunk_size` | `int` | `3000` | Target characters per chunk when splitting on sentence boundaries. |
+| `tlp` | `str \| None` | `None` | Source marking combined with report headers before the split. |
 
 **Returns:** `List[Tuple[Optional[MemoryNote], str]]` -- aggregated results across all chunks.
 
@@ -219,24 +230,14 @@ def recall(
 | `k` | `int` | `10` | Maximum number of results to return. |
 | `include_links` | `bool` | `True` | Expand results to include directly linked notes. |
 | `exclude_superseded` | `bool` | `True` | Filter out notes that have been superseded by newer notes. |
-| `include_expired` | `bool` | `False` | When `False` (default), filters out notes whose TTL (`is_expired()`) has elapsed. Note: this overrides note TTL only and does **not** traverse revoked or expired graph edges (use `traverse_graph(..., include_expired=True)` to inspect historical edges). |
+| `include_expired` | `bool` | `False` | Set `True` for expired notes and historical graph edges, including revoked or out-of-window edges. Supersession and TLP filters still apply. |
 | `caller` | `str \| None` | `None` | Optional caller identifier recorded in telemetry and OCSF audit events. |
 | `actor` | `str \| None` | `None` | Backward-compatible alias for `caller` in telemetry attribution. |
 | `max_tlp` | `str \| None` | `None` | Optional TLP 2.0 sensitivity ceiling (`TLP:CLEAR`, `TLP:GREEN`, `TLP:AMBER`, `TLP:AMBER+STRICT`, `TLP:RED`). Notes and traversed graph edges exceeding `max_tlp` are excluded (fail-closed). |
 
-**Returns:** `list[MemoryNote]` -- ranked by 3-way blended score (vector similarity + graph proximity + SQLite FTS5 BM25 lexical score + RFC-008 salience/spacing/tier boosts + cross-encoder reranking). Notes in the `frozen` memory tier (`tier_frozen_multiplier == 0.0`) are excluded; durable CTI notes (`tier == "A"`, `persistence_semantics == "knowledge"`, CISA KEV, or Sigma/YARA detections) are capped at `cold` and never auto-freeze.
+Returns at most `k` notes. The manager checks the requested domain, TLP ceiling, TTL and supersession before selecting results. It combines vector similarity, graph proximity and SQLite FTS5 lexical matches. Memory tiers with zero weight are excluded from blended ranking. An embedding outage leaves graph and lexical retrieval available. If the overall recall timeout expires, the manager tries filtered SQLite FTS5 alone.
 
-**Retrieval pipeline:**
-1. AGE-127 prompt-injection guard validation.
-2. Intent classification (keyword + LLM fallback).
-3. Non-mutating IOC refanging, entity extraction, and alias resolution from query.
-4. Vector retrieval via LanceDB (fallback: in-memory cosine similarity).
-5. Graph retrieval via BFS from query entities (skipping high-fanout entities above `entity_max_fanout`, enforcing temporal edge validity and optional `max_tlp`).
-6. Lexical BM25 retrieval via synchronized SQLite FTS5 (`notes_fts`) for exact CTI tokens (mutexes, registry paths, CLI flags, hashes). If vector retrieval times out (`governance.limits.recall_timeout_seconds`) or errors, `recall()` automatically degrades to local SQLite FTS5 lexical results.
-7. 3-way normalized blended ranking with intent policy weights and RFC-008 salience, spacing strength, and lifecycle tier multipliers (filtering frozen notes).
-8. Cross-encoder reranking (when `retrieval.rerank_enabled` is true).
-9. Superseded, expired (note TTL), and above-`max_tlp` note filtering.
-10. Access count increment on returned notes.
+For recognized ATT&CK IDs, `recall()` can also find reports that mention the technique by name. Use `recall_technique()` for a direct identifier lookup. See [retrieval policies](retrieval-policies.md) for scope, chunk selection and reranking.
 
 ```python
 notes = mm.recall("What tools does APT28 use?", domain="cti", k=5, max_tlp="TLP:AMBER")
@@ -253,6 +254,10 @@ def recall_entity(
     entity_value: str,
     k: int = 5,
     max_tlp: str | None = None,
+    *,
+    domain: str | None = None,
+    include_expired: bool = False,
+    exclude_superseded: bool = True,
 ) -> list[MemoryNote]
 ```
 
@@ -262,8 +267,18 @@ def recall_entity(
 | `entity_value` | `str` | *(required)* | Entity value (case-insensitive lookup; alias-resolved). |
 | `k` | `int` | `5` | Maximum results. |
 | `max_tlp` | `str \| None` | `None` | Optional TLP 2.0 sensitivity ceiling. |
+| `domain` | `str \| None` | `None` | Restrict matches to one domain. |
+| `include_expired` | `bool` | `False` | Include notes past their TTL. |
+| `exclude_superseded` | `bool` | `True` | Set to `False` to include earlier revisions. |
 
-**Returns:** `list[MemoryNote]` -- notes indexed against this entity (filtered by `max_tlp` when provided).
+The last three arguments are keyword-only in v2.11.0 source. The manager resolves aliases, removes duplicate IDs and reads each note before counting it toward `k`. The convenience methods below use the current-note defaults. To inspect earlier revisions and expired notes together, call the general method directly.
+
+```python
+history = mm.recall_entity(
+    "actor", "APT28", domain="cti", max_tlp="TLP:AMBER",
+    include_expired=True, exclude_superseded=False,
+)
+```
 
 ### `recall_cve`
 
@@ -321,9 +336,9 @@ def get_context(
 | `domain` | `str \| None` | `None` | Domain filter. |
 | `k` | `int` | `10` | Maximum notes to retrieve. |
 | `token_budget` | `int` | `4000` | Approximate token limit for output. Truncates at `token_budget * 4` characters. |
-| `max_tlp` | `str \| None` | `None` | Optional TLP 2.0 sensitivity ceiling forwarded to `recall()`. |
+| `max_tlp` | `str \| None` | `None` | Optional TLP 2.0 sensitivity ceiling for notes and linked results. |
 
-**Returns:** `str` -- formatted Markdown context block for agent prompt injection. Returns `"No relevant memories found."` if no results.
+Returns a Markdown context block from the vector retriever. This route omits expired and superseded notes, filters unsafe content, and shows related IDs only for notes included in the safe set. If no vector hits are available it returns `"No relevant memories found."`. If safety checks reject every hit it returns `"No relevant memories passed safety filtering."`. For hybrid fallback during an embedding outage, use `recall()`.
 
 **Output format:**
 ```
@@ -339,6 +354,26 @@ Related: note_id_1, note_id_2
 
 ## Graph Methods
 
+The three graph reads accept `at_time` as a Python `datetime` or ISO 8601 timestamp. SQLite checks edge validity and local source TTL at that instant, defaulting to now. The validity interval includes both endpoints. A later access cannot retroactively renew an expired note. An explicit cutoff excludes local notes created later or without a verifiable creation time.
+
+| Read mode | Edge dates and revocation | Local source notes |
+|---|---|---|
+| Default | Active at the requested time | Exclude expired and superseded sources |
+| `include_expired=True` without `at_time` | Include every interval and revoked edges | Permit expired and superseded sources |
+| `include_expired=True` with `at_time` | Require an active edge at the cutoff | Permit expired and superseded sources created by the cutoff |
+
+Current TLP restrictions apply in every mode. The cutoff cannot reconstruct past markings or supersession history. External IDs without local notes rely on the stored edge properties. Legacy edges without dates have no validity window. On ordinary reads a `SUPERSEDES` link can identify a predecessor without showing its content.
+
+```python
+edges = mm.get_entity_relationships(
+    "actor", "APT28", at_time="2026-01-01T00:00:00Z", max_tlp="TLP:AMBER",
+)
+for edge in edges:
+    print(edge["relationship"], edge["edge_type"], edge["note_id"])
+```
+
+In `cti` and `threat_intel`, supported affirmative statements can produce `asserted` edges such as `USES`, `TARGETS`, `EXPLOITS` and `ATTRIBUTED_TO`. For these text matches, inspect `edge_properties` on direct neighbors for `method="explicit_text"`, `evidence_start` and `evidence_end`. The rules cover a limited set of phrasings. Review the source before accepting a claim. `CO_MENTIONED_WITH` and `MENTIONED_IN` are discovery links only.
+
 ### `get_entity_relationships`
 
 ```python
@@ -349,6 +384,7 @@ def get_entity_relationships(
     *,
     include_expired: bool = False,
     max_tlp: str | None = None,
+    at_time: datetime | str | None = None,
 ) -> list[dict]
 ```
 
@@ -356,8 +392,9 @@ def get_entity_relationships(
 |:----------|:-----|:--------|:------------|
 | `entity_type` | `str` | *(required)* | Entity type (e.g., `actor`, `tool`, `cve`). |
 | `entity_value` | `str` | *(required)* | Entity value. Alias-resolved before lookup. |
-| `include_expired` | `bool` | `False` | When `False` (default), excludes edges that are `revoked`, expired (`valid_until < now`), or not yet active (`valid_from > now`). Set `True` for historical audit. |
-| `max_tlp` | `str \| None` | `None` | Optional TLP 2.0 sensitivity ceiling filtering edges by their `tlp` property. |
+| `include_expired` | `bool` | `False` | Permit historical sources. An explicit cutoff still constrains edge validity. |
+| `max_tlp` | `str \| None` | `None` | TLP ceiling for edges and referenced local source notes. |
+| `at_time` | `datetime \| str \| None` | `None` | Check edge validity and local source eligibility at this instant. |
 
 **Returns:** `list[dict]` -- direct neighbors from the knowledge graph.
 
@@ -372,7 +409,8 @@ def traverse_graph(
     *,
     include_expired: bool = False,
     max_tlp: str | None = None,
-) -> list[dict]
+    at_time: datetime | str | None = None,
+) -> list[list[dict]]
 ```
 
 | Parameter | Type | Default | Description |
@@ -380,10 +418,11 @@ def traverse_graph(
 | `start_type` | `str` | *(required)* | Starting entity type. |
 | `start_value` | `str` | *(required)* | Starting entity value. Alias-resolved before traversal. |
 | `max_depth` | `int` | `2` | Maximum BFS hops. |
-| `include_expired` | `bool` | `False` | When `False` (default), skips `revoked` and temporally out-of-window (`valid_from`/`valid_until`) edges. |
-| `max_tlp` | `str \| None` | `None` | Optional TLP 2.0 sensitivity ceiling applied during traversal. |
+| `include_expired` | `bool` | `False` | Permit historical sources. An explicit cutoff still constrains edge validity. |
+| `max_tlp` | `str \| None` | `None` | TLP ceiling applied during traversal. |
+| `at_time` | `datetime \| str \| None` | `None` | Check edge validity and local source eligibility at this instant. |
 
-**Returns:** `list[dict]` -- all reachable nodes within `max_depth` hops.
+Returns paths of edge steps with source and target fields, `relationship`, `note_id`, `edge_type` and selected `edge_properties`. Community caps `max_depth` at two hops.
 
 ### `ingest_relationship`
 
@@ -399,7 +438,7 @@ def ingest_relationship(
 ) -> None
 ```
 
-Directly adds two alias-resolved entity nodes and a typed relationship edge (e.g. `uses`, `targets`, `detects`, `attributed_to`) to the knowledge graph with optional edge metadata in `properties` (including `valid_from`, `valid_until`, `revoked`, `tlp`, `note_id`).
+Adds an asserted relationship between alias-resolved nodes. Supply a distinct `properties["note_id"]` for each independent source and include `tlp`, `valid_from`, `valid_until` or `revoked` where applicable. Replaying the same endpoints, relationship and source ID updates the existing claim. Omitting the source ID leaves parallel claims indistinguishable. The method writes to SQLite and the legacy graph without creating a note.
 
 ### `provenance_chain`
 
@@ -413,10 +452,11 @@ def provenance_chain(
     *,
     include_expired: bool = False,
     max_tlp: str | None = None,
+    at_time: datetime | str | None = None,
 ) -> list[dict]
 ```
 
-Walks provenance/supersession edges from an entity up to `max_depth` hops (`direction` is `"forward"` or `"backward"`), enforcing temporal edge validity (`include_expired=False` by default) and optional `max_tlp`.
+Walks causal edges from an entity up to `max_depth` hops (`direction` is `"forward"` or `"backward"`). The same cutoff, historical source and TLP rules apply in both directions.
 
 > [!TIP]
 > For undirected shortest-path queries across entities (optionally accelerated by Neo4j via `ZETTELFORGE_NEO4J_PATHFINDING=true`), use `find_shortest_path()` from `zettelforge.knowledge_graph`. See [Configure Neo4j](../how-to/configure-neo4j.md).
@@ -437,46 +477,61 @@ def synthesize(
     caller: str | None = None,
     actor: str | None = None,
     max_tlp: str | None = None,
+    domain: str | None = None,
 ) -> dict[str, Any]
 ```
 
 | Parameter | Type | Default | Description |
 |:----------|:-----|:--------|:------------|
 | `query` | `str` | *(required)* | The question to answer. |
-| `format` | `str` | `"direct_answer"` | Output format. Values: `direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`. |
-| `k` | `int` | `10` | Number of notes to retrieve for context. |
-| `tier_filter` | `list[str] \| None` | `None` | Filter by epistemic tier. Values: `["A"]`, `["A", "B"]`, `["A", "B", "C"]`. `None` uses config default. |
+| `format` | `str` | `"direct_answer"` | Community uses `direct_answer`. Requests for `synthesized_brief`, `timeline_analysis` or `relationship_map` fall back to it without the enterprise extension. |
+| `k` | `int` | `10` | Maximum notes to supply as evidence, capped at 10. |
+| `tier_filter` | `list[str] \| None` | `None` | Allowed epistemic tiers. `None` accepts A, B and C. `[]` selects no evidence. |
 | `caller` | `str \| None` | `None` | Optional caller identifier recorded in telemetry and OCSF audit events. |
 | `actor` | `str \| None` | `None` | Backward-compatible alias for `caller`. |
 | `max_tlp` | `str \| None` | `None` | Optional TLP 2.0 sensitivity ceiling for source notes retrieved for synthesis. |
+| `domain` | `str \| None` | `None` | Restrict both entity and hybrid retrieval to one domain. |
 
-**Returns:** `dict[str, Any]` -- synthesis result with keys for `synthesis`, `metadata` (including high-water-mark `metadata["tlp"]` across all source notes), and `sources`.
+Synthesis starts with entity matches and fills remaining slots from hybrid recall. It excludes expired and superseded notes, applies the requested filters and shares the context budget across distinct notes. The budget estimates four characters per token (`synthesis.max_context_tokens`, default 3,000). With no usable evidence the generator skips model generation and returns a fallback answer.
 
-**Raises:** `TLPEgressViolationError` if a cloud LLM provider (primary or `llm.fallback`, e.g. `litellm`) is configured and any retrieved source note exceeds `governance.cloud_max_tlp` (default `TLP:AMBER`). Note: this fail-closed cloud egress guard runs in `synthesize()` specifically and does not gate synchronous LLM extraction/evolution (`remember(evolve=True)`, `remember_with_extraction()`, `remember_report()`) or background enrichment jobs — use `llm.provider: local` or `ollama` pointed at a trusted local/on-prem `llm.url` with no cloud fallback for strict zero-cloud-egress handling.
+The result contains `query`, `format`, `synthesis`, `metadata`, `sources` and `citation_verification`. The highest query or selected source marking is in `metadata["tlp"]`. A remote provider or fallback can trigger `TLPEgressViolationError` above `governance.cloud_max_tlp` (default `TLP:AMBER`).
 
 ```python
 result = mm.synthesize(
-    "What do we know about APT28?",
-    format="synthesized_brief",
-    tier_filter=["A", "B"],
-    max_tlp="TLP:AMBER",
+    "What do we know about APT28?", domain="cti",
+    tier_filter=["A", "B"], max_tlp="TLP:AMBER",
 )
-print(result["metadata"]["tlp"], result["synthesis"]["summary"])
+print(result["format"], result["metadata"]["tlp"])
+print(result["citation_verification"]["status"])
+for source in result["sources"]:
+    print(source["note_id"], source["source_ref"], source["quote"])
 ```
+
+Each source includes `domain`, `created_at`, `tier`, `tlp` and a verbatim `quote` of up to 500 characters from the supplied passage. In the stored version of that note, `note.content.raw[quote_start:quote_end]` reproduces the quote. These are zero-based Python character offsets with an exclusive end, local to the chunk for chunked notes. `relevance_score` reflects note confidence capped at 1.0.
 
 ### `validate_synthesis`
 
 ```python
-def validate_synthesis(self, response: dict) -> tuple[bool, list[str]]
+def validate_synthesis(
+    self,
+    response: dict,
+    *,
+    retrieved_note_ids: set[str] | list[str] | None = None,
+) -> tuple[bool, list[str]]
 ```
 
-| Parameter | Type | Default | Description |
-|:----------|:-----|:--------|:------------|
-| `response` | `dict` | *(required)* | Synthesis response from `synthesize()`. |
+During generation the manager records IDs supplied in context before asking the model for an answer. Its `citation_verification` report includes `status`, `scope`, `cited_ids`, `unknown_ids` and `claim_support`.
 
-**Returns:** `tuple[bool, list[str]]` -- `(is_valid, list_of_error_strings)`.
+| Status | Meaning |
+|---|---|
+| `verified` | At least one citation was found and all checked IDs belong to the independent retrieval set. |
+| `invalid` | A cited ID or a source ID failed the membership check. |
+| `uncited` | The answer supplied no recognized citations. |
+| `unverified` | Only the response's own source list was available for comparison and cited IDs match it. |
 
-**Opt-in citation grounding (v2.9.0):** `synthesize()` does not automatically call `validate_synthesis()`. Call `validate_synthesis(result)` (or `SynthesisValidator().verify_citations(result, retrieved_note_ids=...)`) after `synthesize()` to verify confidence thresholds, source bounds, and strict citation grounding across both structured source lists and inline `[note_...]` prose citations.
+The scope is `retrieved_note_ids` for independent checks or `response_sources` for a consistency check alone. **Claim support remains `unverified`** even if every ID matches. A real note can contradict the answer.
+
+For separate validation, pass the IDs independently recorded for that generation with `mm.validate_synthesis(response, retrieved_note_ids=recorded_ids)`. This returns `(is_valid, errors)` after checking confidence when supplied, source counts, structured citations and inline `[note_...]` citations. Calling it without the independent set fails strict validation. Never reconstruct that set from the response or a later search.
 
 ### `check_synthesis_quality`
 
@@ -488,7 +543,7 @@ def check_synthesis_quality(self, response: dict) -> dict
 |:----------|:-----|:--------|:------------|
 | `response` | `dict` | *(required)* | Synthesis response from `synthesize()`. |
 
-**Returns:** `dict` -- quality metrics including `score` (0.0--1.0) and `grade`.
+Returns a dictionary with `score` (0.0–1.0), `components` and `quality`. This heuristic combines confidence, source count and response completeness. Claim support requires evidence review.
 
 ---
 
@@ -608,7 +663,7 @@ from zettelforge.note_schema import (
 
 | Field | Type | Default | Description |
 |:------|:-----|:--------|:------------|
-| `id` | `str` | *(required)* | Format: `note_YYYYMMDD_HHMMSS_xxxx`. |
+| `id` | `str` | *(required)* | Opaque note ID. New generated IDs use `note_YYYYMMDD_HHMMSS_<32 hex digits>`. Short legacy IDs remain valid. |
 | `version` | `int` | `1` | Schema version, incremented on evolution. |
 | `created_at` | `str` | *(required)* | ISO 8601 timestamp. |
 | `updated_at` | `str` | *(required)* | ISO 8601 timestamp. |
@@ -734,15 +789,12 @@ class Metadata(BaseModel):
 
 ## LLM Quick Reference
 
-`MemoryManager` is the primary agent interface for ZettelForge (v2.9.0).
+`MemoryManager` is the primary Python interface for ZettelForge.
 
-**Write path:** `remember(content, ..., metadata=None)` stores a note with governance/prompt-injection/MemSAD checks, non-mutating IOC refanging (`hxxp://`, `[.]`, `[@]`, `[:]`), entity extraction (24 types: 18 regex CTI/IOC + 6 LLM NER), alias resolution (106 bundled MITRE/MISP mappings), Von Restorff salience scoring, SQLite FTS5 indexing, supersession checking, and knowledge graph update (suppressing non-routable IP/CIDR hubs and tagging edge TLP/note provenance). With `evolve=True`, runs the two-phase FactExtractor + MemoryUpdater pipeline (incompatible with `metadata=`). Background enrichment (causal triples, LLM NER, A-Mem evolution) is tracked in the crash-safe SQLite enrichment ledger; `replay_orphaned_enrichment_jobs()` recovers abandoned jobs on startup when `enrichment.enabled` is true; pass `sync=True` or call `flush()` to drain. `remember_chunked()`, `remember_with_extraction()`, and `remember_report()` handle chunked and two-phase bulk ingestion.
-
-**Read & lifecycle path:** `recall(..., max_tlp=None)` validates the query against the AGE-127 prompt-injection guard, classifies intent (`FACTUAL`/`TEMPORAL`/`RELATIONAL`/`CAUSAL`/`EXPLORATORY`), runs `BlendedRetriever` (3-way normalized vector + graph + SQLite FTS5 BM25 fusion with local FTS5 fallback on vector timeout/error, RFC-008 salience, spacing strength, & HOT/WARM/COLD/FROZEN tier multipliers excluding frozen notes while capping durable CTI notes at `cold`), applies cross-encoder reranking, and filters superseded/expired/above-TLP notes. `recall_entity(..., max_tlp=None)`, `recall_cve()`, `recall_actor(..., max_tlp=None)`, `recall_technique()`, and `recall_tool()` provide fast entity-indexed lookups. `reinforce_note(note_id)` increments spacing-effect reinforcement and updates `memory_tier`; `refresh_memory_tiers()` recomputes tiers across the store. `get_context(..., max_tlp=None)` formats retrieved notes as Markdown for prompt injection.
-
-**Graph path:** `get_entity_relationships()`, `traverse_graph()`, `ingest_relationship()`, and `provenance_chain()` expose knowledge-graph queries and writes enforcing temporal edge validity (`valid_from`/`valid_until`/`revoked`, override via `include_expired=True`) and optional `max_tlp`; `zettelforge.knowledge_graph.find_shortest_path()` provides undirected shortest-path search (optionally routed to Neo4j).
-
-**Synthesis path:** `synthesize(..., max_tlp=None)` generates TLP-annotated RAG answers (`metadata["tlp"]`) in four formats (`direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`), enforcing the fail-closed synthesis cloud-LLM egress guard (`TLPEgressViolationError` above `governance.cloud_max_tlp`). Opt in to strict citation grounding (structured sources + inline `[note_...]` citations) via `validate_synthesis()` and score responses with `check_synthesis_quality()`.
+- Use `remember(..., tlp=...)` to store a marked observation. Preserve its complete ID. Call `flush()` to drain background work.
+- Use `recall(..., domain=..., max_tlp=...)` for ranked hybrid results or `recall_entity()` for a direct lookup. Both exclude expired and superseded notes by default.
+- Use `get_entity_relationships(..., at_time=...)` or `traverse_graph()` for time-filtered edges. Check provenance and distinguish explicit statements from co-mentions.
+- Use `synthesize(..., domain=..., max_tlp=...)` for an answer with source excerpts. Check `citation_verification` and review claims against the evidence. Independent revalidation requires the original retrieval IDs.
 
 **MemoryNote schema:** Notes have five sub-models: `Content`, `Semantic`, `Embedding` (768-dim `nomic-ai/nomic-embed-text-v1.5-Q`), `Links`, and `Metadata` (including `VulnerabilityMeta`, `DetectionMeta`, TLP 2.0 `tlp`, epistemic `tier` A/B/C, and RFC-008 `salience_score`, `reinforcement_counter`, and `memory_tier`).
 

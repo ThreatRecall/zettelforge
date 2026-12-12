@@ -187,3 +187,34 @@ class TestConcurrentSaveAndMutate:
         assert indexer._dirty is True
         indexer._flush_sync()
         assert indexer._dirty is False
+
+
+@pytest.mark.parametrize("transient", [True, False])
+def test_save_retries_busy_destination_only(indexer, monkeypatch, transient):
+    indexer.save()
+    original = indexer.index_path.read_bytes()
+    indexer.add_note("test", {"actor": ["Example"]})
+    replace = os.replace
+    attempts = []
+
+    def busy(source, target):
+        # Other indexers can flush on background timers during this test.
+        if target != indexer.index_path:
+            return replace(source, target)
+        attempts.append(source)
+        if transient and len(attempts) == 2:
+            return replace(source, target)
+        raise PermissionError("busy destination")
+
+    monkeypatch.setattr("zettelforge.entity_indexer.os.replace", busy)
+    if transient:
+        indexer.save()
+        assert len(attempts) == 2
+        assert json.loads(indexer.index_path.read_bytes())["actor"]["example"] == ["test"]
+    else:
+        with pytest.raises(PermissionError, match="busy"):
+            indexer.save()
+        assert len(attempts) == 5
+        assert indexer.index_path.read_bytes() == original
+    assert len(set(attempts)) == 1
+    assert not Path(attempts[0]).exists()

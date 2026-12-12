@@ -4,6 +4,25 @@ All notable changes to ZettelForge are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — 2.11.0 source candidate
+
+### Fixed
+
+- Retry collisions on generated IDs without replacing independent observations. Preserve explicit-ID imports and updates.
+- Apply expiry, supersession, domain and TLP checks before selecting sources. Recheck the current note after ranking. Historical reads no longer renew expired notes.
+- Preserve distinct graph claims through JSONL replay, enforce historical cutoffs and remove attached graph projections on local deletion. Retry a temporarily busy index destination.
+- Verify citations against retrieved IDs. Matching self-reported sources alone remain unverified. Return source-relative quote offsets and a separate claim-support status.
+
+### Changed
+
+- Add offline ATT&CK names, validated calendar mentions, conservative explicit relationship extraction and source spans. Preserve user aliases.
+- Give exact CTI identifiers their own lexical candidates, expand known names, prefer distinct chunk sources and rerank query-relevant passages.
+- Order FTS5 matches by rank, use sparse anomaly calculations and batch chunk vector updates. See the [upgrade notes](docs/how-to/upgrade.md).
+
+### Evaluation
+
+- Add the [Spec 004 baseline](benchmarks/qualification/README.md), [Spec 005 comparison](benchmarks/qualification/results-2.11/README.md), reproducible adapters and inventory validation. Independent analyst judgments and claim support remain unverified.
+
 ## [2.10.0] - 2026-12-11
 
 ### Fixed

@@ -33,8 +33,28 @@ class StoreGraphSource:
     isolated store yields phantom note IDs and unbounded BFS cost.
     """
 
-    def __init__(self, store: "StorageBackend") -> None:
+    def __init__(
+        self,
+        store: "StorageBackend",
+        *,
+        domain: str | None = None,
+        include_expired: bool = False,
+        exclude_superseded: bool = True,
+        max_tlp: str | None = None,
+    ) -> None:
+        from zettelforge.sqlite_backend import SQLiteBackend
+
         self._store = store
+        self._policy = (
+            dict(
+                domain=domain,
+                include_expired=include_expired,
+                exclude_superseded=exclude_superseded,
+                max_tlp=max_tlp,
+            )
+            if isinstance(store, SQLiteBackend)
+            else {}
+        )
 
     def get_node(self, entity_type: str, entity_value: str) -> dict | None:
         return self._store.get_kg_node(entity_type, entity_value)
@@ -43,7 +63,7 @@ class StoreGraphSource:
         return self._store.get_kg_node_by_id(node_id)
 
     def get_outgoing_edges(self, node_id: str) -> list[dict]:
-        return self._store.get_kg_edges_from(node_id)
+        return self._store.get_kg_edges_from(node_id, **self._policy)
 
 
 @dataclass

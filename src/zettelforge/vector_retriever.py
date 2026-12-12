@@ -98,6 +98,10 @@ class VectorRetriever:
         include_links: bool = True,
         use_lancedb: bool = True,
         return_scores: bool = False,
+        *,
+        max_tlp: str | None = None,
+        include_expired: bool = False,
+        exclude_superseded: bool = True,
     ) -> list[MemoryNote] | list[tuple]:
         """
         Retrieve notes relevant to query using LanceDB vector search.
@@ -108,13 +112,26 @@ class VectorRetriever:
                 similarity scores. Enables proper score fusion in BlendedRetriever
                 instead of broken position-rank scoring.
         """
+        if k <= 0:
+            return []
+
+        def allowed(note: MemoryNote) -> bool:
+            return note.eligible(
+                domain=domain,
+                max_tlp=max_tlp,
+                include_expired=include_expired,
+                exclude_superseded=exclude_superseded,
+            )
+
         query_vector = get_embedding(query)
         if not self._is_valid_embedding(query_vector):
             return []
 
         if use_lancedb and self.store.lancedb is not None:
             try:
-                results = self._retrieve_via_lancedb(query, domain, k, include_links, query_vector)
+                results = self._retrieve_via_lancedb(
+                    query, domain, k, include_links, query_vector, allowed
+                )
                 if results:
                     if return_scores:
                         return results  # Already (note, score) tuples
@@ -123,13 +140,19 @@ class VectorRetriever:
                 _logger.warning("lancedb_retrieval_failed_fallback_memory", exc_info=True)
 
         # Fallback: In-memory cosine similarity (always works)
-        results = self._retrieve_via_memory(query, domain, k, include_links, query_vector)
+        results = self._retrieve_via_memory(query, domain, k, include_links, query_vector, allowed)
         if return_scores:
             return results  # Already (note, score) tuples
         return [note for note, _ in results]
 
     def _retrieve_via_lancedb(
-        self, query: str, domain: str | None, k: int, include_links: bool, query_vector: list[float]
+        self,
+        query: str,
+        domain: str | None,
+        k: int,
+        include_links: bool,
+        query_vector: list[float],
+        allowed: Callable[[MemoryNote], bool],
     ) -> list[tuple]:
         """Retrieve using LanceDB vector similarity search."""
 
@@ -147,29 +170,34 @@ class VectorRetriever:
             try:
                 table = self.store.lancedb.open_table(table_name)
 
-                # Perform vector search using correct LanceDB API
-                search_results = (
-                    table.search(query_vector)
-                    .distance_type("cosine")
-                    .select(["id", "content"])
-                    .limit(k * 2)
-                    .to_list()
-                )
-
-                # Convert to MemoryNote objects
-                for row in search_results:
-                    note_id = row.get("id")
-                    # Hydrate only from the authoritative store.
-                    note = self._get_note(note_id)
-                    if (
-                        note
-                        and row.get("content") == note.content.raw[:500]
-                        and (not domain or note.metadata.domain == domain)
-                    ):
-                        score = row.get("_distance", 0)
-                        # Convert distance to similarity (LanceDB returns distance, lower is better)
-                        # For cosine: similarity = 1 - distance
-                        all_results.append((note, 1.0 - score))
+                # Refill after filtering stale or unauthorized matches. Hydrate
+                # only the new IDs on each round and stop when the index is exhausted.
+                depth = 2 * k
+                seen = set()
+                matched = 0
+                while True:
+                    rows = (
+                        table.search(query_vector)
+                        .distance_type("cosine")
+                        .select(["id", "content"])
+                        .limit(depth)
+                        .to_list()
+                    )
+                    before = len(seen)
+                    for row in rows:
+                        nid = row["id"]
+                        if nid in seen:
+                            continue
+                        seen.add(nid)
+                        note = self._get_note(nid)
+                        if note and allowed(note) and row.get("content") == note.content.raw[:500]:
+                            all_results.append((note, 1.0 - row["_distance"]))
+                            matched += 1
+                            if matched >= k:
+                                break
+                    if matched >= k or len(rows) < depth or len(seen) == before:
+                        break
+                    depth *= 2
 
             except Exception as e:
                 _logger.error(
@@ -185,7 +213,7 @@ class VectorRetriever:
         results = self._apply_entity_boost_scored(results, query)
 
         if include_links and results:
-            results = self._expand_via_links_scored(results, k * 2)
+            results = self._expand_via_links_scored(results, k * 2, allowed)
 
         for note, _ in results:
             note.increment_access()
@@ -220,7 +248,7 @@ class VectorRetriever:
         return boosted
 
     def _expand_via_links_scored(
-        self, initial_results: list[tuple], max_results: int
+        self, initial_results: list[tuple], max_results: int, allowed: Callable[[MemoryNote], bool]
     ) -> list[tuple]:
         """Expand (note, score) results by including directly linked notes with decayed score."""
         all_ids = set(n.id for n, _ in initial_results)
@@ -231,7 +259,7 @@ class VectorRetriever:
                 if len(expanded) >= max_results:
                     break
                 linked_note = self._get_note(linked_id)
-                if linked_note and linked_note.id not in all_ids:
+                if linked_note and linked_note.id not in all_ids and allowed(linked_note):
                     # Linked notes get half the parent's score (hop decay)
                     expanded.append((linked_note, score * 0.5))
                     all_ids.add(linked_note.id)
@@ -267,7 +295,13 @@ class VectorRetriever:
         return [note for note, _ in boosted]
 
     def _retrieve_via_memory(
-        self, query: str, domain: str | None, k: int, include_links: bool, query_vector: list[float]
+        self,
+        query: str,
+        domain: str | None,
+        k: int,
+        include_links: bool,
+        query_vector: list[float],
+        allowed: Callable[[MemoryNote], bool],
     ) -> list[tuple]:
         """Fallback: In-memory cosine similarity. Returns List[Tuple[MemoryNote, float]]."""
         candidates = self._get_candidates(domain)
@@ -282,6 +316,8 @@ class VectorRetriever:
         scored = []
         invalid_embeddings = 0
         for note in candidates:
+            if not allowed(note):
+                continue
             # Ensure valid embedding before comparison
             note_vector = self._ensure_note_embedding(note)
 
@@ -314,7 +350,7 @@ class VectorRetriever:
         results = scored[:k]  # Keep (note, score) tuples
 
         if include_links and results:
-            results = self._expand_via_links_scored(results, k * 2)
+            results = self._expand_via_links_scored(results, k * 2, allowed)
 
         for note, _ in results:
             note.increment_access()
@@ -350,12 +386,7 @@ class VectorRetriever:
         """
         Format retrieved notes for injection into agent prompt.
         """
-        from zettelforge.governance_validator import tlp_allowed
-
-        fetch_k = max(k * 5, 50) if max_tlp else k
-        notes = self.retrieve(query=query, domain=domain, k=fetch_k)
-        if max_tlp:
-            notes = [n for n in notes if tlp_allowed(n.metadata.tlp, max_tlp)][:k]
+        notes = self.retrieve(query=query, domain=domain, k=k, max_tlp=max_tlp)[:k]
 
         if not notes:
             return "No relevant memories found."
@@ -383,6 +414,7 @@ class VectorRetriever:
 
         context_parts = [f"## Relevant Memories ({len(safe_notes)} notes)\n"]
 
+        safe_ids = {n.id for n in safe_notes}
         for i, note in enumerate(safe_notes, 1):
             confidence = note.metadata.confidence
             recency = note.created_at[:10]
@@ -391,8 +423,9 @@ class VectorRetriever:
             context_parts.append(f"Context: {note.semantic.context}")
             context_parts.append(f"Content: {note.content.raw[:300]}...")
 
-            if note.links.related:
-                context_parts.append(f"Related: {', '.join(note.links.related)}")
+            related = [nid for nid in note.links.related if nid in safe_ids]
+            if related:
+                context_parts.append(f"Related: {', '.join(related)}")
 
         context = "\n".join(context_parts)
         if len(context) > token_budget * 4:

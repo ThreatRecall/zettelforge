@@ -10,12 +10,38 @@ tags:
   - graph-traversal
   - blended-retriever
 last_updated: "2026-12-11"
-version: "2.10.0"
+version: "2.11.0"
 ---
 
 # Retrieval Policies Reference
 
-Modules: `zettelforge.intent_classifier`, `zettelforge.vector_retriever`, `zettelforge.graph_retriever`, `zettelforge.blended_retriever`
+This page covers **v2.11.0 source**. The published **v2.10.0** release predates the technique expansion, chunk selection and passage ranking described here. For the measured effect on each workload and open limitations, see [qualification](qualification.md).
+
+## Choosing a lookup
+
+```python
+from zettelforge.memory_manager import MemoryManager
+
+mm = MemoryManager()
+reports = mm.recall("T1059.001", domain="cti", k=5, max_tlp="TLP:AMBER")
+indexed = mm.recall_entity(
+    "attack_pattern", "T1059.001", domain="cti", k=5, max_tlp="TLP:AMBER",
+)
+```
+
+- `recall()` searches reports by meaning, graph connections and text. A recognized technique ID can also find reports containing its title.
+- `recall_entity()` looks up indexed mentions and checks each matched note before counting it toward `k`. Use it when the entity itself matters.
+- `get_context()` formats vector hits for a prompt. It can return no context during an embedding outage even when hybrid recall finds lexical hits.
+
+These methods exclude expired and superseded notes by default. Set `domain` and `max_tlp` explicitly when results need those boundaries. See the [MemoryManager API](memory-manager-api.md#read-methods) for historical options.
+
+## ATT&CK queries and report chunks
+
+The offline Enterprise ATT&CK 20.1 vocabulary maps active technique IDs to names. A complete ID in `cti`, `threat_intel` or an unscoped search triggers two lexical lookups. The first preserves literal ID matches, and the second adds title hits. The title also drives the vector query and cross-encoder. Literal IDs in the selected pool retain priority after reranking. A parent ID does not count as a literal match inside a dotted sub-technique ID.
+
+A complete technique title in an explicit `cti` or `threat_intel` search also puts lexical hits first. Ordinary questions, partial titles and other domains use regular blending. A title hit is a search lead and requires source review before attaching a technique label.
+
+For chunked reports, provide a nonempty, distinct `source_ref` to `remember_chunked()`. The manager recognizes the resulting `report-id#c0`, `report-id#c1` pattern. It takes one passage per domain and report first, then uses additional passages to fill the available slots. This preference applies within the candidate pool. It can still return several chunks from the same report. The separate `remember_report()` fact extraction path uses a different naming convention.
 
 ---
 
@@ -48,25 +74,21 @@ class QueryIntent(Enum):
 
 ### Keyword Matching (Primary)
 
-The classifier scores each intent by counting keyword matches against the query.
+The classifier counts matching substrings in the lowercased query. The table lists examples.
 
 | Intent | Keywords |
 |:-------|:---------|
-| `FACTUAL` | `cve-`, `cve `, `vulnerability`, `exploit`, `malware`, `tool`, `actor`, `apt`, `threat`, `what is`, `what was`, `which` |
+| `FACTUAL` | `cve-`, `cve `, `vulnerability`, `exploit`, `threat`, `what is`, `who is`, `identify` |
 | `TEMPORAL` | `when`, `timeline`, `since`, `before`, `after`, `changed`, `history`, `previously`, `earlier`, `latest`, `recent` |
 | `RELATIONAL` | `who uses`, `who targets`, `who conducts`, `related to`, `connected to`, `associated with`, `linked to`, `uses tool` |
 | `CAUSAL` | `why`, `because`, `caused by`, `enables`, `leads to`, `results in`, `due to`, `reason for` |
 | `EXPLORATORY` | `tell me about`, `explain`, `describe`, `overview`, `information on`, `details about`, `context` |
 
-**Classification logic:**
-1. Count keyword hits per intent.
-2. If best score >= 2: return intent with confidence = `min(1.0, score / 4)`. Method: `keyword`.
-3. If best score < 2 and LLM fallback enabled: classify via LLM. Method: `llm`. Confidence: `0.8`.
-4. If LLM fallback disabled or fails: return `EXPLORATORY` with confidence `0.3`. Method: `default`.
+For two or more hits on the highest-scoring intent, the classifier returns that intent with confidence `min(1.0, score / 4)`. One hit with no competing intent yields confidence `0.6`. Otherwise the default classifier returns `EXPLORATORY` with confidence `0.3`.
 
 ### LLM Fallback
 
-Model: configured via `llm.model` (default `qwen3.5:9b`). Temperature: `0.1`. Max tokens: `20`.
+The default manager uses keyword classification only. An explicitly constructed `IntentClassifier(use_llm_fallback=True)` can ask the configured model to resolve ambiguous queries with up to 20 tokens at temperature 0.1. A recognized answer gets confidence `0.8`. If the call fails or returns an unrecognized intent, the classifier returns `EXPLORATORY` at `0.5`.
 
 ---
 
@@ -83,7 +105,7 @@ Each intent maps to a retrieval policy that controls how results from different 
 | `EXPLORATORY` | 0.5 | 0.2 | 0.2 | 0.1 | 10 |
 | `UNKNOWN` | 0.4 | 0.2 | 0.2 | 0.2 | 5 |
 
-**Weight semantics:** Weights control the contribution of each retrieval source to the final blended score. They do not need to sum to 1.0 (the BlendedRetriever normalizes implicitly through score combination). `top_k` is the suggested number of results to return.
+The table shows the policy returned by `get_traversal_policy()`. The default blender consumes `vector`, `graph` and a lexical weight of `0.3`. It adds weighted channel scores without renormalizing their weights. The manager handles entity and temporal logic separately. The caller's `k` controls the final result limit.
 
 ---
 
@@ -144,10 +166,7 @@ skips vector retrieval while graph and lexical retrieval remain available.
 | LanceDB | `use_lancedb=True` and LanceDB returns usable candidates | `similarity = 1.0 - cosine_distance` |
 | In-memory | LanceDB disabled, unavailable or returns no usable candidates | Direct cosine similarity |
 
-With the SQLite backend, `MemoryManager` resolves candidate IDs against
-SQLite and supplies the notes for in-memory scans. LanceDB searches up to
-`2 * k` rows per domain, then checks each candidate's stored content prefix
-against the current note before ranking.
+With SQLite, the manager resolves LanceDB IDs against the current note store. For a vector request of size `k`, LanceDB starts with up to `2 * k` rows per domain. It checks the stored prefix against the first 500 characters of the current note and applies the domain, TLP and lifecycle filters. When excluded rows leave too few hits, the search doubles its depth until it has sufficient matches, exhausts the table or finds no new IDs. A prefix match alone cannot detect edits beyond character 500.
 
 Exact cosine search is the default. An [offline rebuild](../how-to/maintain-lancedb.md)
 with `--ann-min-rows N` creates a cosine IVF_FLAT index only for domains with
@@ -157,17 +176,23 @@ threshold on a later write does not create an index.
 
 ---
 
+## SQLite FTS5 lexical search
+
+The SQLite backend normalizes query text, quotes up to 24 tokens of at least two characters and joins them with `OR`. It ranks matching notes using FTS5's `rank` column and returns positive BM25 scores for fusion. Domain, supersession, TLP and TTL predicates run before the SQL limit. Strong token overlap can match a report even when the exact phrase is absent.
+
+If vector retrieval fails, graph and lexical retrieval can still contribute. If the entire recall pipeline exceeds `governance.limits.recall_timeout_seconds`, the manager runs a separate filtered lexical search. That fallback keeps technique expansion and chunk selection but skips the cross-encoder. If FTS5 is unavailable or the search fails it returns an empty list.
+
+---
+
 ## GraphRetriever Scoring
 
 Module: `zettelforge.graph_retriever`
 
 ### BFS Traversal
 
-Starting from each query entity, BFS traverses the knowledge graph up to `max_depth` hops.
+The manager searches the graph of the current store breadth-first, starting from alias-resolved query entities. Hybrid recall requests two hops. The manager skips query entities whose note fanout exceeds `retrieval.entity_max_fanout` (default 25). A nonpositive value disables that guard.
 
-```python
-max_depth = retrieval.max_graph_depth  # default: 2
-```
+By default, traversal skips revoked and out-of-window edges. Stored source notes are checked against the requested filters. Use `include_expired=True` in `recall()` only for historical retrieval. For edge validity at a specific time, use the [graph methods](memory-manager-api.md#graph-methods).
 
 ### Score Formula
 
@@ -280,12 +305,14 @@ class BlendedRetriever:
 
 ## Cross-Encoder Reranking & Fanout Guard
 
-After blending, `MemoryManager.recall()` optionally reranks top candidates using an ONNX cross-encoder (`retrieval.rerank_model`, default `Xenova/ms-marco-MiniLM-L-6-v2`):
+Before applying the final `k` limit, `MemoryManager.recall()` can reorder up to `rerank_max_candidates` eligible notes with an ONNX cross-encoder (`retrieval.rerank_model`, default `Xenova/ms-marco-MiniLM-L-6-v2`). Even `k=1` can compare several notes. It skips reranking for fewer than two eligible candidates and keeps the previous order if reranking fails.
+
+For a long note the cross-encoder sees a bounded verbatim passage. The selector prefers a complete query phrase, then the most distinct query terms within the character budget. It breaks ties by proximity and then earliest occurrence. With no match it uses the prefix. The character limit bounds model input. Finding the passage can still require a scan of the full note.
 
 | Parameter | Config Key | Default | Description |
 |:----------|:-----------|:--------|:------------|
-| `rerank_enabled` | `retrieval.rerank_enabled` | `true` | Kill switch (`ZETTELFORGE_RERANK_ENABLED=false`) |
-| `rerank_max_candidates` | `retrieval.rerank_max_candidates` | `8` | Max blended candidates passed to cross-encoder |
+| `rerank_enabled` | `retrieval.rerank_enabled` | `true` | Set `ZETTELFORGE_RERANK_ENABLED=false` to skip cross-encoder inference. |
+| `rerank_max_candidates` | `retrieval.rerank_max_candidates` | `8` | Maximum selected notes passed to the cross-encoder |
 | `rerank_doc_chars` | `retrieval.rerank_doc_chars` | `256` | Max characters per candidate document passed to cross-encoder |
 | `rerank_threads` | `retrieval.rerank_threads` | `8` | ONNX intra-op thread count for cross-encoder |
 | `entity_max_fanout` | `retrieval.entity_max_fanout` | `25` | Entities mapped to more notes than this are skipped in graph/entity augmentation |
@@ -294,58 +321,32 @@ After blending, `MemoryManager.recall()` optionally reranks top candidates using
 
 ## Full Retrieval Pipeline
 
+```text
+Query guard, keyword intent and entity resolution
+  |
+  +-- Vector search with optional link expansion
+  +-- Graph traversal with fanout and validity checks
+  +-- SQLite FTS5 with optional technique title expansion
+  |
+  v
+Eligible channel hits -> tier filter -> score normalization and fusion
+  |
+  v
+Salience, lifecycle and spacing adjustments
+  |
+  v
+Entity and causal additions, lexical priority for recognized CTI queries
+  |
+  v
+Eligibility check -> literal ID priority -> distinct report selection
+  |
+  v
+Optional passage reranking -> restore literal ID priority -> select up to k
+  |
+  v
+Recheck current notes and record access -> list[MemoryNote]
 ```
-Query
-  |
-  v
-Prompt-injection guard (AGE-127)
-  |
-  v
-IntentClassifier.classify(query) -> QueryIntent + traversal policy weights
-  |
-  v
-[3-Way Retrieval]
-  +--> VectorRetriever.retrieve(query, domain, k)
-  |      cosine similarity + entity boost + link expansion
-  |      (no usable query vector -> skip this channel)
-  |
-  +--> GraphRetriever.retrieve_note_ids(query_entities, max_depth)
-  |      BFS from resolved entities (skipping high-fanout entities > entity_max_fanout,
-  |      enforcing temporal edge validity + optional max_tlp), score = 1/(1+hops)
-  |
-  +--> SQLiteBackend.search_lexical(query, domain, limit)
-         synchronized CTI-friendly FTS5 BM25 (exact mutexes, registry paths, flags, hashes)
-  |
-  v
-BlendedRetriever.blend(...)
-  +--> Filter frozen notes -> min-max normalize (vector, graph, lexical) -> weighted additive fusion
-       -> RFC-008 salience boost, tier multiplier (hot/warm/cold), & spacing strength -> top-k
-  |
-  v
-Cross-encoder reranking (if retrieval.rerank_enabled)
-  |
-  v
-Filter superseded, expired (note TTL), and above-max_tlp notes
-  |
-  v
-Increment access counts
-  |
-  v
-list[MemoryNote]
-```
-
----
 
 ## LLM Quick Reference
 
-ZettelForge's retrieval pipeline validates the query against the AGE-127 prompt-injection guard, classifies query intent, and runs 3-way hybrid retrieval (vector + graph + synchronized SQLite FTS5 BM25) before blending results with intent-specific policy weights, RFC-008 salience/spacing/tier boosts, cross-encoder reranking, and `max_tlp` filtering.
-
-**Intent classification** uses keyword matching first, with LLM fallback for ambiguous low-signal queries. Six intent types exist: `FACTUAL`, `TEMPORAL`, `RELATIONAL`, `CAUSAL`, `EXPLORATORY`, and `UNKNOWN`.
-
-**VectorRetriever** uses cosine similarity and a multiplicative `entity_boost^overlap_count` (default base `2.5`). Only in-memory scoring applies the `0.15` default threshold. LanceDB uses exact search by default and supports opt-in IVF_FLAT.
-
-**GraphRetriever** runs BFS from alias-resolved query entities (`score = 1/(1+hops)`, default `max_depth=2`), skipping high-fanout entities above `retrieval.entity_max_fanout` (`25`), and enforcing temporal edge validity (`valid_from`/`valid_until`/`revoked`) and optional `max_tlp`.
-
-**SQLite FTS5 (`search_lexical()`)** scores exact CTI tokens (mutexes, registry paths, CLI flags, hashes) via BM25 over `notes_fts` and serves as the local fallback when the overall recall pipeline exceeds `governance.limits.recall_timeout_seconds`.
-
-**BlendedRetriever** filters out `frozen` notes (tier multiplier `0.0`) before min-max normalizing vector, graph, and lexical scores to `[0, 1]`, combines signals with policy weights (multi-channel hits receive additive scores), and applies the RFC-008 post-fusion formula `base_score * (1 + (salience - 0.5) * salience_weight) * tier_multiplier * spacing_strength` (`hot=1.0`, `warm=0.5`, `cold=0.1`, `frozen=0.0`; authoritative/durable CTI notes are capped at `cold`). `blend_rrf()` offers 3-way rank-based RRF fusion with the same post-fusion boosts. Final candidates (up to `rerank_max_candidates=8`, truncated to `rerank_doc_chars=256`) are reordered by `Xenova/ms-marco-MiniLM-L-6-v2` when `retrieval.rerank_enabled` is true.
+Use `recall(query, domain=..., k=..., max_tlp=...)` for hybrid search. The manager combines vector, graph and FTS5 signals with lifecycle and salience adjustments. It prioritizes lexical hits for recognized technique queries, prefers distinct reports and optionally reranks the first eight notes using passages of up to 256 characters each. Direct entity lookup, vector context and synthesis use different selection rules. A retrieved note or title match alone cannot establish that a claim is true.

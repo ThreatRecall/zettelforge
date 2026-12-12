@@ -1,0 +1,70 @@
+{
+  "command": "python -m benchmarks.qualification.cticonnect --data ../spec004-data/cticonnect --output benchmarks/qualification/results/cticonnect.json",
+  "config": {
+    "backend": "sqlite",
+    "baseline": "cce4044c401f87b063c0c51462ce54c51c8e9ac5",
+    "embedding": "nomic-ai/nomic-embed-text-v1.5-Q",
+    "embedding_provider": "fastembed",
+    "embedding_threads": 2,
+    "enrichment": false,
+    "fastembed": "0.9.1",
+    "generative_llm": false,
+    "lancedb": "0.42.1",
+    "llm": "mock",
+    "logical_cpus": 16,
+    "platform": "Windows",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "product": "2.10.0",
+    "python": "3.12.13",
+    "rerank_threads": null,
+    "reranker": null,
+    "sqlite": "3.50.4"
+  },
+  "context_sets": 54,
+  "corpus_reports": 321,
+  "counts": {
+    "all_sources_retained": 333,
+    "complete_body_in_context": 1,
+    "complete_body_in_quote": 0,
+    "guarded_reports": 1,
+    "outside_set_sources": 0,
+    "qa_rows": 341,
+    "requested_report_instances": 158,
+    "source_quotes": 1007,
+    "stored_report_instances": 157
+  },
+  "dataset": "CTIConnect multi-document synthesis",
+  "distinct_referenced_reports": 150,
+  "license": "CC BY 4.0",
+  "limitations": [
+    "The supplied candidate lists have no distractors. This does not estimate open-corpus ranking.",
+    "The mock generator isolates source selection. Textual entailment, answer quality and analyst utility are unmeasured.",
+    "The complete-body check inspects the shipped context builder once per stored report instance. Summaries can contain partial evidence.",
+    "Context sets can share reports. No fitting or random QA split is used."
+  ],
+  "revision": "554797d69a51147f1f98fad7198cb2d2b183d0e9",
+  "scope": "Conditional source retention under MemoryManager.synthesize(k=10) in a separate store per supplied context.",
+  "sha256": {
+    "https://raw.githubusercontent.com/peng-gao-lab/CTIConnect/554797d69a51147f1f98fad7198cb2d2b183d0e9/corpus_reports/preprocessed_reports.jsonl": "0c9d70a2a997b76782c1947584a7fde2c898a3de94d8c66b1af24ddf6477b430",
+    "https://raw.githubusercontent.com/peng-gao-lab/CTIConnect/554797d69a51147f1f98fad7198cb2d2b183d0e9/data/multi_doc_synthesis/csc.jsonl": "4b6b58cd78355da308a7531c0a72f1003143f4c04e9fff5831f696ce234283e7",
+    "https://raw.githubusercontent.com/peng-gao-lab/CTIConnect/554797d69a51147f1f98fad7198cb2d2b183d0e9/data/multi_doc_synthesis/mla.jsonl": "74c58883ff578b0d26b3ec1f2511392d39e2a1c315b480a21fe84d3700d780eb",
+    "https://raw.githubusercontent.com/peng-gao-lab/CTIConnect/554797d69a51147f1f98fad7198cb2d2b183d0e9/data/multi_doc_synthesis/tap.jsonl": "ed97452acb273063569baa6f6f10c535d99a4591543b8ad1a7d4bd7fb851b09c"
+  },
+  "source_recall_macro_by_question": 0.9921798631476051,
+  "source_recall_macro_by_set": 0.9938271604938271,
+  "status": "measured",
+  "tasks": {
+    "csc": {
+      "rows": 111,
+      "source_recall": 0.975975975975976
+    },
+    "mla": {
+      "rows": 95,
+      "source_recall": 1.0
+    },
+    "tap": {
+      "rows": 135,
+      "source_recall": 1.0
+    }
+  }
+}

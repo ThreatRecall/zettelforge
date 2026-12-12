@@ -1,0 +1,38 @@
+{
+  "median_ms": {
+    "1": 2689.542,
+    "32": 62.408
+  },
+  "milliseconds_by_batch_size": {
+    "1": [
+      2689.542,
+      2881.844,
+      2327.647
+    ],
+    "32": [
+      53.898,
+      62.408,
+      111.1
+    ]
+  },
+  "runtime": {
+    "baseline": "cce4044c401f87b063c0c51462ce54c51c8e9ac5",
+    "embedding": "nomic-ai/nomic-embed-text-v1.5-Q",
+    "embedding_threads": 8,
+    "enrichment": false,
+    "fastembed": "0.9.1",
+    "generative_llm": false,
+    "lancedb": "0.42.1",
+    "logical_cpus": 16,
+    "platform": "Windows",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "product": "2.11.0",
+    "python": "3.12.13",
+    "rerank_threads": 8,
+    "reranker": "Xenova/ms-marco-MiniLM-L-6-v2",
+    "source_sha256": "e021215e3e077608b332e357347153a46ffcdea8a157afc4f5a4a30183fcda7b",
+    "sqlite": "3.50.4"
+  },
+  "scope": "64 synthetic 768-dimensional vectors. Fresh table per trial. One warm-up then three trials per batch size. Time includes all writes and excludes data preparation, embedding, readback and cleanup.",
+  "verified_rows_per_trial": 64
+}

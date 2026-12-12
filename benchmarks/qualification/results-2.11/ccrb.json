@@ -1,0 +1,87 @@
+{
+  "runtime": {
+    "baseline": "cce4044c401f87b063c0c51462ce54c51c8e9ac5",
+    "embedding": "nomic-ai/nomic-embed-text-v1.5-Q",
+    "embedding_threads": 8,
+    "enrichment": false,
+    "fastembed": "0.9.1",
+    "generative_llm": false,
+    "lancedb": "0.42.1",
+    "logical_cpus": 16,
+    "platform": "Windows",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "product": "2.11.0",
+    "python": "3.12.13",
+    "rerank_threads": 8,
+    "reranker": "Xenova/ms-marco-MiniLM-L-6-v2",
+    "source_sha256": "e021215e3e077608b332e357347153a46ffcdea8a157afc4f5a4a30183fcda7b",
+    "sqlite": "3.50.4"
+  },
+  "scope": "Generated test labels, separate full indexes, title and text, SQLite write_note and search_lexical only. Exponential gain, binary cutoff >=2. Single warm pass. Source-specific rights.",
+  "sha256": {
+    "advisories": {
+      "corpus.jsonl": "9e4403ac5acd93767f4e7557959118bab53615a769fe0bc20ee1e5ed8c336fc8",
+      "qrels_test.jsonl": "f73a6a012d5fb48297282710723aa1772ba615836fe3b3595447988031d594d0",
+      "queries_test.jsonl": "feea0ae5a6d30dcee57ba91b25655a705d4c5c2c5f0aa458698004e1e1e8c8cd"
+    },
+    "attack": {
+      "corpus.jsonl": "3895f58737eb468bafb701d76db3002d3987c802daa59aedae297a2a75ca1f57",
+      "qrels_test.jsonl": "d1660473fc4459cb41645dbea95d1795dc1590df7095220a9e2ae2bddfc4621d",
+      "queries_test.jsonl": "15865d7929e89770588b90dc1402b01793d03e4f726e0c948cbe9e9f04f6cf67"
+    },
+    "cve": {
+      "corpus.jsonl": "435755069c7f8e23d54c41c1c94b017b5d0c1e1a3a921186d5b1bc4e8494356e",
+      "qrels_test.jsonl": "c1d8cce30497456b68bd383c7abde12071e9671b2c9ce4ade1402219421b7c5a",
+      "queries_test.jsonl": "36045927df52dce06cbb109b85bc097204e1aabdda45520dfc86298a6cd809da"
+    }
+  },
+  "source": "https://huggingface.co/datasets/continuum-oss/ccrb/resolve/43e2585f9afaf41844eb120fad25de9c9569fa56/data/",
+  "track": "ccrb",
+  "tracks": {
+    "advisories": {
+      "calls": 456,
+      "documents": 69369,
+      "hit1": 0.407895,
+      "hit10": 0.557018,
+      "judged_slots10": 0.283114,
+      "judgments": 6173,
+      "mrr10": 0.451254,
+      "ndcg10": 0.424123,
+      "p50_ms": 213.497,
+      "p95_ms": 324.287,
+      "recall10": 0.505482,
+      "recall5": 0.457237,
+      "write_seconds": 18.354
+    },
+    "attack": {
+      "calls": 480,
+      "documents": 1493,
+      "hit1": 0.054167,
+      "hit10": 0.2,
+      "judged_slots10": 0.367917,
+      "judgments": 7636,
+      "mrr10": 0.096968,
+      "ndcg10": 0.120232,
+      "p50_ms": 4.202,
+      "p95_ms": 8.39,
+      "recall10": 0.123511,
+      "recall5": 0.093442,
+      "write_seconds": 0.369
+    },
+    "cve": {
+      "calls": 456,
+      "documents": 24296,
+      "hit1": 0.756579,
+      "hit10": 0.857456,
+      "judged_slots10": 0.278947,
+      "judgments": 5928,
+      "mrr10": 0.788206,
+      "ndcg10": 0.804928,
+      "p50_ms": 70.529,
+      "p95_ms": 107.776,
+      "recall10": 0.857456,
+      "recall5": 0.839912,
+      "write_seconds": 7.69
+    }
+  }
+}

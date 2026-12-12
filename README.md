@@ -2,11 +2,11 @@
 
 <!-- mcp-name: io.github.rolandpg/zettelforge -->
 
-**The only agentic memory system built for cyber threat intelligence.**
+**Local, source-linked memory for cyber threat intelligence.**
 
-When a senior analyst leaves, two or three years of context walks out with them — customer environments, prior investigations, actor TTPs, false-positive patterns, every hard-won "wait, we've seen this before." ZettelForge is an agentic memory system built so that context stays with the team.
+Store analyst notes and reports, look up an actor by alias, and trace an answer back to the evidence behind it. ZettelForge exposes the same SQLite-backed memory to Python applications and MCP clients.
 
-It extracts CVEs, threat actors, IOCs, and ATT&CK techniques from analyst notes and threat reports, resolves aliases (APT28 = Fancy Bear = STRONTIUM = Sofacy), builds a STIX 2.1 knowledge graph, and serves every past investigation back to your analysts — and to Claude Code via MCP — in natural language. Local retrieval requires no API key. Preload models for offline use and review provider settings before handling marked content.
+ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes text and embeddings, and keeps a graph of observations and relationships. Local retrieval requires no API key. Preload models for offline use and review provider settings before handling marked content.
 
 [![PyPI](https://img.shields.io/pypi/v/zettelforge)](https://pypi.org/project/zettelforge/)
 [![Downloads/month](https://static.pepy.tech/personalized-badge/zettelforge?period=month&units=international_system&left_color=grey&right_color=blue&left_text=downloads%2Fmonth)](https://pepy.tech/projects/zettelforge)
@@ -19,7 +19,7 @@ It extracts CVEs, threat actors, IOCs, and ATT&CK techniques from analyst notes 
 
 **[Star](https://github.com/ThreatRecall/zettelforge) · [`pip install zettelforge`](https://pypi.org/project/zettelforge/) · [Docs](https://docs.threatrecall.ai/) · [ThreatRecall (hosted)](https://threatrecall.ai) · [Changelog](CHANGELOG.md)**
 
-> **v2.10.0** (2026-12-11) preserves independent observations, carries TLP markings through derived notes, separates co-mentions from asserted graph relationships, and exposes synthesis sources and citation checks over MCP. See the [changelog](CHANGELOG.md) and [retrieval measurements](benchmarks/cti-2.10.md).
+> **Release status**  Package installs use [v2.10.0](https://github.com/ThreatRecall/zettelforge/releases/tag/v2.10.0). The **v2.11.0 source candidate** fixes a reproducible ID collision and expired evidence in actor lookup and synthesis. It also changes technique search, claim history and citation checks. [See the comparison and remaining qualification gaps](docs/reference/qualification.md).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ThreatRecall/zettelforge/master/docs/assets/demo.gif" width="720" alt="ZettelForge demo -- CTI agentic memory in action">
@@ -27,7 +27,7 @@ It extracts CVEs, threat actors, IOCs, and ATT&CK techniques from analyst notes 
 
 > If ZettelForge fits a CTI workflow you run, a star is the fastest signal that this category is worth continuing to invest in.
 
-## Upgrading to 2.10.0
+## Install and upgrade
 
 Use Python 3.11+ and run `python -m pip install -U zettelforge`. SQLite adds
 the recent-note index on open. Review historical supersession and graph
@@ -42,13 +42,13 @@ General-purpose AI memory systems don't fix this for security teams. They can't 
 
 ZettelForge was built for analysts who think in threat graphs. It extracts CVEs, threat actors, IOCs (including defanged indicators), and ATT&CK techniques automatically, resolves aliases across naming conventions, records co-mentions and asserted relationships in a temporal knowledge graph, enforces TLP 2.0 boundaries, and retrieves memories using 3-way intent-aware hybrid search -- all in-process, with no external API dependency.
 
-> Memory augmentation closes 33% of the gap between small and large models on CTI tasks ([CTI-REALM, Microsoft 2026](https://www.microsoft.com/en-us/security/blog/2026/03/20/cti-realm-a-new-benchmark-for-end-to-end-detection-rule-generation-with-ai-agents/), using GPT-4 as the large-model baseline). See [full benchmark report](benchmarks/BENCHMARK_REPORT.md) for methodology and comparisons.
+For measured behavior on public reports, passages and incident data, see the [independent benchmark results](benchmarks/qualification/results-2.11/README.md). The [earlier benchmark report](benchmarks/BENCHMARK_REPORT.md) covers different tasks and models.
 
 | Capability | ZettelForge | Mem0 | Graphiti | Cognee |
 |---|---|---|---|---|
 | CTI entity extraction & IOC refanging (24 types) | Yes | No | No | No |
 | STIX 2.1 ontology & temporal edge validity | Yes | No | Partial | No |
-| Threat actor alias resolution | Yes (106 bundled MITRE/MISP aliases) | No | No | No |
+| Threat actor alias resolution | Yes (offline vocabulary and custom aliases) | No | No | No |
 | 3-way hybrid search (Vector + Graph + CTI FTS5 BM25) | Yes | No | No | No |
 | TLP 2.0 read filtering & fail-closed cloud egress guard | Yes | No | No | No |
 | Knowledge graph with causal triples | Yes | No | Yes | Yes |
@@ -75,19 +75,19 @@ ZettelForge was built for analysts who think in threat graphs. It extracts CVEs,
 
 **Knowledge Graph, Temporal Validity & Opt-in Neo4j Path-Finding** -- Entities become nodes, co-occurrence becomes edges, and non-routable IP/CIDR ranges (RFC 1918, loopback, link-local, documentation) are suppressed so internal addresses never become cross-incident hubs. Edges carry TLP provenance and enforce temporal validity (`valid_from`, `valid_until`, `revoked`) across standard and causal traversals. SQLite is the zero-config system of record; optionally enable Neo4j (`pip install zettelforge[neo4j]`, `ZETTELFORGE_NEO4J_PATHFINDING=true`) with the standalone sync job (`python -m zettelforge.scripts.neo4j_sync`) for ~20x faster undirected shortest-path queries.
 
-**Bundled MITRE ATT&CK / MISP Alias Resolution** -- Ships with 106 bundled threat-actor and tool alias mappings (`src/zettelforge/data/cti_aliases.json`) so APT28, Fancy Bear, Sofacy, and STRONTIUM resolve to the same canonical node automatically on store and recall in zero-config SQLite mode. Customize or override locally via `~/.amem/entity_aliases.json`.
+**Offline CTI vocabulary.** Existing aliases and local overrides take precedence. The source candidate adds a pinned Enterprise ATT&CK name index and recognizes calendar mentions. It records a directional relation only for a narrow set of explicit statements. Co-mentions remain discovery links. See [vocabulary provenance and limitations](docs/how-to/resolve-aliases.md).
 
 **3-Way Hybrid Retrieval + Salience, Spacing & Tiered Decay (RFC-008)** -- Fuses three retrieval channels weighted by 5-type intent classification (factual, temporal, relational, causal, exploratory): 768-dim fastembed vector similarity (ONNX), BFS knowledge-graph traversal, and a synchronized CTI-friendly SQLite FTS5 BM25 index (`unicode61 tokenchars '._-:/\'` preserving Windows registry paths, mutexes, CLI flags, filenames, and hashes, with automatic local FTS5 fallback when vector retrieval stalls or errors). Results are ranked with Von Restorff salience scoring, spacing-effect reinforcement (`reinforce_note()`), HOT/WARM/COLD/FROZEN lifecycle tiers (`refresh_memory_tiers()`), and cross-encoder reranking. Authoritative/durable CTI notes (Tier A, CISA KEV, detection rules, and `knowledge` semantics) are capped at `COLD` and never auto-frozen.
 
 **Memory Evolution** -- Independent notes can share an actor or CVE. With `evolve=True`, a model can propose a specific correction. Use `mm.mark_note_superseded(old_id, new_id)` for an explicit same-domain replacement. Include older versions with `exclude_superseded=False`.
 
-**Write-Time, Prompt-Injection & Citation Defenses** -- CTI-calibrated deterministic prompt-injection guardrails (AGE-127) across remember/recall/synthesis boundaries (allowing legitimate analyst prose like `bypass firewall/Sigma rules` and TTP playbooks while blocking adversarial injections), MemSAD-inspired write-time memory anomaly defense (`audit` / `block` / `quarantine`), optional Microsoft Presidio PII detection (`pip install zettelforge[pii]`), and opt-in synthesis citation grounding via `validate_synthesis()` / `SynthesisValidator.verify_citations()` checking both structured source lists and inline `[note_...]` text citations.
+**Write-time checks.** The prompt-injection guard runs at storage, retrieval and synthesis boundaries. Memory anomaly detection supports audit, block and quarantine modes. Microsoft Presidio PII detection is optional.
 
 **Crash-Safe Enrichment Ledger** -- Background causal extraction, LLM NER, and neighbor evolution jobs are tracked in the SQLite RFC-018 enrichment ledger (`enrichment_jobs`). On startup, `replay_orphaned_enrichment_jobs()` recovers abandoned `queued`/`running` jobs with atomic durable worker ownership claims (preventing duplicate execution across concurrent managers), oldest-first paging across large backlogs, bounded retries (`dead_lettered` / `cancelled`), and live ledger health in `get_stats()`.
 
 **Passive & Live OSINT Enrichment** -- Opt-in RFC-016 OSINT executor (`pip install zettelforge[osint]`) enriches domains, IPs, ASNs, netblocks, emails, aliases, and crypto wallets into the knowledge graph with canonical entity resolution.
 
-**RAG Synthesis** -- Synthesize answers across all stored memories with `direct_answer`, `synthesized_brief`, `timeline_analysis`, or `relationship_map` formats, high-water-mark TLP markings, and opt-in source citation verification via `validate_synthesis()`.
+**Synthesis with evidence.** Request a direct answer, brief, timeline or relationship map. In v2.11.0 source, each quote includes character offsets into the stored note. A verified citation means its ID belongs to the independently retrieved source set. Claim support still needs review. See [synthesis and citation validation](docs/reference/memory-manager-api.md).
 
 **In-process by architecture** -- fastembed (ONNX) for embeddings, llama-cpp-python or onnxruntime-genai for optional local LLM inference, SQLite (WAL + FTS5) + LanceDB for storage, and Ollama on localhost by default (or 100+ providers via `pip install zettelforge[litellm]`). No external API keys are required. Outbound network access may occur on first run when embedding/LLM models are downloaded; after models are preloaded, it can run fully offline (including on air-gapped hosts).
 
@@ -161,9 +161,9 @@ Every `remember()` call triggers a pipeline:
 1. **Governance & Security Validation** -- input validation, CTI-calibrated AGE-127 prompt-injection guard, optional Presidio PII scan, and MemSAD write-time anomaly scoring
 2. **Entity Extraction & IOC Refanging** -- non-mutating IOC refanging + regex and LLM NER extract 24 entity types (CVEs, intrusion sets, threat actors, tools, campaigns, ATT&CK techniques, Sigma/YARA rules, IPv4/IPv6/CIDR/ASN, domains, URLs, MD5/SHA1/SHA256, emails, people, locations, organizations, events, activities, temporal references) and resolve aliases against the bundled MITRE/MISP table
 3. **Knowledge Graph & Salience Update** -- entities become nodes (suppressing non-routable IP/CIDR hubs), edges record TLP provenance and temporal bounds, Von Restorff salience score is computed, and LLM infers causal triples
-4. **Vector + Lexical Indexing** -- 768-dim fastembed (ONNX, in-process, 7ms/embed) stored in LanceDB alongside an automatically maintained CTI-friendly SQLite FTS5 BM25 index
+4. **Vector + Lexical Indexing** -- 768-dimensional FastEmbed vectors (ONNX, in-process) stored in LanceDB alongside an automatically maintained CTI-friendly SQLite FTS5 BM25 index
 5. **Retention** -- keep independent observations and record explicit replacement links
-6. **Dual-Stream Write & Crash-Safe Ledger** -- fast path returns in ~45ms; causal enrichment and LLM NER are recorded with durable worker ownership in the SQLite enrichment ledger, deferred to a background worker, and automatically replayed on startup after crashes (when `ZETTELFORGE_ENRICHMENT_ENABLED=true`)
+6. **Dual-Stream Write & Crash-Safe Ledger** -- the synchronous path persists the note; causal enrichment and LLM NER are recorded with durable worker ownership in the SQLite enrichment ledger, deferred to a background worker, and automatically replayed on startup after crashes (when `ZETTELFORGE_ENRICHMENT_ENABLED=true`)
 
 Every `recall()` call blends three retrieval channels:
 
@@ -233,6 +233,10 @@ claude
 Seven tools are exposed: `zettelforge_remember`, `zettelforge_recall` (excludes superseded notes by default and returns full provenance metadata), `zettelforge_synthesize` (returns source references, citation ID checks and high-water-mark `tlp`), `zettelforge_entity` (21 entity types with alias-aware actor routing), `zettelforge_graph`, `zettelforge_stats`, and `zettelforge_sync` (requires enterprise package). All read and graph tools (`zettelforge_recall`, `zettelforge_entity`, `zettelforge_synthesize`, `zettelforge_graph`) accept an optional `max_tlp` ceiling. See the [MCP protocol reference](docs/reference/mcp-protocol.md) for full schemas, JSON-RPC request/response examples, error codes, and the lazy-singleton lifecycle. For troubleshooting, virtualenv paths, and manual tool testing, see [set-up-mcp-server](docs/how-to/set-up-mcp-server.md).
 
 ## Benchmarks
+
+Across 306 technique-ID queries on 182 CyberThreat-Eval reports, reranked Recall@10 rose from **5.49% to 18.87%**. The corresponding first-run p95 went from **127 to 160 ms**. Known labels are a search proxy. Automatic relationship extraction still recovered **0 of 243** mapped AZERG triples.
+
+The [Spec 004 baseline](benchmarks/qualification/README.md) found three controlled failures on v2.10.0. The [Spec 005 candidate](specs/005-evidence-integrity/spec.md) passed all 32 controlled checks and the 100 allowed or denied source decisions. **Production qualification remains open.** Blinded analyst judgments, independently reviewed claim support, a later confirmation set and target-host budgets are still missing. See the [results](benchmarks/qualification/results-2.11/README.md) and [reproduction protocol](benchmarks/qualification/PROTOCOL.md).
 
 In the [v2.10.0 source retrieval comparison](benchmarks/cti-2.10.md), the expected report ranked first on 20 of 20 fixture questions, up from 17. Median latency increased from 6.88 ms to 7.56 ms. The fixture covers eight reports and measures source retrieval only.
 
