@@ -2,6 +2,7 @@
 
 # ruff: noqa: S101
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
@@ -385,6 +386,7 @@ def test_recent_precedent_limit_applies_after_policy_access_and_freshness(tmp_pa
     db.record_decision(
         verdict(revision_id="d5", case_id="other", decided_at=FRI, policy_revision="p2")
     )
+    db.record_decision(verdict(revision_id="d6", case_id="backfill", decided_at=MON))
     [recent] = db.precedents(READER, policy_revision="policy-9", limit=1)
     assert recent["decision"]["revision_id"] == "d2"
 
@@ -474,6 +476,15 @@ def test_linked_notes_digest_and_access_are_rechecked(tmp_path):
         instant = datetime.fromisoformat(original["decision"]["recorded_at"])
         assert not original["needs_review"]
         assert not DecisionMemory(tmp_path, tenant_id="north").facts(READER)
+        note.links.superseded_by = "replacement"
+        manager.store.write_note(note)
+        assert db.replay("case", READER, known_at=instant)["decision"] == original["decision"]
+        assert db.history("case", READER) == [original["decision"]]
+        assert not db.facts(READER)
+        assert ids(db.facts(READER, known_at=instant)) == ["f1"]
+        assert db.replay("case", READER)["reasons"] == ["source_inactive"]
+        assert not db.precedents(READER, policy_revision="policy-9")
+        note.links.superseded_by = None
         note.content.raw = "Edited source"
         manager.store.write_note(note)
         assert db.replay("case", READER, known_at=instant)["reasons"] == []
@@ -486,3 +497,40 @@ def test_linked_notes_digest_and_access_are_rechecked(tmp_path):
         assert not db.history("case", READER)
     finally:
         manager.store.close()
+
+
+def test_reversal_keeps_invalidated_evidence_without_permitting_new_invalid_support(tmp_path):
+    clock = Clock()
+    db = open_store(tmp_path, clock)
+    db.record_fact(fact(), source_text=TEXT)
+    db.record_fact(fact("a1", fact_id="other"), source_text=TEXT)
+    clock.now = WED
+    db.record_decision(verdict())
+    clock.now = FRI
+    db.record_fact(fact("f2", prior_revision_id="f1", valid_until=WED), source_text=TEXT)
+    db.record_fact(
+        fact("a2", fact_id="other", prior_revision_id="a1", retracted=True), source_text=TEXT
+    )
+    change = dict(revision_id="d2", prior_revision_id="d1", decided_at=FRI)
+    with pytest.raises(ValueError):
+        db.record_decision(verdict(**change))
+    with pytest.raises(ValueError):
+        db.record_decision(verdict(**change, reversed=True, evidence=("f1", "a1")))
+    db.record_decision(verdict(**change, reversed=True, disposition="reopened"))
+    assert db.replay("case", READER)["decision"]["reversed"]
+    assert ids(db.replay("case", READER)["evidence"]) == ["f1"]
+    assert ids(db.history("case", READER)) == ["d1", "d2"]
+    assert db.replay("case", READER, valid_at=WED)["decision"]["revision_id"] == "d1"
+    reconcile(db, FRI, blocked=True)
+    assert not db.history("case", READER)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows uses inherited ACLs")
+def test_existing_shared_directory_keeps_new_journal_private(tmp_path):
+    db = open_store(tmp_path, Clock())
+    db.record_fact(fact(), source_text=TEXT)
+    path = tmp_path / "decisions.sqlite3"
+    assert path.stat().st_mode & 0o077 == 0
+    path.chmod(0o644)
+    with pytest.raises(PermissionError):
+        open_store(tmp_path, Clock())

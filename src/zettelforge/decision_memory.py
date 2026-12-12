@@ -104,9 +104,20 @@ class DecisionMemory:
                     raise ValueError("Reopening a feed requires a newer reconciliation")
             tx.append("source", status.source_id, data)
 
-    def _note(self, source_id: str, domain: str, ceiling: str) -> MemoryNote | None:
+    def _note(
+        self, source_id: str, domain: str, ceiling: str, *, archival: bool = False
+    ) -> MemoryNote | None:
         note = self._note_lookup(source_id) if self._note_lookup else None
-        if not note or note.id != source_id or not note.eligible(domain=domain, max_tlp=ceiling):
+        if (
+            not note
+            or note.id != source_id
+            or not note.eligible(
+                domain=domain,
+                max_tlp=ceiling,
+                include_expired=archival,
+                exclude_superseded=not archival,
+            )
+        ):
             return None
         if not tlp_allowed(source_tlp("\n".join(note.content.raw.splitlines())), ceiling):
             return None
@@ -143,7 +154,9 @@ class DecisionMemory:
                     raise ValueError("Fact marking is below the feed restriction")
                 tx.append("fact", fact.fact_id, data)
 
-    def _visible(self, tx: Snapshot, row: Record, scope: Scope, known: datetime) -> bool:
+    def _visible(
+        self, tx: Snapshot, row: Record, scope: Scope, known: datetime, *, archival: bool = False
+    ) -> bool:
         if row["domain"] != scope.domain or not tlp_allowed(row["tlp"], scope.max_tlp):
             return False
         source = row["source_id"]
@@ -162,7 +175,10 @@ class DecisionMemory:
         current = tx.latest("fact", scope.domain, row["fact_id"])
         if not current or not tlp_allowed(current["tlp"], scope.max_tlp):
             return False
-        return not row["linked_note"] or self._note(source, scope.domain, scope.max_tlp) is not None
+        return (
+            not row["linked_note"]
+            or self._note(source, scope.domain, scope.max_tlp, archival=archival) is not None
+        )
 
     def record_decision(self, decision: Decision) -> None:
         """Pin revisions available when the decision was made. Never resolve a floating ID."""
@@ -174,14 +190,26 @@ class DecisionMemory:
                 return
             if decision.decided_at > tx.now:
                 raise ValueError("Decision cannot be in the future")
+            # An inherited citation identifies the evidence being withdrawn.
+            # It can never support a fresh decision without passing the ordinary checks.
+            parent = (
+                tx.revision(decision.prior_revision_id)
+                if decision.reversed and decision.prior_revision_id
+                else None
+            )
             for revision in decision.evidence:
+                inherited = parent is not None and revision in parent["evidence"]
                 fact = tx.revision(revision)
                 if (
                     not fact
                     or "fact_id" not in fact
-                    or not self._visible(tx, fact, scope, decision.decided_at)
+                    or not self._visible(tx, fact, scope, decision.decided_at, archival=inherited)
                 ):
                     raise ValueError("Unavailable evidence")
+                if revision == decision.exception_revision_id and not fact["valid_until"]:
+                    raise ValueError("An exception requires an explicit expiry")
+                if inherited:
+                    continue
                 then = tx.latest("fact", decision.domain, fact["fact_id"], decision.decided_at)
                 if (
                     not then
@@ -189,8 +217,6 @@ class DecisionMemory:
                     or not _applies(fact, decision.decided_at)
                 ):
                     raise ValueError("Evidence was not available and valid at the decision instant")
-                if revision == decision.exception_revision_id and not fact["valid_until"]:
-                    raise ValueError("An exception requires an explicit expiry")
             tx.append("decision", decision.case_id, data)
 
     def facts(
@@ -204,7 +230,8 @@ class DecisionMemory:
             return [
                 _status(tx, row, known)
                 for row in tx.heads("fact", scope.domain, known)
-                if _applies(row, valid) and self._visible(tx, row, scope, known)
+                if _applies(row, valid)
+                and self._visible(tx, row, scope, known, archival=known < tx.now or valid < tx.now)
             ]
 
     def traverse(
@@ -231,7 +258,9 @@ class DecisionMemory:
             while queue:
                 node, depth = queue.popleft()
                 for edge in tx.outgoing(scope.domain, node, known):
-                    if not _applies(edge, valid) or not self._visible(tx, edge, scope, known):
+                    if not _applies(edge, valid) or not self._visible(
+                        tx, edge, scope, known, archival=known < tx.now or valid < tx.now
+                    ):
                         continue
                     result.append({**_status(tx, edge, known), "depth": depth + 1})
                     target = (edge["object_type"], edge["object_value"])
@@ -253,7 +282,7 @@ class DecisionMemory:
         while row:
             for revision in row["evidence"]:
                 fact = tx.revision(revision)
-                if not fact or not self._visible(tx, fact, scope, known):
+                if not fact or not self._visible(tx, fact, scope, known, archival=True):
                     return None
                 if row is decision:
                     pinned.append(fact)
@@ -274,13 +303,15 @@ class DecisionMemory:
             # A linked note has no independent revision log. Its live text must
             # never influence reasons in a historical reconstruction.
             if known == tx.now and fact["linked_note"]:
-                note = self._note(fact["source_id"], scope.domain, scope.max_tlp)
+                note = self._note(fact["source_id"], scope.domain, scope.max_tlp, archival=True)
                 if not note:
                     return None
+                if not note.eligible(domain=scope.domain, max_tlp=scope.max_tlp):
+                    reasons.add("source_inactive")
                 if sha256(note.content.raw.encode()).hexdigest() != fact["source_sha256"]:
                     reasons.add("source_changed")
             current = tx.latest("fact", scope.domain, fact["fact_id"], known)
-            if current is None or not self._visible(tx, current, scope, known):
+            if current is None or not self._visible(tx, current, scope, known, archival=True):
                 return None
             if current["revision_id"] != fact["revision_id"]:
                 reasons.add("retracted" if current["retracted"] else "corrected")
@@ -339,8 +370,8 @@ class DecisionMemory:
             raise ValueError("Limit must be between 1 and 100")
         with self._journal.transaction() as tx:
             result = []
-            for row in tx.heads("decision", scope.domain, tx.now):
-                if row["policy_revision"] != policy_revision or row["reversed"]:
+            for row in tx.policy_heads(scope.domain, policy_revision):
+                if row["reversed"]:
                     continue
                 item = self._project(tx, row, scope, tx.now)
                 if item and not item["needs_review"]:

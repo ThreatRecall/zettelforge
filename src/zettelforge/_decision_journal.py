@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
@@ -62,6 +63,19 @@ class Snapshot:
         for row in rows:
             yield _load(row)
 
+    def policy_heads(self, domain: str, policy_revision: str) -> Iterator[Record]:
+        """Filter on the latest case version. A backfill must not displace a later verdict."""
+        rows = self.db.execute(
+            """SELECT * FROM events AS d
+               WHERE d.kind='decision' AND d.domain=? AND d.policy_revision=?
+               AND d.seq=(SELECT seq FROM events WHERE kind='decision' AND domain=d.domain
+                           AND identity=d.identity ORDER BY recorded_at DESC, seq DESC LIMIT 1)
+               ORDER BY d.decided_at DESC,d.seq DESC""",
+            (domain, policy_revision),
+        )
+        for row in rows:
+            yield _load(row)
+
     def outgoing(self, domain: str, node: tuple[str, str], cutoff: datetime) -> Iterator[Record]:
         """Use the adjacency index, but test each candidate against the entire fact chain."""
         at = stamp(cutoff)
@@ -80,8 +94,8 @@ class Snapshot:
 
     def append(self, kind: str, key: str, data: Record) -> None:
         self.db.execute(
-            """INSERT INTO events(kind, domain, identity, revision_id, recorded_at, body, subject_type, subject)
-               VALUES (?,?,?,?,?,?,?,?)""",
+            """INSERT INTO events(kind, domain, identity, revision_id, recorded_at, body, subject_type, subject, policy_revision, decided_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
             (
                 kind,
                 data["domain"],
@@ -91,6 +105,8 @@ class Snapshot:
                 json.dumps(data, sort_keys=True, ensure_ascii=False, allow_nan=False),
                 data.get("subject_type"),
                 data.get("subject"),
+                data.get("policy_revision"),
+                stamp(datetime.fromisoformat(data["decided_at"])) if kind == "decision" else None,
             ),
         )
 
@@ -111,7 +127,23 @@ class Journal:
         self._path = directory.resolve() / "decisions.sqlite3"
         self._tenant_id = tenant_id
         self._clock = clock
-        with closing(sqlite3.connect(self._path, timeout=10)) as db, db:
+        # Create with owner-only access even when an existing data directory
+        # is traversable. Windows inherits access control from the directory.
+        try:
+            fd = os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            if self._path.is_symlink() or not self._path.is_file():
+                raise ValueError("Expected a regular journal file") from None
+            if os.name == "posix" and self._path.stat().st_mode & 0o077:
+                raise PermissionError(
+                    "Restrict the decision journal to its owner before opening"
+                ) from None
+        else:
+            os.close(fd)
+        with (
+            closing(sqlite3.connect(self._path.as_uri() + "?mode=rw", uri=True, timeout=10)) as db,
+            db,
+        ):
             db.execute("BEGIN IMMEDIATE")
             tables = {
                 row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -129,7 +161,10 @@ class Journal:
             db.execute("""CREATE TABLE events(
                         seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, domain TEXT NOT NULL,
                         identity TEXT NOT NULL, revision_id TEXT UNIQUE,
-                        recorded_at TEXT NOT NULL, body TEXT NOT NULL, subject_type TEXT, subject TEXT)""")
+                        recorded_at TEXT NOT NULL, body TEXT NOT NULL, subject_type TEXT, subject TEXT,
+                        policy_revision TEXT, decided_at TEXT)""")
+            db.execute("""CREATE INDEX policy_time ON events
+                        (domain,policy_revision,decided_at DESC,seq DESC) WHERE kind='decision'""")
             db.execute("""CREATE INDEX outgoing ON events
                         (domain,subject_type,subject,seq DESC) WHERE kind='fact'""")
             db.execute("""CREATE INDEX as_of ON events
