@@ -7,6 +7,7 @@ Only the important facts proceed to storage, reducing redundancy and noise.
 
 from dataclasses import dataclass
 
+from zettelforge.governance_validator import assert_tlp_cloud_egress_allowed, source_tlp
 from zettelforge.json_parse import extract_json
 from zettelforge.log import get_logger
 from zettelforge.prompt_injection_guard import assert_no_prompt_injection
@@ -37,10 +38,13 @@ class FactExtractor:
         self,
         content: str,
         context: str = "",
+        *,
+        tlp: str | None = None,
     ) -> list[ExtractedFact]:
         assert_no_prompt_injection(content, field="fact_extractor.content")
         if context:
             assert_no_prompt_injection(context, field="fact_extractor.context")
+        assert_tlp_cloud_egress_allowed([], tlp=source_tlp(content, tlp, source_tlp(context)))
         prompt = self._build_prompt(content, context)
 
         try:

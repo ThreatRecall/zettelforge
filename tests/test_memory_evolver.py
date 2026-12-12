@@ -156,13 +156,18 @@ class TestEvaluateEvolution:
 
 
 class TestApplyEvolution:
+    @staticmethod
+    def _manager(neighbor):
+        mm = MagicMock()
+        source = _make_note("new-1", "new context")
+        mm.store.get_note_by_id.side_effect = {source.id: source, neighbor.id: neighbor}.get
+        return mm
+
     @patch("zettelforge.memory_evolver.get_embedding", return_value=[0.2] * 768)
     def test_preserves_original_in_previous_raw(self, _mock_embed):
-        mm = MagicMock()
-        mm.store._rewrite_note = MagicMock()
-        evolver = MemoryEvolver(mm)
-
         neighbor = _make_note("old-1", "APT28 is Russian")
+        mm = self._manager(neighbor)
+        evolver = MemoryEvolver(mm)
 
         evolved = evolver.apply_evolution(neighbor, "APT28 is Russian and uses Gamefish", "new-1")
 
@@ -171,11 +176,9 @@ class TestApplyEvolution:
 
     @patch("zettelforge.memory_evolver.get_embedding", return_value=[0.2] * 768)
     def test_increments_evolution_count(self, _mock_embed):
-        mm = MagicMock()
-        mm.store._rewrite_note = MagicMock()
-        evolver = MemoryEvolver(mm)
-
         neighbor = _make_note("old-1", "APT28 is Russian")
+        mm = self._manager(neighbor)
+        evolver = MemoryEvolver(mm)
         assert neighbor.metadata.evolution_count == 0
 
         evolver.apply_evolution(neighbor, "Updated content", "new-1")
@@ -183,22 +186,18 @@ class TestApplyEvolution:
 
     @patch("zettelforge.memory_evolver.get_embedding", return_value=[0.2] * 768)
     def test_records_evolved_by(self, _mock_embed):
-        mm = MagicMock()
-        mm.store._rewrite_note = MagicMock()
-        evolver = MemoryEvolver(mm)
-
         neighbor = _make_note("old-1", "APT28 is Russian")
+        mm = self._manager(neighbor)
+        evolver = MemoryEvolver(mm)
         evolver.apply_evolution(neighbor, "Updated", "new-1")
 
         assert "new-1" in neighbor.evolved_by
 
     @patch("zettelforge.memory_evolver.get_embedding", return_value=[0.2] * 768)
     def test_re_embeds_with_new_content(self, mock_embed):
-        mm = MagicMock()
-        mm.store._rewrite_note = MagicMock()
-        evolver = MemoryEvolver(mm)
-
         neighbor = _make_note("old-1", "original")
+        mm = self._manager(neighbor)
+        evolver = MemoryEvolver(mm)
         evolver.apply_evolution(neighbor, "evolved text", "new-1")
 
         mock_embed.assert_called_once_with("evolved text")
@@ -206,11 +205,9 @@ class TestApplyEvolution:
 
     @patch("zettelforge.memory_evolver.get_embedding", return_value=[0.2] * 768)
     def test_persists_via_rewrite(self, _mock_embed):
-        mm = MagicMock()
-        mm.store._rewrite_note = MagicMock()
-        evolver = MemoryEvolver(mm)
-
         neighbor = _make_note("old-1", "original")
+        mm = self._manager(neighbor)
+        evolver = MemoryEvolver(mm)
         evolver.apply_evolution(neighbor, "evolved", "new-1")
 
         mm.store._rewrite_note.assert_called_once_with(neighbor)
@@ -227,6 +224,7 @@ class TestRollback:
         note.content.previous_raw = "Original content"
         note.metadata.evolution_count = 1
 
+        mm.store.get_note_by_id.return_value = note
         assert evolver.rollback(note) is True
         assert note.content.raw == "Original content"
         assert note.content.previous_raw is None
@@ -241,6 +239,7 @@ class TestRollback:
         note.content.previous_raw = "Original"
         note.metadata.evolution_count = 2
 
+        mm.store.get_note_by_id.return_value = note
         evolver.rollback(note)
         assert note.metadata.evolution_count == 1
 
@@ -261,6 +260,7 @@ class TestRollback:
         note = _make_note("old-1", "Evolved")
         note.content.previous_raw = "Original"
 
+        mm.store.get_note_by_id.return_value = note
         evolver.rollback(note)
         mock_embed.assert_called_once_with("Original")
 
@@ -274,6 +274,7 @@ class TestRollback:
         note.content.previous_raw = "Original"
         note.metadata.evolution_count = 0
 
+        mm.store.get_note_by_id.return_value = note
         evolver.rollback(note)
         assert note.metadata.evolution_count == 0
 
@@ -295,7 +296,7 @@ class TestEvolveNeighbors:
 
         evolver = MemoryEvolver(mm, k=5)
         new_note = _make_note("new-1", "APT28 uses Gamefish")
-
+        mm.store.get_note_by_id.side_effect = {new_note.id: new_note, neighbor.id: neighbor}.get
         report = evolver.evolve_neighbors(new_note)
 
         assert report["candidates_found"] == 1

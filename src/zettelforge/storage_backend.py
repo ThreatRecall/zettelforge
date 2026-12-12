@@ -11,6 +11,7 @@ BLOCKER-3 prep: KG edge methods accept note_id for provenance tracking.
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
 from zettelforge.note_schema import MemoryNote
@@ -29,6 +30,10 @@ class StorageBackend(ABC):
     """Abstract storage backend for ZettelForge persistence layer."""
 
     # ── Note Operations ──────────────────────────────────────────────────
+
+    def write_transaction(self) -> AbstractContextManager[None]:
+        """Group related writes on backends with transactional storage."""
+        return nullcontext()
 
     @abstractmethod
     def write_note(self, note: MemoryNote) -> None:
@@ -74,6 +79,14 @@ class StorageBackend(ABC):
     def delete_note(self, note_id: str) -> bool:
         """Delete a note by ID.  Returns True if the note existed."""
         ...
+
+    def update_memory_tier(self, note_id: str, tier: str) -> None:
+        """Update only lifecycle metadata without rewriting a stale snapshot."""
+        with self.write_transaction():
+            note = self.get_note_by_id(note_id)
+            if note is not None:
+                note.metadata.memory_tier = tier
+                self.rewrite_note(note)
 
     def mark_access_dirty(self, note_id: str) -> None:
         """Increment access count and update last_accessed timestamp.

@@ -4,8 +4,8 @@ description: "Upgrade paths between ZettelForge releases, with required migratio
 diataxis_type: "how-to"
 audience: "Operator / Maintainer"
 tags: [upgrade, migration, release, breaking-changes]
-last_updated: "2026-12-02"
-version: "2.9.0"
+last_updated: "2026-12-11"
+version: "2.10.0"
 ---
 
 # Upgrade ZettelForge
@@ -18,6 +18,7 @@ the full list of changes per release see
 
 | From -> To | Required action | Data migration? |
 |-----------|-----------------|-----------------|
+| 2.9.x -> 2.10.0 | Upgrade and review the historical evidence below | SQLite adds an index on open |
 | 2.8.x -> 2.9.0 | **Python 3.11+** + fresh venv (`pip install -U zettelforge`); see [Security Update 2.9.0](../security-update-2.9.0.md) | No (auto-backfill on open) |
 | 2.7.x -> 2.8.0 | `pip install -U zettelforge` | No |
 | 2.6.x -> 2.7.0 | `pip install -U zettelforge` (MemSAD defense ships in `audit` mode) | No |
@@ -27,6 +28,29 @@ the full list of changes per release see
 | 2.1.x -> 2.2.x | `pip install -U zettelforge` + run JSONL -> SQLite migration | **Yes** |
 | 2.0.x -> 2.2.x | Upgrade in two hops via 2.1.x is recommended but not required | **Yes** |
 | < 2.0 | Not supported -- export notes manually, fresh-install 2.2.x | **Yes** |
+
+## 2.9.x -> 2.10.0
+
+1. Stop writers, back up the data directory including SQLite and LanceDB,
+   then run `python -m pip install zettelforge==2.10.0` with Python 3.11+.
+   Allow space for the new domain and time index on first open.
+2. Historical supersession decisions and graph labels are preserved. Compare
+   recall with `exclude_superseded=False` to check old replacements against
+   the original reports. Prior automatic relationship labels can represent
+   co-occurrence. New co-mentions use `CO_MENTIONED_WITH`.
+3. Check source markings on older derived notes before enabling remote
+   providers. The upgrade cannot infer missing TLP labels or re-extract
+   previously missed aliases. To regenerate these, ingest the reviewed
+   original reports into a fresh directory and compare before switching.
+4. If embedding failures occurred, or the model changed, keep all clients
+   stopped and run `python scripts/rebuild_index.py` from the tagged source
+   checkout with the intended `AMEM_DATA_DIR` and provider. This replaces
+   derived vectors only. After an interrupted maintenance run, keep clients
+   stopped and rebuild from SQLite again or restore the backup.
+   [Vector maintenance](maintain-lancedb.md) covers optional IVF_FLAT.
+5. Restart clients and verify a marked write, source ID and permitted recall.
+   For rollback, stop clients and restore both the prior environment and
+   matching data backup. Preserve any newer reports for later replay.
 
 ## 2.8.x -> 2.9.0 (Python 3.11+, security update, RFC-008 salience/spacing/decay, Spec 002 CTI hardening, Neo4j seam)
 

@@ -11,7 +11,6 @@ Conversational Entity Extension (RFC-001):
 
 import atexit
 import contextlib
-import fcntl
 import ipaddress
 import json
 import os
@@ -21,6 +20,7 @@ import threading
 from pathlib import Path
 from typing import ClassVar
 
+from zettelforge.alias_resolver import bundled_mention_patterns
 from zettelforge.json_parse import extract_json
 from zettelforge.log import get_logger
 from zettelforge.prompt_injection_guard import assert_no_prompt_injection
@@ -30,6 +30,8 @@ _logger = get_logger("zettelforge.entity_indexer")
 
 class EntityExtractor:
     """Extract entities from text using regex (CTI) and LLM (conversational) patterns."""
+
+    _BUNDLED_MENTIONS: ClassVar[dict[str, re.Pattern[str]]] = bundled_mention_patterns()
 
     _SIGMA_RULE_PREFIXES: ClassVar[tuple[str, ...]] = (
         "win",
@@ -440,6 +442,13 @@ class EntityExtractor:
                 normalized = list(dict.fromkeys(valid_cidrs))
             results[entity_type] = normalized
 
+        # Preserve the matched spelling so resolver overrides still take precedence.
+        for entity_type, pattern in self._BUNDLED_MENTIONS.items():
+            matched = (
+                re.sub(r"[\s-]+", "-", m.group().lower()) for m in pattern.finditer(scan_text)
+            )
+            results[entity_type] = list(dict.fromkeys([*results[entity_type], *matched]))
+
         # Person names from dialogue format
         person_matches = self._PERSON_PATTERN.findall(text)
         persons = set()
@@ -647,11 +656,9 @@ class EntityIndexer:
         )
         try:
             with os.fdopen(fd, "w") as f:
-                fcntl.flock(f, fcntl.LOCK_EX)
                 json.dump(data, f, indent=2)
                 f.flush()
                 os.fsync(f.fileno())
-                fcntl.flock(f, fcntl.LOCK_UN)
             os.replace(tmp_path, self.index_path)  # atomic on POSIX
         except Exception:
             # Best-effort cleanup; raise so caller observes the failure.

@@ -9,8 +9,8 @@ tags:
   - vector-search
   - graph-traversal
   - blended-retriever
-last_updated: "2026-12-02"
-version: "2.9.0"
+last_updated: "2026-12-11"
+version: "2.10.0"
 ---
 
 # Retrieval Policies Reference
@@ -99,7 +99,7 @@ score = cosine_similarity(query_vector, note_vector)
 
 Where `cosine_similarity(a, b) = dot(a, b) / (norm(a) * norm(b))`.
 
-Embedding model: `nomic-embed-text-v1.5-Q` (768 dimensions). Embeddings are generated in-process via fastembed (ONNX).
+The default fastembed model is `nomic-ai/nomic-embed-text-v1.5-Q` (768 dimensions). The configured model and `embedding.dimensions` must agree. Changing models requires an offline rebuild, even when the dimensions match.
 
 ### Entity Boost
 
@@ -109,43 +109,51 @@ Applied when query entities overlap with note entities:
 boosted_score = base_score * (entity_boost ** overlap_count)
 ```
 
-| Parameter | Config Key | Default |
-|:----------|:-----------|:--------|
-| `entity_boost` | `retrieval.entity_boost` | `2.5` |
-| `exact_match_boost` | hardcoded | `1.0` |
+| `VectorRetriever` constructor parameter | Default |
+|:----------------------------------------|:--------|
+| `entity_boost` | `2.5` |
+| `exact_match_boost` | `1.0` |
 
 Exact match boost is applied multiplicatively when a query entity string appears verbatim in the note's raw content.
 
 ### Similarity Threshold
 
-```python
-if score >= similarity_threshold:
-    include_in_results()
-```
-
-| Parameter | Config Key | Default |
-|:----------|:-----------|:--------|
-| `similarity_threshold` | `retrieval.similarity_threshold` | `0.25` (config) / `0.15` (runtime override) |
-
-The runtime constructor defaults to `0.15`, which takes precedence over the config default of `0.25`.
+In-memory scoring keeps candidates with a boosted score at or above
+`VectorRetriever.similarity_threshold` (default `0.15`). `MemoryManager` uses
+the constructor defaults for the threshold and entity boost. The configured
+`retrieval.similarity_threshold` default of `0.25` does not set this cutoff.
+LanceDB candidates are ranked by cosine similarity and the top `k` receive
+the entity boost without a similarity cutoff.
 
 ### Embedding Validation
 
-Vectors are validated before scoring. Invalid embeddings are regenerated from content.
+Valid embeddings have the configured dimensions, finite numeric components
+and at least one nonzero component. In-memory scoring can regenerate a
+missing or invalid note vector when `regenerate_invalid_embeddings` is enabled
+and the note's marking permits the configured provider. A note without a
+usable vector is skipped for that scan.
 
-| Check | Condition | Action |
-|:------|:----------|:-------|
-| Null vector | `vector is None` | Regenerate |
-| Wrong dimensions | `len(vector) != 768` | Regenerate |
-| All zeros | `all(v == 0.0 for v in vector)` | Regenerate |
-| Low variance | `np.var(vector) < 0.001` | Regenerate |
+If the provider fails, `get_embedding()` logs `embedding_unavailable` and
+returns an empty list. A later request can retry. An invalid query vector
+skips vector retrieval while graph and lexical retrieval remain available.
 
 ### LanceDB vs. In-Memory
 
 | Mode | Trigger | Score Calculation |
 |:-----|:--------|:------------------|
-| LanceDB | `use_lancedb=True` and LanceDB available | `similarity = 1.0 - distance` (LanceDB returns L2 distance) |
-| In-memory | LanceDB unavailable or `use_lancedb=False` | Direct cosine similarity |
+| LanceDB | `use_lancedb=True` and LanceDB returns usable candidates | `similarity = 1.0 - cosine_distance` |
+| In-memory | LanceDB disabled, unavailable or returns no usable candidates | Direct cosine similarity |
+
+With the SQLite backend, `MemoryManager` resolves candidate IDs against
+SQLite and supplies the notes for in-memory scans. LanceDB searches up to
+`2 * k` rows per domain, then checks each candidate's stored content prefix
+against the current note before ranking.
+
+Exact cosine search is the default. An [offline rebuild](../how-to/maintain-lancedb.md)
+with `--ann-min-rows N` creates a cosine IVF_FLAT index only for domains with
+at least `N` rows at rebuild time. IVF_FLAT uses `round(sqrt(rows))` partitions
+and may miss neighbors outside the partitions searched. Crossing the
+threshold on a later write does not create an index.
 
 ---
 
@@ -299,7 +307,7 @@ IntentClassifier.classify(query) -> QueryIntent + traversal policy weights
 [3-Way Retrieval]
   +--> VectorRetriever.retrieve(query, domain, k)
   |      cosine similarity + entity boost + link expansion
-  |      (on timeout / error -> automatic local SQLite FTS5 fallback)
+  |      (no usable query vector -> skip this channel)
   |
   +--> GraphRetriever.retrieve_note_ids(query_entities, max_depth)
   |      BFS from resolved entities (skipping high-fanout entities > entity_max_fanout,
@@ -330,14 +338,14 @@ list[MemoryNote]
 
 ## LLM Quick Reference
 
-ZettelForge's retrieval pipeline validates the query against the AGE-127 prompt-injection guard, classifies query intent, and runs 3-way hybrid retrieval (vector + graph + synchronized SQLite FTS5 BM25, with automatic local FTS5 fallback if vector search times out or errors) before blending results with intent-specific policy weights, RFC-008 salience/spacing/tier boosts, cross-encoder reranking, and `max_tlp` filtering.
+ZettelForge's retrieval pipeline validates the query against the AGE-127 prompt-injection guard, classifies query intent, and runs 3-way hybrid retrieval (vector + graph + synchronized SQLite FTS5 BM25) before blending results with intent-specific policy weights, RFC-008 salience/spacing/tier boosts, cross-encoder reranking, and `max_tlp` filtering.
 
 **Intent classification** uses keyword matching first, with LLM fallback for ambiguous low-signal queries. Six intent types exist: `FACTUAL`, `TEMPORAL`, `RELATIONAL`, `CAUSAL`, `EXPLORATORY`, and `UNKNOWN`.
 
-**VectorRetriever** computes cosine similarity over 768-dim fastembed embeddings (`nomic-ai/nomic-embed-text-v1.5-Q`), applying multiplicative `entity_boost^overlap_count` (default `2.5`) and filtering below the similarity threshold (`0.15` runtime default).
+**VectorRetriever** uses cosine similarity and a multiplicative `entity_boost^overlap_count` (default base `2.5`). Only in-memory scoring applies the `0.15` default threshold. LanceDB uses exact search by default and supports opt-in IVF_FLAT.
 
 **GraphRetriever** runs BFS from alias-resolved query entities (`score = 1/(1+hops)`, default `max_depth=2`), skipping high-fanout entities above `retrieval.entity_max_fanout` (`25`), and enforcing temporal edge validity (`valid_from`/`valid_until`/`revoked`) and optional `max_tlp`.
 
-**SQLite FTS5 (`search_lexical()`)** scores exact CTI tokens (mutexes, registry paths, CLI flags, hashes) via BM25 over `notes_fts` and also serves as the local fallback if vector retrieval times out (`governance.limits.recall_timeout_seconds`) or fails.
+**SQLite FTS5 (`search_lexical()`)** scores exact CTI tokens (mutexes, registry paths, CLI flags, hashes) via BM25 over `notes_fts` and serves as the local fallback when the overall recall pipeline exceeds `governance.limits.recall_timeout_seconds`.
 
 **BlendedRetriever** filters out `frozen` notes (tier multiplier `0.0`) before min-max normalizing vector, graph, and lexical scores to `[0, 1]`, combines signals with policy weights (multi-channel hits receive additive scores), and applies the RFC-008 post-fusion formula `base_score * (1 + (salience - 0.5) * salience_weight) * tier_multiplier * spacing_strength` (`hot=1.0`, `warm=0.5`, `cold=0.1`, `frozen=0.0`; authoritative/durable CTI notes are capped at `cold`). `blend_rrf()` offers 3-way rank-based RRF fusion with the same post-fusion boosts. Final candidates (up to `rerank_max_candidates=8`, truncated to `rerank_doc_chars=256`) are reordered by `Xenova/ms-marco-MiniLM-L-6-v2` when `retrieval.rerank_enabled` is true.

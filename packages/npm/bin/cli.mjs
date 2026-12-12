@@ -7,17 +7,20 @@
  *   - Python 3.11+ with `uv` (https://docs.astral.sh/uv/) available on PATH,
  *     OR the `zettelforge` Python package installed globally/in a virtualenv.
  *
- * The wrapper first attempts `uvx --from zettelforge zettelforge-mcp`
+ * The wrapper first attempts `uvx --from zettelforge==<version> zettelforge-mcp`
  * (zero-install from PyPI), then falls back to `python3 -m zettelforge.mcp`
  * and `python -m zettelforge.mcp` so it never re-invokes this npm wrapper.
  */
 
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+
+const { version } = createRequire(import.meta.url)("../package.json");
 
 const args = process.argv.slice(2);
 
 const candidates = [
-  ["uvx", ["--from", "zettelforge", "zettelforge-mcp", ...args]],
+  ["uvx", ["--from", `zettelforge==${version}`, "zettelforge-mcp", ...args]],
   ["python3", ["-m", "zettelforge.mcp", ...args]],
   ["python", ["-m", "zettelforge.mcp", ...args]],
 ];

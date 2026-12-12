@@ -14,7 +14,7 @@ npx zettelforge
 
 One of the following:
 
-- **[uv](https://docs.astral.sh/uv/)** (recommended) — the wrapper invokes `uvx --from zettelforge zettelforge-mcp` automatically.
+- **[uv](https://docs.astral.sh/uv/)** (recommended) — the wrapper invokes `uvx --from zettelforge==<version> zettelforge-mcp` automatically.
 - **Python 3.11+** with the `zettelforge` package installed (`pip install zettelforge`).
 
 ## Configuration

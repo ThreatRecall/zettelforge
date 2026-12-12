@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS notes (
     memory_tier TEXT DEFAULT 'warm'
 );
 
-CREATE INDEX IF NOT EXISTS idx_notes_domain ON notes(domain);
+CREATE INDEX IF NOT EXISTS idx_notes_domain_recent ON notes(domain, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notes_source_ref ON notes(content_source_ref)
     WHERE content_source_ref != '';
 CREATE INDEX IF NOT EXISTS idx_notes_created_at ON notes(created_at);
@@ -354,6 +354,7 @@ class SQLiteBackend(StorageBackend):
         self._conn: sqlite3.Connection | None = None
         self._fts_available: bool = False
         self._write_lock = threading.RLock()
+        self._writing = False
 
     def _check_open(self) -> None:
         # Call inside _write_lock. Surfaces close()/never-initialized as a
@@ -509,7 +510,10 @@ class SQLiteBackend(StorageBackend):
                 return
             os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), exist_ok=True)
             conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            from zettelforge.governance_validator import tlp_allowed
+
             conn.row_factory = sqlite3.Row
+            conn.create_function("tlp_allowed", 2, tlp_allowed, deterministic=True)
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.execute("PRAGMA foreign_keys=ON")
@@ -563,6 +567,22 @@ class SQLiteBackend(StorageBackend):
 
     # ── Note Operations ─────────────────────────────────────────────────
 
+    @contextlib.contextmanager
+    def write_transaction(self) -> Iterator[None]:
+        """Serialize writers and roll back the whole batch if any projection fails."""
+        with self._write_lock:
+            self._check_open()
+            if self._writing:
+                yield
+                return
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._writing = True
+                try:
+                    yield
+                finally:
+                    self._writing = False
+
     def write_note(self, note: MemoryNote) -> None:
         now_utc = datetime.now(UTC).replace(tzinfo=None).isoformat()
         if not note.id:
@@ -574,22 +594,18 @@ class SQLiteBackend(StorageBackend):
 
         row = _note_to_row(note)
         values = [row[c] for c in _NOTE_COLUMNS]
-        with self._write_lock:
-            self._check_open()
+        with self.write_transaction():
             self._conn.execute(_INSERT_NOTE_SQL, values)
             self._sync_fts_row(self._conn, row)
-            self._conn.commit()
         log_file_activity(self.db_path, "Create", actor="SQLiteBackend.write_note", note_id=note.id)
 
     def rewrite_note(self, note: MemoryNote) -> None:
         note.updated_at = datetime.now(UTC).replace(tzinfo=None).isoformat()
         row = _note_to_row(note)
         values = [row[c] for c in _NOTE_COLUMNS]
-        with self._write_lock:
-            self._check_open()
+        with self.write_transaction():
             self._conn.execute(_INSERT_NOTE_SQL, values)
             self._sync_fts_row(self._conn, row)
-            self._conn.commit()
         log_file_activity(
             self.db_path, "Update", actor="SQLiteBackend.rewrite_note", note_id=note.id
         )
@@ -666,6 +682,8 @@ class SQLiteBackend(StorageBackend):
         *,
         domain: str | None = None,
         k: int = 10,
+        exclude_superseded: bool = False,
+        max_tlp: str | None = None,
     ) -> list[tuple[MemoryNote, float]]:
         """BM25 lexical search over ``notes_fts`` preserving CTI tokens.
 
@@ -689,30 +707,26 @@ class SQLiteBackend(StorageBackend):
         with self._write_lock:
             self._check_open()
             try:
-                if domain:
-                    cur = self._conn.execute(
-                        """
-                        SELECT n.*, bm25(notes_fts) AS rank_score
-                        FROM notes_fts
-                        JOIN notes n ON n.id = notes_fts.note_id
-                        WHERE notes_fts MATCH ? AND n.domain = ?
-                        ORDER BY rank_score ASC
-                        LIMIT ?
-                        """,
-                        (fts_expr, domain, safe_k),
-                    )
-                else:
-                    cur = self._conn.execute(
-                        """
-                        SELECT n.*, bm25(notes_fts) AS rank_score
-                        FROM notes_fts
-                        JOIN notes n ON n.id = notes_fts.note_id
-                        WHERE notes_fts MATCH ?
-                        ORDER BY rank_score ASC
-                        LIMIT ?
-                        """,
-                        (fts_expr, safe_k),
-                    )
+                cur = self._conn.execute(
+                    """
+                    SELECT n.*, bm25(notes_fts) AS rank_score
+                    FROM notes_fts
+                    JOIN notes n ON n.id = notes_fts.note_id
+                    WHERE notes_fts MATCH :query
+                      AND (:domain IS NULL OR n.domain = :domain)
+                      AND (:history OR COALESCE(n.superseded_by, '') = '')
+                      AND (:ceiling IS NULL OR tlp_allowed(n.tlp, :ceiling))
+                    ORDER BY rank_score ASC
+                    LIMIT :limit
+                    """,
+                    {
+                        "query": fts_expr,
+                        "domain": domain or None,
+                        "history": not exclude_superseded,
+                        "ceiling": max_tlp or None,
+                        "limit": safe_k,
+                    },
+                )
                 rows = cur.fetchall()
             except sqlite3.OperationalError:
                 return []
@@ -738,16 +752,18 @@ class SQLiteBackend(StorageBackend):
             )
         return deleted
 
+    def update_memory_tier(self, note_id: str, tier: str) -> None:
+        with self.write_transaction():
+            self._conn.execute("UPDATE notes SET memory_tier = ? WHERE id = ?", (tier, note_id))
+
     def mark_access_dirty(self, note_id: str) -> None:
         """Targeted UPDATE for access tracking — avoids full note rewrite."""
         now = datetime.now(UTC).replace(tzinfo=None).isoformat()
-        with self._write_lock:
-            self._check_open()
+        with self.write_transaction():
             self._conn.execute(
                 "UPDATE notes SET access_count = access_count + 1, last_accessed = ? WHERE id = ?",
                 (now, note_id),
             )
-            self._conn.commit()
 
     # ── Enrichment Job Ledger ────────────────────────────────────────────
 
@@ -1026,8 +1042,7 @@ class SQLiteBackend(StorageBackend):
         now = datetime.now().isoformat()
         props_json = json.dumps(properties or {})
 
-        with self._write_lock:
-            self._check_open()
+        with self.write_transaction():
             # Try to find existing node
             cur = self._conn.execute(
                 "SELECT node_id FROM kg_nodes WHERE entity_type = ? AND entity_value = ?",
@@ -1041,7 +1056,6 @@ class SQLiteBackend(StorageBackend):
                         "UPDATE kg_nodes SET properties = ?, updated_at = ? WHERE node_id = ?",
                         (props_json, now, node_id),
                     )
-                    self._conn.commit()
                 return node_id
 
             node_id = f"node_{uuid.uuid4().hex[:12]}"
@@ -1050,7 +1064,6 @@ class SQLiteBackend(StorageBackend):
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (node_id, entity_type, entity_value, props_json, now, now),
             )
-            self._conn.commit()
         return node_id
 
     def get_kg_node(self, entity_type: str, entity_value: str) -> dict | None:
@@ -1084,8 +1097,7 @@ class SQLiteBackend(StorageBackend):
         note_id: str | None = None,
         properties: dict | None = None,
     ) -> str:
-        with self._write_lock:
-            self._check_open()
+        with self.write_transaction():
             from_node_id = self.add_kg_node(from_type, from_value)
             to_node_id = self.add_kg_node(to_type, to_value)
             now = datetime.now().isoformat()
@@ -1108,7 +1120,6 @@ class SQLiteBackend(StorageBackend):
                         "UPDATE kg_edges SET properties = ?, updated_at = ? WHERE edge_id = ?",
                         (props_json, now, existing["edge_id"]),
                     )
-                    self._conn.commit()
                 return existing["edge_id"]
 
             edge_id = f"edge_{uuid.uuid4().hex[:12]}"
@@ -1128,31 +1139,38 @@ class SQLiteBackend(StorageBackend):
                     now,
                 ),
             )
-            self._conn.commit()
         return edge_id
 
     def get_kg_edges_from(self, node_id: str) -> list[dict]:
         """Outgoing KG edges from a node (scoped graph traversal read path)."""
+        from zettelforge.governance_validator import max_tlp_marking
+
         with self._write_lock:
             self._check_open()
             cur = self._conn.execute(
                 "SELECT edge_id, from_node_id, to_node_id, relationship, edge_type, "
-                "note_id, properties FROM kg_edges WHERE from_node_id = ?",
+                "note_id, properties, n.tlp AS source_tlp FROM kg_edges "
+                "LEFT JOIN notes n ON n.id = kg_edges.note_id WHERE from_node_id = ?",
                 (node_id,),
             )
             rows = cur.fetchall()
-        return [
-            {
-                "edge_id": row["edge_id"],
-                "from_node_id": row["from_node_id"],
-                "to_node_id": row["to_node_id"],
-                "relationship": row["relationship"],
-                "edge_type": row["edge_type"],
-                "note_id": row["note_id"],
-                "properties": json.loads(row["properties"] or "{}"),
-            }
-            for row in rows
-        ]
+        edges = []
+        for row in rows:
+            properties = json.loads(row["properties"] or "{}")
+            if row["source_tlp"]:
+                properties["tlp"] = max_tlp_marking([properties.get("tlp"), row["source_tlp"]])
+            edges.append(
+                {
+                    "edge_id": row["edge_id"],
+                    "from_node_id": row["from_node_id"],
+                    "to_node_id": row["to_node_id"],
+                    "relationship": row["relationship"],
+                    "edge_type": row["edge_type"],
+                    "note_id": row["note_id"],
+                    "properties": properties,
+                }
+            )
+        return edges
 
     def get_all_kg_nodes(self) -> list[dict]:
         """Every KG node (full-graph export for the Neo4j sync job).
@@ -1235,13 +1253,19 @@ class SQLiteBackend(StorageBackend):
         from zettelforge.governance_validator import tlp_allowed
 
         edge_tlp = str(edge_props.get("tlp") or "")
-        if not edge_tlp:
-            ref_note_id = note_id or (to_value if to_type == "note" else "")
-            if ref_note_id:
-                ref_note = self.get_note_by_id(ref_note_id)
-                if ref_note is not None:
-                    edge_tlp = ref_note.metadata.tlp
-        return tlp_allowed(edge_tlp, max_tlp)
+        if not tlp_allowed(edge_tlp, max_tlp):
+            return False
+        # A source can acquire a stricter marking after an edge was created.
+        ref_note_id = note_id or (to_value if to_type == "note" else "")
+        if ref_note_id:
+            with self._write_lock:
+                self._check_open()
+                row = self._conn.execute(
+                    "SELECT tlp FROM notes WHERE id = ?", (ref_note_id,)
+                ).fetchone()
+            if row is not None and not tlp_allowed(row[0], max_tlp):
+                return False
+        return True
 
     def get_kg_neighbors(
         self,
@@ -1305,6 +1329,7 @@ class SQLiteBackend(StorageBackend):
                         "properties": json.loads(erow["to_props"] or "{}"),
                     },
                     "relationship": erow["relationship"],
+                    "edge_type": erow["edge_type"],
                     "edge_properties": edge_props,
                     "note_id": erow["note_id"],
                 }
@@ -1346,7 +1371,7 @@ class SQLiteBackend(StorageBackend):
             with self._write_lock:
                 self._check_open()
                 edges_cur = self._conn.execute(
-                    "SELECT e.to_node_id, e.relationship, e.note_id, e.properties, "
+                    "SELECT e.to_node_id, e.relationship, e.edge_type, e.note_id, e.properties, "
                     "nf.entity_type AS from_type, nf.entity_value AS from_value, "
                     "nt.entity_type AS to_type, nt.entity_value AS to_value "
                     "FROM kg_edges e "
@@ -1356,7 +1381,7 @@ class SQLiteBackend(StorageBackend):
                     (current_id,),
                 )
                 erows = edges_cur.fetchall()
-            seen_steps: set[tuple[str, str, str, str, str]] = set()
+            seen_steps: set[tuple[str, str, str, str, str, str]] = set()
             for erow in erows:
                 edge_props = json.loads(erow["properties"] or "{}")
                 if not include_expired and not is_edge_temporally_valid(
@@ -1377,6 +1402,7 @@ class SQLiteBackend(StorageBackend):
                     erow["relationship"],
                     erow["to_type"],
                     erow["to_value"],
+                    erow["note_id"],
                 )
                 if step_key in seen_steps:
                     continue
@@ -1385,8 +1411,22 @@ class SQLiteBackend(StorageBackend):
                     "from_type": erow["from_type"],
                     "from_value": erow["from_value"],
                     "relationship": erow["relationship"],
+                    "edge_type": erow["edge_type"],
                     "to_type": erow["to_type"],
                     "to_value": erow["to_value"],
+                    "note_id": erow["note_id"],
+                    "edge_properties": {
+                        key: edge_props[key]
+                        for key in (
+                            "tlp",
+                            "valid_from",
+                            "valid_until",
+                            "revoked",
+                            "first_observed",
+                            "evidence",
+                        )
+                        if key in edge_props
+                    },
                 }
                 new_path = [*path, step]
                 results.append(new_path)
@@ -1608,20 +1648,16 @@ class SQLiteBackend(StorageBackend):
     # ── Entity Index ────────────────────────────────────────────────────
 
     def add_entity_mapping(self, entity_type: str, entity_value: str, note_id: str) -> None:
-        with self._write_lock:
-            self._check_open()
+        with self.write_transaction():
             self._conn.execute(
                 "INSERT OR IGNORE INTO entity_index (entity_type, entity_value, note_id) "
                 "VALUES (?, ?, ?)",
                 (entity_type, entity_value, note_id),
             )
-            self._conn.commit()
 
     def remove_entity_mappings_for_note(self, note_id: str) -> None:
-        with self._write_lock:
-            self._check_open()
+        with self.write_transaction():
             self._conn.execute("DELETE FROM entity_index WHERE note_id = ?", (note_id,))
-            self._conn.commit()
 
     def get_note_ids_for_entity(self, entity_type: str, entity_value: str) -> list[str]:
         with self._write_lock:

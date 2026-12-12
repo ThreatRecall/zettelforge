@@ -136,7 +136,7 @@ def _format_recall_result(notes: list[MemoryNote], query: str) -> str:
             f"[{idx}] id={note.id} tier={note.metadata.tier} "
             f"confidence={note.metadata.confidence} domain={note.metadata.domain}"
         )
-        lines.append(f"    source: {source_ref}")
+        lines.append(f"    source: {source_ref} tlp={note.metadata.tlp or 'unmarked'}")
         lines.append(f"    entities: {entities}")
         lines.append(f"    content: {body}")
         lines.append("")
@@ -214,6 +214,8 @@ def _format_synthesis_result(result: dict[str, Any]) -> str:
         inner.get("confidence") if inner.get("confidence") is not None else result.get("confidence")
     )
     parts = [str(answer).rstrip()]
+    if marking := result.get("metadata", {}).get("tlp"):
+        parts.append(f"tlp: {marking}")
     if confidence is not None:
         parts.append(f"confidence: {confidence}")
     if source_lines:
@@ -253,12 +255,14 @@ class ZettelForgeRecallTool(BaseTool):
     memory_manager: MemoryManager = Field(exclude=True)
     k: int = 10
     domain: str | None = None
+    max_tlp: str | None = None
 
     def _run(self, query: str) -> str:
         notes = self.memory_manager.recall(
             query=query,
             domain=self.domain,
             k=self.k,
+            max_tlp=self.max_tlp,
         )
         return _format_recall_result(notes, query)
 
@@ -296,6 +300,7 @@ class ZettelForgeRememberTool(BaseTool):
     domain: str = "cti"
     source_type: str = "crewai_agent"
     evolve: bool = False
+    tlp: str | None = None
 
     def _run(self, content: str, source_ref: str = "") -> str:
         note, status = self.memory_manager.remember(
@@ -304,6 +309,7 @@ class ZettelForgeRememberTool(BaseTool):
             source_ref=source_ref,
             domain=self.domain,
             evolve=self.evolve,
+            tlp=self.tlp,
         )
         entities = note.semantic.entities[:8]
         entity_summary = ", ".join(entities) if entities else "(none)"
@@ -350,6 +356,7 @@ class ZettelForgeSynthesizeTool(BaseTool):
     k: int = 10
     format: str = "direct_answer"
     tier_filter: list[str] | None = None
+    max_tlp: str | None = None
 
     def _run(self, query: str) -> str:
         result = self.memory_manager.synthesize(
@@ -357,6 +364,7 @@ class ZettelForgeSynthesizeTool(BaseTool):
             format=self.format,
             k=self.k,
             tier_filter=self.tier_filter,
+            max_tlp=self.max_tlp,
         )
         return _format_synthesis_result(result)
 

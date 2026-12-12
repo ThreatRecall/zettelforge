@@ -5,7 +5,7 @@ diataxis_type: "how-to"
 audience: "CrewAI developers building multi-agent CTI systems, security engineers adding persistent memory to agent crews"
 tags: [crewai, agents, memory, recall, synthesize, integration]
 last_updated: "2026-12-02"
-version: "2.9.0"
+version: "2.10.0"
 ---
 
 # Integrate with CrewAI

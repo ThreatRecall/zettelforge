@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from typing import ClassVar
 
 from zettelforge.alias_resolver import AliasResolver
+from zettelforge.config import get_config
+from zettelforge.governance_validator import assert_embedding_egress_allowed, source_tlp
 from zettelforge.json_parse import extract_json
 from zettelforge.log import get_logger
 from zettelforge.prompt_injection_guard import assert_no_prompt_injection
@@ -21,7 +23,7 @@ _logger = get_logger("zettelforge.constructor")
 
 from zettelforge.knowledge_graph import get_knowledge_graph
 from zettelforge.note_schema import Content, Embedding, MemoryNote, Metadata, Semantic
-from zettelforge.vector_memory import get_embedding
+from zettelforge.vector_memory import get_embedding, get_embedding_model
 
 
 class NoteConstructor:
@@ -55,7 +57,8 @@ class NoteConstructor:
         keywords = self._extract_keywords(raw_content)
         tags = [domain] if domain else []
 
-        # Generate embedding
+        marking = source_tlp(raw_content, metadata.tlp if metadata else None)
+        assert_embedding_egress_allowed(marking)
         embedding_vector = get_embedding(raw_content[:1000])
         # A caller-supplied Metadata keeps only fields it explicitly set;
         # domain, tier, and persistence_semantics fall back to the construct()
@@ -83,6 +86,7 @@ class NoteConstructor:
                     source_type, effective_metadata.domain
                 )
 
+        effective_metadata.tlp = marking
         now_utc = datetime.now(UTC).replace(tzinfo=None).isoformat()
         return MemoryNote(
             id="",  # Will be set by store
@@ -92,7 +96,11 @@ class NoteConstructor:
             semantic=Semantic(
                 context=context, keywords=keywords[:7], tags=tags[:5], entities=all_entities
             ),
-            embedding=Embedding(vector=embedding_vector, model="nomic-embed-text"),
+            embedding=Embedding(
+                vector=embedding_vector,
+                model=get_embedding_model(),
+                dimensions=get_config().embedding.dimensions,
+            ),
             metadata=effective_metadata,
         )
 
@@ -199,7 +207,9 @@ JSON:"""
             _logger.warning("causal_extraction_failed", error=str(e))
             return []
 
-    def store_causal_edges(self, triples: list[dict], note_id: str = "", backend=None) -> int:
+    def store_causal_edges(
+        self, triples: list[dict], note_id: str = "", backend=None, *, tlp: str = ""
+    ) -> int:
         """
         Store causal triples as edges in KnowledgeGraph.
         Returns number of edges added.
@@ -234,6 +244,7 @@ JSON:"""
                         "note_id": note_id,
                         "source": "llm_extraction",
                         "edge_type": "causal",
+                        "tlp": tlp,
                     }
 
                     if backend is not None:

@@ -1,6 +1,6 @@
 # ZettelForge
 
-> Agentic memory system for cyber threat intelligence (v2.9.0, Python 3.11+, MIT). Combines SQLite-backed notes, knowledge graph, and CTI-friendly FTS5 BM25 lexical index, LanceDB vector search, opt-in Neo4j path-finding, entity extraction with IOC refanging (24 types including Sigma/YARA rules, IPv6, CIDR, ASN), 106 bundled MITRE/MISP aliases, STIX-aligned ontology with temporal edge validity, TLP 2.0 governance + synthesis cloud-egress guard, intent-classified 3-way hybrid retrieval with RFC-008 salience/spacing/tiered decay, crash-safe enrichment replay, and prompt-injection/MemSAD write-time defenses. Offline-first, no cloud or API keys required.
+> Agentic memory system for cyber threat intelligence (v2.10.0, Python 3.11+, MIT). Combines SQLite-backed notes, knowledge graph, and CTI-friendly FTS5 BM25 lexical index, LanceDB vector search, opt-in Neo4j path-finding, entity extraction with IOC refanging (24 types including Sigma/YARA rules, IPv6, CIDR, ASN), 106 bundled MITRE/MISP aliases, STIX-aligned ontology with temporal edge validity, TLP 2.0 governance + synthesis cloud-egress guard, intent-classified 3-way hybrid retrieval with RFC-008 salience/spacing/tiered decay, crash-safe enrichment replay, and prompt-injection/MemSAD write-time defenses. Offline-first, no cloud or API keys required.
 
 ## Reference (highest priority for agents)
 
@@ -29,7 +29,7 @@
 - [Ingest News Reports](how-to/ingest-news-report.md): remember_report() chunked ingestion
 - [Resolve Aliases](how-to/resolve-aliases.md): Fancy Bear → APT28 via 106 bundled MITRE/MISP aliases and custom overrides
 - [Run Temporal Queries](how-to/run-temporal-query.md): valid_from/valid_until/revoked edge validity and entity timelines
-- [Configure LanceDB](how-to/configure-lancedb.md) & [Maintain LanceDB](how-to/maintain-lancedb.md): IVF_PQ tuning and version cleanup
+- [Configure LanceDB](how-to/configure-lancedb.md) & [Maintain LanceDB](how-to/maintain-lancedb.md): Offline vector recovery, optional IVF_FLAT and version cleanup
 - [Configure TypeDB](how-to/configure-typedb.md) & [Configure OpenCTI](how-to/configure-opencti.md): Enterprise extensions
 - [Integrate with Your LLM Agent](how-to/integrate-llm-agent.md), [LangChain](how-to/integrate-with-langchain.md), & [CrewAI](how-to/integrate-with-crewai.md): Agent integrations
 - [Upgrade](how-to/upgrade.md) & [Troubleshoot](how-to/troubleshoot.md): Version upgrade checklist and operational fixes

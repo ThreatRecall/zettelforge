@@ -7,6 +7,7 @@ import threading
 import time
 
 from zettelforge import MemoryManager, __version__
+from zettelforge.synthesis_validator import get_synthesis_validator
 
 # SQLite is the v2.2.0 community default; honour any caller-provided override.
 # Setting this at import time (before MemoryManager is ever instantiated) keeps
@@ -49,11 +50,17 @@ def handle_tool_call(name: str, arguments: dict) -> dict:
         source = arguments.get("source", "mcp")
         evolve = arguments.get("evolve", True)
         note, status = mm.remember(
-            content, source_type="mcp", source_ref=source, domain=domain, evolve=evolve
+            content,
+            source_type="mcp",
+            source_ref=source,
+            domain=domain,
+            evolve=evolve,
+            tlp=arguments.get("tlp"),
         )
         return {
             "note_id": note.id if note else None,
             "status": status,
+            "tlp": note.metadata.tlp if note else None,
             "entities": note.semantic.entities[:10] if note else [],
         }
 
@@ -104,9 +111,13 @@ def handle_tool_call(name: str, arguments: dict) -> dict:
             synth_kwargs["max_tlp"] = max_tlp
         result = mm.synthesize(query, **synth_kwargs)
         meta = result.get("metadata", {})
+        sources = result.get("sources", [])
+        validation = get_synthesis_validator().citation_report(result)
         return {
             "synthesis": result.get("synthesis", {}),
-            "sources_count": meta.get("sources_count", 0),
+            "sources_count": meta.get("sources_count", len(sources)),
+            "sources": sources,
+            "citation_verification": validation,
             "tlp": meta.get("tlp", ""),
         }
 
@@ -146,11 +157,20 @@ def handle_tool_call(name: str, arguments: dict) -> dict:
         graph_kwargs: dict = {"max_depth": max_depth}
         if max_tlp is not None:
             graph_kwargs["max_tlp"] = max_tlp
+        if arguments.get("at_time"):
+            graph_kwargs["at_time"] = arguments["at_time"]
         paths = mm.traverse_graph(entity_type, value, **graph_kwargs)
         return {
             "paths": [
                 [
-                    {"from": s["from_value"], "rel": s["relationship"], "to": s["to_value"]}
+                    {
+                        "from": s["from_value"],
+                        "rel": s["relationship"],
+                        "to": s["to_value"],
+                        "note_id": s.get("note_id", ""),
+                        "edge_type": s.get("edge_type", ""),
+                        "edge_properties": s.get("edge_properties", {}),
+                    }
                     for s in path
                 ]
                 for path in paths[:20]
@@ -203,6 +223,10 @@ TOOLS = [
                     "default": "cti",
                 },
                 "source": {"type": "string", "description": "Source reference", "default": "mcp"},
+                "tlp": {
+                    "type": "string",
+                    "description": "Source sharing marking, for example TLP:AMBER+STRICT.",
+                },
                 "evolve": {
                     "type": "boolean",
                     "description": "Enable memory evolution: LLM compares against existing notes and decides ADD/UPDATE/DELETE/NOOP. Slower but prevents duplicate/stale knowledge.",
@@ -317,6 +341,7 @@ TOOLS = [
             "properties": {
                 "type": {"type": "string", "description": "Starting entity type"},
                 "value": {"type": "string", "description": "Starting entity value"},
+                "at_time": {"type": "string", "description": "ISO 8601 time for edge validity."},
                 "max_depth": {
                     "type": "integer",
                     "description": "Max traversal depth",

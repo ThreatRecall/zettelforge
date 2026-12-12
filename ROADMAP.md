@@ -1,12 +1,14 @@
 # ZettelForge Roadmap
 
-Last updated: 2026-12-02
+Last updated: 2026-12-11
 
 This document communicates what the maintainer is building, what is on hold, and what is out of scope. It is updated when priorities shift.
 
 ---
 
-## Current release: v2.9.0
+## Current release: v2.10.0
+
+[Spec 003](specs/003-cti-memory-integrity/spec.md) covers evidence retention, TLP propagation, graph attribution, citation checks, provider recovery and [index benchmarks](benchmarks/cti-2.10.md).
 
 See [CHANGELOG.md](CHANGELOG.md) for the complete release history.
 
@@ -24,7 +26,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the complete release history.
 
 ---
 
-## Next targets (post-v2.9.0)
+## Next targets (post-v2.10.0)
 
 ### Active priorities
 

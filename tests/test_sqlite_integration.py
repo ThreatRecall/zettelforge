@@ -88,7 +88,7 @@ class TestSQLiteIntegration:
         assert rel_types & expected_any, f"Expected one of {expected_any}, got {rel_types}"
 
     def test_supersession_flow(self, mm):
-        """Remember similar content twice, verify first note gets superseded."""
+        """Overlapping CVEs are independent evidence until explicitly corrected."""
         content_v1 = (
             "CVE-2024-9999 affects nginx versions before 1.25.4 and allows "
             "remote code execution via crafted HTTP headers."
@@ -105,13 +105,9 @@ class TestSQLiteIntegration:
         note_v2, status_v2 = mm.remember(content_v2, domain="cti", sync=True)
         assert status_v2 == "created"
 
-        # The first note should now be superseded by the second
-        old_note = mm.store.get_note_by_id(note_v1.id)
-        assert old_note is not None
-        # Supersession requires entity overlap score >= 1.0
-        # With shared CVE entity, this should trigger
-        if old_note.links.superseded_by:
-            assert old_note.links.superseded_by == note_v2.id
+        assert mm.store.get_note_by_id(note_v1.id).links.superseded_by is None
+        assert mm.mark_note_superseded(note_v1.id, note_v2.id)
+        assert mm.store.get_note_by_id(note_v1.id).links.superseded_by == note_v2.id
 
     def test_count_notes(self, mm):
         """Remember 3 notes, verify get_stats()['total_notes'] == 3."""
