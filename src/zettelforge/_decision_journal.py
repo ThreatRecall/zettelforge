@@ -114,7 +114,14 @@ class Snapshot:
 class Journal:
     """A storage root is bound once. Tenant names never become path components."""
 
-    def __init__(self, directory: Path, tenant_id: str, clock: Callable[[], datetime]) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        tenant_id: str,
+        clock: Callable[[], datetime],
+        *,
+        read_only: bool = False,
+    ) -> None:
         if (
             not isinstance(tenant_id, str)
             or not tenant_id
@@ -123,21 +130,25 @@ class Journal:
             or not tenant_id.isprintable()
         ):
             raise ValueError("Invalid tenant identity")
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if type(read_only) is not bool:
+            raise ValueError("Invalid journal mode")
+        self._read_only = read_only
         self._path = directory.resolve() / "decisions.sqlite3"
         self._tenant_id = tenant_id
         self._clock = clock
+        if read_only:
+            # Validate the existing tenant and schema without initializing or
+            # repairing a missing, empty or incomplete store.
+            with self.transaction():
+                pass
+            return
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         # Create with owner-only access even when an existing data directory
         # is traversable. Windows inherits access control from the directory.
         try:
             fd = os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
-            if self._path.is_symlink() or not self._path.is_file():
-                raise ValueError("Expected a regular journal file") from None
-            if os.name == "posix" and self._path.stat().st_mode & 0o077:
-                raise PermissionError(
-                    "Restrict the decision journal to its owner before opening"
-                ) from None
+            self._check_file()
         else:
             os.close(fd)
         with (
@@ -174,6 +185,12 @@ class Journal:
             db.execute("""CREATE TRIGGER IF NOT EXISTS immutable_delete BEFORE DELETE ON events
                         BEGIN SELECT RAISE(ABORT,'immutable event'); END""")
 
+    def _check_file(self) -> None:
+        if not self._path.is_file() or self._path.resolve(strict=True) != self._path:
+            raise ValueError("Expected a regular journal file")
+        if os.name == "posix" and self._path.stat().st_mode & 0o077:
+            raise PermissionError("Restrict the decision journal to its owner before opening")
+
     def _check_binding(self, db: sqlite3.Connection) -> None:
         row = db.execute("SELECT tenant,schema_version FROM binding WHERE singleton=1").fetchone()
         if not row or tuple(row) != (self._tenant_id, 1):
@@ -181,8 +198,15 @@ class Journal:
 
     @contextmanager
     def transaction(self, *, write: bool = False) -> Iterator[Snapshot]:
+        if self._read_only:
+            if write:
+                raise PermissionError("Read-only decision journal")
+            self._check_file()
+        mode = "ro" if self._read_only else "rw"
         with (
-            closing(sqlite3.connect(self._path.as_uri() + "?mode=rw", uri=True, timeout=10)) as db,
+            closing(
+                sqlite3.connect(self._path.as_uri() + f"?mode={mode}", uri=True, timeout=10)
+            ) as db,
             db,
         ):
             db.row_factory = sqlite3.Row

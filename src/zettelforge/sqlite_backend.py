@@ -122,6 +122,18 @@ CREATE INDEX IF NOT EXISTS idx_kg_edges_from ON kg_edges(from_node_id);
 CREATE INDEX IF NOT EXISTS idx_kg_edges_to ON kg_edges(to_node_id);
 CREATE INDEX IF NOT EXISTS idx_kg_edges_rel ON kg_edges(relationship);
 CREATE INDEX IF NOT EXISTS idx_kg_edges_type ON kg_edges(edge_type);
+CREATE INDEX IF NOT EXISTS idx_kg_candidate_note ON kg_edges(note_id) WHERE edge_type='candidate';
+
+-- A suggestion points into one exact document. A metadata-only update
+-- preserves it, but new evidence requires fresh extraction and review.
+CREATE TRIGGER IF NOT EXISTS invalidate_relationship_candidates
+AFTER UPDATE OF content_raw, content_source_ref, content_source_type, domain ON notes
+WHEN OLD.content_raw IS NOT NEW.content_raw OR OLD.domain IS NOT NEW.domain
+    OR OLD.content_source_ref IS NOT NEW.content_source_ref
+    OR OLD.content_source_type IS NOT NEW.content_source_type
+BEGIN
+    DELETE FROM kg_edges WHERE note_id=OLD.id AND edge_type='candidate';
+END;
 
 CREATE TABLE IF NOT EXISTS entity_index (
     entity_type TEXT NOT NULL,
@@ -349,6 +361,9 @@ _UPSERT_NOTE_SQL = (
     + " ON CONFLICT(id) DO UPDATE SET "
     + ", ".join(f"{name} = excluded.{name}" for name in _NOTE_COLUMNS if name != "id")
 )
+
+
+_CANDIDATE_NODE = json.dumps({"_candidate_only": True})
 
 
 class SQLiteBackend(StorageBackend):
@@ -1108,20 +1123,26 @@ class SQLiteBackend(StorageBackend):
         entity_type: str,
         entity_value: str,
         properties: dict | None = None,
+        *,
+        _candidate_only: bool = False,
     ) -> str:
         now = datetime.now().isoformat()
-        props_json = json.dumps(properties or {})
+        props_json = _CANDIDATE_NODE if _candidate_only else json.dumps(properties or {})
 
         with self.write_transaction():
             # Try to find existing node
             cur = self._conn.execute(
-                "SELECT node_id FROM kg_nodes WHERE entity_type = ? AND entity_value = ?",
+                "SELECT node_id, properties FROM kg_nodes WHERE entity_type = ? AND entity_value = ?",
                 (entity_type, entity_value),
             )
             existing = cur.fetchone()
             if existing:
                 node_id = existing["node_id"]
-                if properties:
+                # A candidate never changes an established node. An independent
+                # mention, assertion or explicit node write permits normal export.
+                if properties or (
+                    not _candidate_only and existing["properties"] == _CANDIDATE_NODE
+                ):
                     self._conn.execute(
                         "UPDATE kg_nodes SET properties = ?, updated_at = ? WHERE node_id = ?",
                         (props_json, now, node_id),
@@ -1168,8 +1189,9 @@ class SQLiteBackend(StorageBackend):
         properties: dict | None = None,
     ) -> str:
         with self.write_transaction():
-            from_node_id = self.add_kg_node(from_type, from_value)
-            to_node_id = self.add_kg_node(to_type, to_value)
+            suggestion = (properties or {}).get("edge_type") == "candidate"
+            from_node_id = self.add_kg_node(from_type, from_value, _candidate_only=suggestion)
+            to_node_id = self.add_kg_node(to_type, to_value, _candidate_only=suggestion)
             now = datetime.now().isoformat()
 
             props = dict(properties or {})
@@ -1185,10 +1207,21 @@ class SQLiteBackend(StorageBackend):
             )
             existing = cur.fetchone()
             if existing:
-                merged = json.loads(existing["properties"] or "{}")
-                merged.update(props)
-                if existing["edge_type"] != "heuristic":
-                    edge_type = existing["edge_type"]
+                # A suggestion must not rewrite another edge's provenance. If an
+                # importer asserts the same triple, replace the suggestion in full.
+                if edge_type == "candidate" and existing["edge_type"] != "candidate":
+                    return existing["edge_id"]
+                if existing["edge_type"] == "candidate":
+                    if edge_type not in {"candidate", "asserted"}:
+                        raise ValueError(
+                            "A conflicting candidate requires a separate source or an explicit assertion"
+                        )
+                    merged = props
+                else:
+                    merged = json.loads(existing["properties"] or "{}")
+                    merged.update(props)
+                    if existing["edge_type"] != "heuristic":
+                        edge_type = existing["edge_type"]
                 if props or edge_type != existing["edge_type"]:
                     self._conn.execute(
                         "UPDATE kg_edges SET properties = ?, edge_type = ?, updated_at = ? WHERE edge_id = ?",
@@ -1233,6 +1266,7 @@ class SQLiteBackend(StorageBackend):
                 "SELECT edge_id, from_node_id, to_node_id, relationship, edge_type, "
                 "note_id, properties, n.tlp AS source_tlp FROM kg_edges "
                 "LEFT JOIN notes n ON n.id = kg_edges.note_id WHERE from_node_id = :node_id "
+                "AND (edge_type != 'candidate' OR n.id IS NOT NULL) "
                 "AND (n.id IS NULL OR ("
                 "(:domain IS NULL OR n.domain = :domain) "
                 "AND (:history OR COALESCE(n.superseded_by, '') = '') "
@@ -1353,8 +1387,9 @@ class SQLiteBackend(StorageBackend):
         include_expired: bool = False,
         at_time: datetime | str | None = None,
         relationship: str = "",
+        candidate_id: str | None = None,
     ) -> bool:
-        from zettelforge.governance_validator import tlp_allowed
+        from zettelforge.governance_validator import max_tlp_marking, tlp_allowed
         from zettelforge.knowledge_graph import _parse_utc_naive_ts, is_edge_temporally_valid
 
         # A cutoff still constrains the edge when source TTLs are bypassed.
@@ -1368,21 +1403,35 @@ class SQLiteBackend(StorageBackend):
             return False
         # A source or destination can expire or acquire a stricter marking
         # after the edge was created. External identifiers have no local row.
+        if candidate_id is not None and not note_id:
+            return False
         ids = {note_id}
         if to_type == "note":
             ids.add(to_value)
         for ref_note_id in ids - {""}:
             with self._write_lock:
                 self._check_open()
+                # A source edit can invalidate a selected candidate between path
+                # expansion and this access check. A candidate is always local.
                 row = self._conn.execute(
                     "SELECT tlp, superseded_by, persistence_semantics, ttl_anchor, created_at, updated_at "
-                    "FROM notes WHERE id = ?",
-                    (ref_note_id,),
+                    "FROM notes WHERE id = ? AND (? IS NULL OR EXISTS ("
+                    "SELECT 1 FROM kg_edges WHERE edge_id = ? AND note_id = notes.id "
+                    "AND edge_type = 'candidate'))",
+                    (ref_note_id, candidate_id, candidate_id),
                 ).fetchone()
             if row is None:
+                if candidate_id is not None:
+                    return False
                 continue
             if max_tlp is not None and not tlp_allowed(row["tlp"], max_tlp):
                 return False
+            if row["tlp"] and (
+                not edge_props.get("tlp") or not tlp_allowed(row["tlp"], edge_props["tlp"])
+            ):
+                # The caller serializes this per-read copy. Never label a
+                # returned step below its current source or destination.
+                edge_props["tlp"] = max_tlp_marking([edge_props.get("tlp"), row["tlp"]])
             if cutoff is not None:
                 try:
                     if _parse_utc_naive_ts(row["created_at"]) > cutoff:
@@ -1454,6 +1503,7 @@ class SQLiteBackend(StorageBackend):
                 include_expired=include_expired,
                 at_time=at_time,
                 note_id=erow["note_id"] or "",
+                candidate_id=erow["edge_id"] if erow["edge_type"] == "candidate" else None,
                 relationship=erow["relationship"],
                 to_type=erow["to_type"],
                 to_value=erow["to_value"],
@@ -1516,7 +1566,7 @@ class SQLiteBackend(StorageBackend):
             with self._write_lock:
                 self._check_open()
                 edges_cur = self._conn.execute(
-                    "SELECT e.to_node_id, e.relationship, e.edge_type, e.note_id, e.properties, "
+                    "SELECT e.edge_id, e.to_node_id, e.relationship, e.edge_type, e.note_id, e.properties, "
                     "nf.entity_type AS from_type, nf.entity_value AS from_value, "
                     "nt.entity_type AS to_type, nt.entity_value AS to_value "
                     "FROM kg_edges e "
@@ -1535,6 +1585,7 @@ class SQLiteBackend(StorageBackend):
                     include_expired=include_expired,
                     at_time=at_time,
                     note_id=erow["note_id"] or "",
+                    candidate_id=erow["edge_id"] if erow["edge_type"] == "candidate" else None,
                     relationship=erow["relationship"],
                     to_type=erow["to_type"],
                     to_value=erow["to_value"],
@@ -1568,13 +1619,18 @@ class SQLiteBackend(StorageBackend):
                             "revoked",
                             "first_observed",
                             "evidence",
+                            "method",
+                            "evidence_start",
+                            "evidence_end",
+                            "source_sha256",
                         )
                         if key in edge_props
                     },
                 }
                 new_path = [*path, step]
                 results.append(new_path)
-                _dfs(erow["to_node_id"], depth + 1, new_path)
+                if erow["edge_type"] != "candidate":
+                    _dfs(erow["to_node_id"], depth + 1, new_path)
 
         _dfs(start_node_id, 1, [])
         return results

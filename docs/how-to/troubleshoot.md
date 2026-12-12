@@ -1,18 +1,18 @@
 ---
 title: "Troubleshoot ZettelForge"
-description: "Diagnose the most common ZettelForge install, ingest, and recall issues — LanceDB init failures, slow embeddings, missing LLM backend, supersession over-reach, and enrichment queue backpressure."
+description: "Diagnose ZettelForge installation, ingestion, recall, relationship extraction and MCP decision reader issues."
 diataxis_type: "how-to"
 audience: "Operator / Developer"
 tags: [troubleshooting, debugging, errors, performance]
-last_updated: "2026-04-25"
-version: "2.6.0"
+last_updated: "2026-12-12"
+version: "2.13.0"
 ---
 
 # Troubleshoot ZettelForge
 
-A short decision tree for the most common failures, grouped by the
-phase they occur in. Each entry links back to the authoritative
-behaviour in code or config.
+Start by checking the version in the affected environment. The public
+v2.10.0 packages provide ordinary MCP tools. The separate decision reader
+and directed relationship candidates require **v2.13.0 source**.
 
 ## Install / first run
 
@@ -117,6 +117,23 @@ email). Conversational types (`person`, `location`, `organization`,
 - `llm_ner.enabled` is `true` in your config (it is by default).
 - Your LLM backend is reachable.
 - Wait for enrichment to complete (or pass `sync=True`).
+
+### A relationship candidate is missing
+
+1. Verify the source version and note domain. The v2.13.0 extractor runs
+   during ordinary `cti` and `threat_intel` ingestion. Upgrading alone
+   leaves existing notes unchanged.
+2. Inspect `get_entity_relationships` on the relationship's source entity.
+   A strict statement may already have an `asserted` edge. Ambiguous
+   subjects, speculation or co-mentions can yield no suggestion.
+3. Check the live note's marking, expiry and supersession. A source edit
+   can invalidate offsets and remove the suggestion. An automatic candidate
+   never enters the [reviewed journal](../reference/decision-memory.md)
+   on its own.
+
+Candidate extraction requires no LLM. The [ordinary graph tool](../reference/mcp-protocol.md#zettelforge_graph)
+shows at most 20 paths. Check `edge_type` and verify the cited text before
+using a suggestion.
 
 ## `recall()` problems
 
@@ -228,9 +245,40 @@ Then test the server by hand:
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python -m zettelforge.mcp
 ```
 
-You should see a JSON-RPC response listing seven tools. If the call
-hangs for more than ~10 seconds on first use, the MemoryManager is
-initialising embeddings/models — this only happens once per process.
+### The client lists the wrong tools
+
+Run the [discovery check](set-up-mcp-server.md#2-verify-discovery) under
+the same trusted launcher, Python executable and environment as the
+client. Verify `result.serverInfo.version` and inspect `tools/list` before
+sending case IDs or evidence.
+
+| What appears | What to check |
+|---|---|
+| Seven ordinary tools | Expected for note access. **Stop if you intended decision review.** Check for an older server or a missing environment prefix. Earlier versions ignore the restricted settings. |
+| Four `zettelforge_decision_*` tools | Expected for the v2.13.0 reader. Verify the exact [names and schemas](../reference/mcp-protocol.md#decision-tools). Use a separate process for ordinary tools. |
+| Empty list | Check for partial or misspelled `ZETTELFORGE_MCP_DECISION_` settings, a relative path, an absent journal, wrong tenant, permissions or a server clock earlier than the latest entry. |
+| No response | Check the interpreter path, package import, newline-delimited JSON and stderr. Ordinary discovery does not start the manager. The decision reader checks the existing journal at startup. |
+
+### Replay returns null or a list is empty
+
+Missing and restricted cases intentionally look alike. On the trusted host,
+check domain, TLP ceiling, source allowlist, live source blocks and the two
+time cutoffs. A source list of `[]` denies every source. Managed evidence
+requires an accessible note in the sibling `zettelforge.db`. A missing
+linked note hides the case. Precedents additionally require a matching
+policy revision and a case that needs no review.
+
+Use the [disposable example](review-decisions-over-mcp.md) to confirm the
+setup with known data. Restart the reader after changes to its environment.
+Keep live restrictions in place while troubleshooting.
+
+### A decision call returns an error
+
+Check `result.isError` and decode `result.content[0].text`. Send only
+advertised arguments. Use explicit time offsets and integer limits.
+An oversized list can be retried with a smaller `limit`. For a replay
+over 256 KiB use an authorized Python reader. The server never returns
+a partial replay. See [decision errors](../reference/mcp-protocol.md#decision-errors).
 
 ### `zettelforge_sync` returns "requires zettelforge-enterprise"
 

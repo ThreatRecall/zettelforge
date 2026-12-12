@@ -1,5 +1,6 @@
 """AZERG test passages. Score directed evidence independently of co-mentions."""
 
+import hashlib
 import json
 import re
 from collections import Counter
@@ -95,6 +96,20 @@ def score(gold, positives, negatives, assertions, mentions):
     }
 
 
+def valid_evidence(properties, text):
+    """Verify binding to raw input independently of the extraction code."""
+    start = properties.get("evidence_start")
+    end = properties.get("evidence_end")
+    return (
+        properties.get("method") in {"directed_text", "technique_capability", "technique_procedure"}
+        and type(start) is int
+        and type(end) is int
+        and 0 <= start < end <= len(text)
+        and bool(text[start:end].strip())
+        and properties.get("source_sha256") == hashlib.sha256(text.encode("utf-8")).hexdigest()
+    )
+
+
 def evaluate(inputs, manager):
     rows = json.loads(inputs["data"])
     _, ingest = store_reports(
@@ -106,6 +121,9 @@ def evaluate(inputs, manager):
     }
     mentions = set()
     assertions = set()
+    candidates = set()
+    methods = {}
+    invalid = set()
     edges = Counter()
     for edge in manager.store.get_all_kg_edges():
         kind = edge["relationship"].lower()
@@ -117,9 +135,38 @@ def evaluate(inputs, manager):
             mentions.add((note_ids[edge["to_value"]], source))
         else:
             origin = edge["note_id"] or edge["properties"].get("note_id")
-            assertions.add((note_ids.get(origin), source, normalize(edge["to_value"]), kind))
+            document = note_ids.get(origin)
+            prediction = document, source, normalize(edge["to_value"]), kind
+            assertions.add(prediction)
+            if edge["edge_type"] == "candidate":
+                candidates.add(prediction)
+                methods.setdefault(edge["properties"].get("method", "missing"), set()).add(
+                    prediction
+                )
+                if document is None or not valid_evidence(
+                    edge["properties"], rows[document]["paragraph"]
+                ):
+                    invalid.add(prediction)
     gold, positives, negatives, annotated = labels(rows, json.loads(inputs["pairs"]))
     metrics = score(gold, positives, negatives, assertions, mentions)
+    subset = score(gold, positives, negatives, candidates, mentions)
+    metrics["by_candidate_method"] = {
+        method: {
+            "total": len(items),
+            "matched": len(items & gold),
+            "judged": score(gold, positives, negatives, items, mentions)["mapped_directed_triples"][
+                "judged_predictions"
+            ],
+        }
+        for method, items in methods.items()
+    }
+    metrics["candidate_evidence"] = {
+        "total": len(candidates),
+        "invalid": len(invalid),
+        "judged": subset["mapped_directed_triples"]["judged_predictions"],
+        "matched": subset["mapped_directed_triples"]["matched"],
+        "unjudged": subset["other_or_unjudged_assertions"],
+    }
     entities = {
         (i, e["type"], normalize(e["name"])) for i, row in enumerate(rows) for e in row["entities"]
     }
@@ -142,7 +189,8 @@ def evaluate(inputs, manager):
         "positive_directed_pairs": len(positives),
         "relation_mapping": RELATIONS,
         "limitations": [
-            "One remember call per test passage. The deterministic path creates discovery edges. Co-mentions and note links are never treated as assertions. Optional LLM enrichment was not evaluated.",
+            "One remember call per test passage. The assertions field counts all directed predictions, including unreviewed candidates. Co-mentions and note links are excluded. Optional LLM enrichment was disabled.",
+            "Candidate evidence checks the source digest and nonempty character range. It cannot verify that the text entails the proposed relationship.",
             "Exact names after case folding and collapsing spaces and hyphens. Count each distinct directed typed triple once per passage. Entity-name coverage ignores predicted type and may miss canonicalized aliases.",
             "Precision uses only mapped predictions on T3-labeled ordered pairs. One explicitly negative pair is positive in reverse. Zero false assertions without positive predictions gives no evidence of useful precision.",
         ],

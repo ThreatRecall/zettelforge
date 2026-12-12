@@ -13,10 +13,11 @@ from pathlib import Path
 from .common import (
     BASELINE,
     BASELINES,
-    PREVIOUS,
-    PREVIOUS_COMMIT,
-    PREVIOUS_SHA256,
+    CANDIDATE,
+    COMMITS,
+    archived,
     product_digest,
+    verify_digest,
     verify_identity,
     write_result,
 )
@@ -82,10 +83,11 @@ def verify_checkout():
     if check("rev-parse", "v2.10.0^{commit}") != BASELINE:
         raise RuntimeError("Unexpected v2.10.0 tag")
     release = product_version()
-    # v2.11.0 was merged as source only. It has no release tag.
-    if release != "2.10.0" and check("rev-parse", PREVIOUS_COMMIT + "^{commit}") != PREVIOUS_COMMIT:
-        raise RuntimeError("Unexpected v2.11.0 source baseline")
-    ref = {"2.10.0": BASELINE, PREVIOUS: PREVIOUS_COMMIT}.get(release, "HEAD")
+    # The v2.11.0 and v2.12.0 releases were merged as source without tags.
+    baseline = BASELINES[release]
+    if check("rev-parse", baseline + "^{commit}") != baseline:
+        raise RuntimeError(f"Unexpected source baseline for v{release}")
+    ref = COMMITS.get(release, "HEAD")
     check(
         "diff", "--exit-code", "--quiet", ref, "--", "src", "config.default.yaml", "pyproject.toml"
     )
@@ -145,9 +147,44 @@ def candidate_failures(name, row):
             yield name + "_readback"
 
 
+def relationship_failures(row):
+    """Count unreviewed candidates separately from any other typed edges."""
+    ingest = row["ingestion"]
+    if (
+        not ingest["reports"]
+        or ingest["reports"] != ingest["reports_with_any_notes"]
+        or ingest["reports"] != ingest["stored_notes"]
+        or ingest["blocked_report_writes"]
+    ):
+        yield "azerg_readback"
+    metrics = row["metrics"]
+    evidence = metrics.get("candidate_evidence")
+    keys = ("total", "invalid", "judged", "matched", "unjudged")
+    if not isinstance(evidence, dict) or any(
+        type(evidence.get(k)) is not int or evidence[k] < 0 for k in keys
+    ):
+        yield "missing_candidate_evidence"
+        return
+    triples = metrics["mapped_directed_triples"]
+    if (
+        evidence["total"] != evidence["judged"] + evidence["unjudged"]
+        or evidence["total"] > row["assertions"]
+        or evidence["judged"] > triples["judged_predictions"]
+        or evidence["matched"] > min(triples["matched"], evidence["judged"])
+        or evidence["unjudged"] > metrics["other_or_unjudged_assertions"]
+    ):
+        yield "inconsistent_candidate_counts"
+    if evidence["invalid"]:
+        yield "invalid_candidate_evidence"
+    if not evidence["matched"]:
+        yield "no_directed_candidate_matches"
+
+
 def failures(release, name, row):
     if release != "2.10.0":
         yield from candidate_failures(name, row)
+    if release == CANDIDATE and name == "azerg":
+        yield from relationship_failures(row)
     if name == "invariants":
         yield from row["failed_checks"]
         for method, counts in row["matrix"].items():
@@ -158,8 +195,7 @@ def failures(release, name, row):
 def inventory(directory, tracks):
     release = product_version()
     fingerprint = product_digest()
-    if release == PREVIOUS and fingerprint != PREVIOUS_SHA256:
-        raise ValueError("Unexpected v2.11.0 source digest")
+    verify_digest(release, fingerprint)
     entries = {}
     failed = []
     for name in tracks:
@@ -203,9 +239,8 @@ def main():
     args = parser.parse_args()
     data = args.data.resolve()
     output = args.output.resolve()
-    for protected in ("results", "results-2.11", "results-2.12/baseline"):
-        if output.is_relative_to((Path(__file__).parent / protected).resolve()):
-            parser.error("Preserve the archived baselines. Choose a new output directory.")
+    if archived(output):
+        parser.error("Preserve the archived evidence. Choose a new output directory.")
     if data.is_relative_to(ROOT):
         parser.error("Keep the data directory outside the repository")
     if (

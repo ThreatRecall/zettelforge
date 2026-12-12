@@ -1,0 +1,12 @@
+{
+  "gaps": [
+    "Owner-approved budgets and independent protocol verification required",
+    "Fewer than 100 pilot questions",
+    "Missing pilot judgments",
+    "Missing confirmation judgments"
+  ],
+  "phases": {},
+  "production_qualified": false,
+  "status": "unverified",
+  "track": "pilot"
+}

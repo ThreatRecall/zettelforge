@@ -1,0 +1,40 @@
+{
+  "counts": {
+    "active_uses": 1166,
+    "citation_only": 1003,
+    "descriptions": 158,
+    "gold": 158,
+    "missing": 5,
+    "non_english": 0
+  },
+  "dataset_version": "20.1",
+  "license": "src/zettelforge/data/MITRE-ATTACK-LICENSE.txt",
+  "limitations": [
+    "The product shares ATT&CK names and aliases. Descriptions or source reporting may overlap development data. This diagnostic cannot establish independent out-of-domain generalization.",
+    "Only positive reference triples are available. Additional predictions are unjudged. Precision and false positive rates cannot be estimated."
+  ],
+  "metrics": {
+    "matched": 2,
+    "matched_by_origin": {
+      "asserted": 2,
+      "candidate": 0
+    },
+    "matched_without_alias_expansion": 2,
+    "other_or_unjudged_uses": 0,
+    "recall": 0.012658,
+    "uses_predictions": 2
+  },
+  "production_qualified": false,
+  "runtime": {
+    "baseline": "e289768d254b4de31c653a3231fe4f5bdcfd9628",
+    "platform": "Windows",
+    "product": "2.12.0",
+    "python": "3.12.13",
+    "source_sha256": "591861cd251e831dc1a0fa934a21e3e3301d76f703ad9dda7d0c16d9c0a6e61c",
+    "sqlite": "3.50.4"
+  },
+  "scope": "Active Enterprise ATT&CK group-to-software uses relationships with English or default-language prose. Extract from visible descriptions only, excluding citation markup and link URLs. No storage, models or retrieval.",
+  "scoring": "Distinct ordered subject, USES and object per cleaned description. Resolve only unambiguous active STIX names or aliases within each endpoint family after case folding and collapsing spaces and hyphens. Source assertions take priority over duplicate suggestions. Endpoint type accuracy is unscored.",
+  "sha256": "539a843a7b53ed9749740b2123dddae3726b1a4831841c32aca740b011b910b5",
+  "source": "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/f59b03ecf828579d5f9e93683ce25b7e2e5fd9d7/enterprise-attack/enterprise-attack-20.1.json"
+}

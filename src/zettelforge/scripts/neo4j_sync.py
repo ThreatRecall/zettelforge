@@ -83,12 +83,20 @@ def read_source_graph(backend: SQLiteBackend) -> dict[str, Any]:
     the reported ``edges`` count equals the number of ``:REL`` relationships
     the load will produce, so the post-load parity check is exact.
     """
-    nodes = backend.get_all_kg_nodes()
+    # An endpoint introduced only by a suggestion must stay local even after
+    # its source has been removed and the edge no longer exists.
+    nodes = [
+        node for node in backend.get_all_kg_nodes() if not node["properties"].get("_candidate_only")
+    ]
     raw_edges = backend.get_all_kg_edges()
     _, total_edges = backend.count_kg()
 
     deduped: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
     for e in raw_edges:
+        # This projection loses per-note evidence and cannot distinguish
+        # an unreviewed suggestion from an assertion with the same endpoints.
+        if e["edge_type"] == "candidate":
+            continue
         key = (e["from_type"], e["from_value"], e["to_type"], e["to_value"], e["relationship"])
         # Last writer wins, mirroring the backend's MERGE-on-identity semantics.
         deduped[key] = e

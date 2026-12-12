@@ -1,0 +1,20 @@
+{
+  "decision_mcp": {
+    "checks": {
+      "default_inventory": true,
+      "no_decision_tools_when_configured": true
+    },
+    "status": "unsupported"
+  },
+  "failed_checks": [],
+  "production_qualified": false,
+  "runtime": {
+    "baseline": "e289768d254b4de31c653a3231fe4f5bdcfd9628",
+    "platform": "Windows",
+    "product": "2.12.0",
+    "python": "3.12.13",
+    "source_sha256": "591861cd251e831dc1a0fa934a21e3e3301d76f703ad9dda7d0c16d9c0a6e61c",
+    "sqlite": "3.50.4"
+  },
+  "scope": "Default and configured tool discovery over local stdio. No replay or timings."
+}

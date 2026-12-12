@@ -87,7 +87,7 @@ For new notes in `cti` and `threat_intel`, the graph records direct claims when 
 | `EXPLOITS` | Actor, intrusion set, campaign or tool | CVE |
 | `ATTRIBUTED_TO` | Campaign or tool | Actor or intrusion set |
 
-Questions, negations, speculative wording and ambiguous lists of subjects are skipped by this rule. Co-mentions can still appear as discovery links. An asserted edge records what the source said and requires independent verification.
+Questions, negations, speculative wording and ambiguous lists of subjects are skipped by this rule. Co-mentions can still appear as discovery links. An asserted edge records what the source said and requires independent verification. In v2.13.0 [additional suggestions](review-relationships.md) carry `edge_type="candidate"` and their own extraction method. They require separate review.
 
 Use the source note ID and character offsets to check the evidence. In this example, `mm` is the manager opened above. Retrieve the authorized original note by its ID and use `note.content.raw[start:end]` to inspect the statement. The end offset is exclusive.
 

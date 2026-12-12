@@ -28,6 +28,19 @@ a vector search or a model call. The journal checks current permissions before
 returning any past record. It remains local SQLite storage even when ordinary
 graph queries use another backend.
 
+In v2.13.0 the [decision reader](../how-to/review-decisions-over-mcp.md)
+binds a tenant and scope at process startup. It opens the journal read-only
+and checks linked note eligibility in the sibling SQLite store. It never
+constructs the ordinary manager or exposes the seven note tools. A client
+cannot override the binding through tool arguments.
+
+[Relationship suggestions](../how-to/review-relationships.md) travel through
+the ordinary ingestion pipeline. The manager resolves endpoint aliases before
+the SQLite write transaction. A candidate is stored with its note, evidence
+range and source digest. Inspection can end at that edge. Ranked graph
+retrieval, shortest paths and the Neo4j edge projection skip it. A reviewer
+who accepts the evidence records a separate fact in the journal.
+
 ## The Problem with One Database
 
 CTI analysis operates on two fundamentally different data types:

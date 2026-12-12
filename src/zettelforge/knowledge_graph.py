@@ -521,7 +521,8 @@ class KnowledgeGraph:
                 }
                 new_path = [*path, step]
                 results.append(new_path)
-                _dfs(to_id, depth + 1, new_path)
+                if step["edge_type"] != "candidate":
+                    _dfs(to_id, depth + 1, new_path)
 
         _dfs(start_node_id, 1, [])
         return results
@@ -560,6 +561,8 @@ class KnowledgeGraph:
                 *self._edges_from.get(current_id, []),
                 *self._edges_to.get(current_id, []),
             ):
+                if edge.get("edge_type") == "candidate":
+                    continue
                 if not is_edge_temporally_valid(edge.get("properties")):
                     continue
                 neighbor_id = (
@@ -780,6 +783,8 @@ def _sqlite_shortest_path(
 
     adj: dict[tuple[str, str], list[tuple[tuple[str, str], dict]]] = {}
     for edge in edges:
+        if edge["edge_type"] == "candidate":
+            continue
         src = (edge["from_type"], edge["from_value"].lower())
         dst = (edge["to_type"], edge["to_value"].lower())
         step = {

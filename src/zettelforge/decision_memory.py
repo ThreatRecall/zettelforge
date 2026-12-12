@@ -16,6 +16,11 @@ from zettelforge.note_schema import MemoryNote
 __all__ = ["Decision", "DecisionMemory", "Fact", "Scope", "SourceStatus"]
 
 
+def _check_limit(limit: int) -> None:
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("Limit must be between 1 and 100")
+
+
 def _applies(fact: Record, when: datetime) -> bool:
     return (
         not fact["retracted"]
@@ -68,6 +73,7 @@ class DecisionMemory:
 
     The optional clock exists for deterministic simulation. Production applications
     should leave it unset. Each operation uses a new SQLite transaction.
+    Set read_only=True to require an existing journal and disable all writes.
     """
 
     def __init__(
@@ -77,8 +83,9 @@ class DecisionMemory:
         tenant_id: str,
         clock: Callable[[], datetime] = utc_now,
         note_lookup: Callable[[str], MemoryNote | None] | None = None,
+        read_only: bool = False,
     ) -> None:
-        self._journal = Journal(Path(directory), tenant_id, clock)
+        self._journal = Journal(Path(directory), tenant_id, clock, read_only=read_only)
         self._note_lookup = note_lookup
 
     def reconcile(self, status: SourceStatus) -> None:
@@ -243,10 +250,13 @@ class DecisionMemory:
         max_depth: int = 2,
         valid_at: datetime | None = None,
         known_at: datetime | None = None,
+        limit: int | None = None,
     ) -> list[Record]:
         """Follow only authorized directed edges at one consistent snapshot."""
         if type(max_depth) is not int or not 1 <= max_depth <= 10:
             raise ValueError("Depth must be between 1 and 10")
+        if limit is not None:
+            _check_limit(limit)
         scope = Scope.model_validate(scope)
         start = (subject_type, subject)
         seen = {start}
@@ -263,6 +273,8 @@ class DecisionMemory:
                     ):
                         continue
                     result.append({**_status(tx, edge, known), "depth": depth + 1})
+                    if len(result) == limit:
+                        return result
                     target = (edge["object_type"], edge["object_value"])
                     if depth + 1 < max_depth and target not in seen:
                         seen.add(target)
@@ -347,9 +359,16 @@ class DecisionMemory:
             return self._project(tx, head, scope, known) if head else None
 
     def history(
-        self, case_id: str, scope: Scope, *, known_at: datetime | None = None
+        self,
+        case_id: str,
+        scope: Scope,
+        *,
+        known_at: datetime | None = None,
+        limit: int | None = None,
     ) -> list[Record]:
-        """List authorized decision revisions oldest first, including tied timestamps."""
+        """List the newest authorized revisions in chronological order, including ties."""
+        if limit is not None:
+            _check_limit(limit)
         scope = Scope.model_validate(scope)
         with self._journal.transaction() as tx:
             known = tx.cutoff(known_at)
@@ -359,6 +378,8 @@ class DecisionMemory:
             result = []
             while row:
                 result.append(row)
+                if len(result) == limit:
+                    break
                 parent = row["prior_revision_id"]
                 row = tx.revision(parent) if parent else None
             return result[::-1]
@@ -366,8 +387,7 @@ class DecisionMemory:
     def precedents(self, scope: Scope, *, policy_revision: str, limit: int = 10) -> list[Record]:
         """Show recent comparable decisions for human review. Never authorize a new case."""
         scope = Scope.model_validate(scope)
-        if type(limit) is not int or not 1 <= limit <= 100:
-            raise ValueError("Limit must be between 1 and 100")
+        _check_limit(limit)
         with self._journal.transaction() as tx:
             result = []
             for row in tx.policy_heads(scope.domain, policy_revision):

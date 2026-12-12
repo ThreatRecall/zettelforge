@@ -23,6 +23,7 @@ from datetime import date
 from pathlib import Path
 from typing import ClassVar
 
+from zettelforge._relation_context import mask_fences
 from zettelforge.alias_resolver import AliasResolver, bundled_mention_patterns
 from zettelforge.cti_vocabulary import mentions
 from zettelforge.json_parse import extract_json
@@ -690,9 +691,8 @@ _OBJECTS = {
 }
 
 
-def _endpoint(value: str, resolver: AliasResolver) -> tuple[str, str] | None:
-    """Require an entire known entity. Do not infer names from nearby text."""
-    value = " ".join(value.split())
+def mention_type(value: str) -> str | None:
+    """Classify one complete whitespace-normalized mention before alias resolution."""
     for bucket in (
         "intrusion_set",
         "actor",
@@ -709,11 +709,20 @@ def _endpoint(value: str, resolver: AliasResolver) -> tuple[str, str] | None:
             or (alias and alias.fullmatch(value))
             or (bucket == "location" and EntityExtractor._LOCATION_PATTERN.fullmatch(value))
         ):
-            return bucket, resolver.resolve_for_index(bucket, value.lower().replace(" ", "-"))
+            return bucket
     for bucket, match in mentions(value):
         if match.span() == (0, len(value)):
-            return bucket, resolver.resolve_for_index(bucket, value.lower().replace(" ", "-"))
+            return bucket
     return None
+
+
+def _endpoint(value: str, resolver: AliasResolver) -> tuple[str, str] | None:
+    """Require an entire known entity. Do not infer names from nearby text."""
+    value = " ".join(value.split())
+    bucket = mention_type(value)
+    if bucket is None:
+        return None
+    return bucket, resolver.resolve_for_index(bucket, value.lower().replace(" ", "-"))
 
 
 def explicit_relations(
@@ -725,6 +734,7 @@ def explicit_relations(
     statement is a claim by this source. No temporal bounds are inferred.
     """
     start = 0
+    text = mask_fences(text)
     for boundary in _CLAUSE_BREAK.finditer(text):
         if boundary.lastgroup == "abbreviation":
             continue

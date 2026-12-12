@@ -10,6 +10,7 @@ With zettelforge-enterprise: TypeDB backend, deeper traversal, extended synthesi
 
 import atexit
 import concurrent.futures
+import hashlib
 import os
 import queue
 import re
@@ -31,7 +32,7 @@ from zettelforge.consolidation import ConsolidationMiddleware
 from zettelforge.cti_vocabulary import is_technique_name, technique_name
 from zettelforge.decision_memory import DecisionMemory
 from zettelforge.enrichment_ledger import EnrichmentJobRecord
-from zettelforge.entity_indexer import EntityIndexer
+from zettelforge.entity_indexer import EntityIndexer, explicit_relations
 from zettelforge.extensions import has_extension
 from zettelforge.fact_extractor import FactExtractor
 from zettelforge.governance_validator import (
@@ -542,6 +543,7 @@ class MemoryManager:
                 dict.fromkeys(self.resolver.resolve_for_index(etype, e) for e in elist)
             )
 
+        relationships = self._source_relationships(note)
         phase_timings_ms["entity_resolution"] = (time.perf_counter() - _p) * 1000
         with self.store.write_transaction():
             _p = time.perf_counter()
@@ -555,7 +557,7 @@ class MemoryManager:
             phase_timings_ms["entity_index"] = (time.perf_counter() - _p) * 1000
 
             _p = time.perf_counter()
-            self._update_knowledge_graph(note, resolved_entities)
+            self._update_knowledge_graph(note, resolved_entities, relationships)
             phase_timings_ms["kg_update"] = (time.perf_counter() - _p) * 1000
 
         self.stats["notes_created"] += 1
@@ -1485,6 +1487,8 @@ class MemoryManager:
     def _note_fanout(self, node_id: str) -> int:
         fanout = 0
         for edge in self.store.get_kg_edges_from(node_id):
+            if edge.get("edge_type") == "candidate":
+                continue
             if edge.get("relationship") == "MENTIONED_IN":
                 fanout += 1
                 continue
@@ -1768,8 +1772,45 @@ class MemoryManager:
             self._logger.info("enrichment_jobs_replayed", **summary)
         return summary
 
+    def _source_relationships(self, note: MemoryNote) -> dict[tuple[str, ...], dict]:
+        """Resolve source claims before the writer lock. A strict claim takes priority."""
+        if note.metadata.domain not in {"cti", "threat_intel"}:
+            return {}
+        from zettelforge.relationship_extractor import extract_relationships
+
+        text = note.content.raw
+        claims: dict[tuple[str, ...], dict] = {}
+        for ft, fv, tt, tv, rel, start, end in explicit_relations(text, self.resolver):
+            claims[ft, fv, tt, tv, rel] = {
+                "edge_type": "asserted",
+                "method": "explicit_text",
+                "evidence_start": start,
+                "evidence_end": end,
+            }
+
+        digest = None
+        for item in extract_relationships(text):
+            subject = self.resolver.resolve_for_index(item.from_type, item.from_value)
+            target = self.resolver.resolve_for_index(item.to_type, item.to_value)
+            key = item.from_type, subject, item.to_type, target, item.relationship
+            if subject == target or key in claims:
+                continue
+            if digest is None:
+                digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            claims[key] = {
+                "edge_type": "candidate",
+                "method": item.method,
+                "evidence_start": item.start,
+                "evidence_end": item.end,
+                "source_sha256": digest,
+            }
+        return claims
+
     def _update_knowledge_graph(
-        self, note: MemoryNote, resolved_entities: dict[str, list[str]]
+        self,
+        note: MemoryNote,
+        resolved_entities: dict[str, list[str]],
+        relationships: dict[tuple[str, ...], dict],
     ) -> None:
         from zettelforge.entity_indexer import EntityExtractor
 
@@ -1795,32 +1836,8 @@ class MemoryManager:
                     etype, evalue, "note", note.id, "MENTIONED_IN", properties=edge_props
                 )
 
-        if note.metadata.domain in {"cti", "threat_intel"}:
-            from zettelforge.entity_indexer import explicit_relations
-
-            for (
-                source_type,
-                source_value,
-                target_type,
-                target,
-                relation,
-                start,
-                end,
-            ) in explicit_relations(note.content.raw, self.resolver):
-                self.store.add_kg_edge(
-                    source_type,
-                    source_value,
-                    target_type,
-                    target,
-                    relation,
-                    properties={
-                        **edge_props,
-                        "edge_type": "asserted",
-                        "method": "explicit_text",
-                        "evidence_start": start,
-                        "evidence_end": end,
-                    },
-                )
+        for identity, properties in relationships.items():
+            self.store.add_kg_edge(*identity, properties={**edge_props, **properties})
 
         # Co-mentions support discovery, never attribution. For multiple possible
         # subjects the note itself records the evidence without a Cartesian join.
@@ -2261,6 +2278,8 @@ class MemoryManager:
             properties: Optional dict of edge properties (confidence, timestamps, …).
         """
         properties = {"edge_type": "asserted", **(properties or {})}
+        if properties["edge_type"] == "candidate":
+            raise ValueError("Candidate edges are reserved for managed CTI note extraction")
         from_value = self.resolver.resolve_for_index(from_type, from_value)
         to_value = self.resolver.resolve_for_index(to_type, to_value)
         self.store.add_kg_edge(

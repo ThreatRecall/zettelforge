@@ -7,6 +7,7 @@ import threading
 import time
 
 from zettelforge import MemoryManager, __version__
+from zettelforge.mcp.decisions import DecisionProfile, decision_profile
 from zettelforge.synthesis_validator import get_synthesis_validator
 
 # SQLite is the v2.2.0 community default; honour any caller-provided override.
@@ -37,11 +38,23 @@ def get_mm() -> MemoryManager:
 
 def handle_tool_call(name: str, arguments: dict) -> dict:
     """Route MCP tool calls to ZettelForge methods."""
+    return _dispatch(name, arguments, decision_profile())
+
+
+def _dispatch(name: str, arguments: dict, profile: DecisionProfile | None) -> dict:
+    # A decision client must not bypass scope via ordinary recall, graph,
+    # synthesis or aliases. Only the default profile opens a MemoryManager.
+    if profile is not None:
+        return profile.call(name, arguments)
+    if not isinstance(name, str) or not isinstance(arguments, dict):
+        return {"error": "Invalid tool request."}
 
     # Backward compat: accept old threatrecall_* names.
     if name.startswith("threatrecall_"):
         name = name.replace("threatrecall_", "zettelforge_", 1)
 
+    if name.startswith("zettelforge_decision_"):
+        return {"error": "Tool unavailable."}
     mm = get_mm()
 
     if name == "zettelforge_remember":
@@ -388,6 +401,7 @@ TOOLS = [
 
 def run_stdio() -> None:
     """Run MCP server over stdio (JSON-RPC 2.0)."""
+    profile = decision_profile()
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -395,7 +409,9 @@ def run_stdio() -> None:
 
         try:
             msg = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(msg, dict):
             continue
 
         method = msg.get("method", "")
@@ -417,14 +433,14 @@ def run_stdio() -> None:
             response = {
                 "jsonrpc": "2.0",
                 "id": msg_id,
-                "result": {"tools": TOOLS},
+                "result": {"tools": profile.tools if profile is not None else TOOLS},
             }
 
         elif method == "tools/call":
-            tool_name = params.get("name", "")
-            tool_args = params.get("arguments", {})
+            tool_name = params.get("name", "") if isinstance(params, dict) else ""
+            tool_args = params.get("arguments", {}) if isinstance(params, dict) else {}
             try:
-                result = handle_tool_call(tool_name, tool_args)
+                result = _dispatch(tool_name, tool_args, profile)
                 response = {
                     "jsonrpc": "2.0",
                     "id": msg_id,
@@ -432,14 +448,16 @@ def run_stdio() -> None:
                         "content": [
                             {"type": "text", "text": json.dumps(result, indent=2, default=str)}
                         ],
+                        **({"isError": True} if "error" in result else {}),
                     },
                 }
             except Exception as e:
+                message = "Decision store unavailable." if profile is not None else str(e)
                 response = {
                     "jsonrpc": "2.0",
                     "id": msg_id,
                     "result": {
-                        "content": [{"type": "text", "text": json.dumps({"error": str(e)})}],
+                        "content": [{"type": "text", "text": json.dumps({"error": message})}],
                         "isError": True,
                     },
                 }

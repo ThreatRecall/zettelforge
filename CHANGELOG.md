@@ -4,7 +4,21 @@ All notable changes to ZettelForge are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — 2.12.0 source candidate
+## [Unreleased] — 2.13.0 source candidate
+
+### Added
+
+- Give reviewers a [dedicated read-only MCP profile](docs/how-to/review-decisions-over-mcp.md) for replay, history, typed traversal and policy precedents. Keep the seven ordinary tools in their own profile.
+- Support `DecisionMemory(..., read_only=True)` on an existing journal and optional limits for Python history and traversal.
+- [Suggest directed relationships](docs/how-to/review-relationships.md) from English CTI prose and technique tables. Preserve source spans, distinguish capability statements and keep automatic candidates separate from reviewed evidence.
+- Add a [paired comparison with v2.12.0](benchmarks/qualification/results-2.13/README.md) with local stdio and ATT&CK probes. The original AZERG match requirement remains open.
+
+### Fixed
+
+- Return current source markings on graph steps and suppress stale candidates after source edits, supersession or deletion.
+- Omit candidate-only names from Neo4j sync. Reject conflicting causal imports before writing the legacy graph.
+
+## 2.12.0 — Source only
 
 ### Added
 

@@ -2,28 +2,54 @@
 title: Decision memory API
 description: Reference for reviewed facts, source reconciliation, decision revisions, bitemporal traversal and current access checks.
 diataxis_type: reference
-last_updated: "2026-12-11"
-version: "2.12.0"
+last_updated: "2026-12-12"
+version: "2.13.0"
 ---
 
 # Decision memory API
 
-The **v2.12.0 source** exposes a local Python journal for reviewed decisions
-and directed relationships. Start with the [working example](../how-to/replay-a-decision.md).
-The ordinary knowledge graph, automatic extraction, note recall, vector index
-and MCP tools do not read or write this journal. No prior decisions are inferred
-from old notes or graph edges.
+Use Python to record reviewed decisions and directed facts in a local journal.
+The **v2.13.0 source** adds read-only access in Python and through a
+[dedicated MCP profile](mcp-protocol.md#decision-tools). The public
+**v2.10.0** packages predate this journal. Start with the
+[Python walkthrough](../how-to/replay-a-decision.md) or
+[review a decision over MCP](../how-to/review-decisions-over-mcp.md).
+
+Ordinary note tools, the vector index and automatic relationship extraction
+leave this journal untouched. A reviewer checks a suggested relationship
+against its source and explicitly records an approved fact.
 
 ## Open a store
 
-- `DecisionMemory(directory, *, tenant_id=...)` opens or creates
+- `DecisionMemory(directory, *, tenant_id=..., read_only=False)` opens or creates
   `decisions.sqlite3` in the supplied directory. The first open binds it to one
   tenant. A mismatch stops the operation. Each call opens its own SQLite
   transaction. The optional `clock` callable is for deterministic tests.
+- With `read_only=True`, the directory and tenant-bound journal must already
+  exist. The reader uses SQLite `mode=ro` and refuses write transactions.
+  It never initializes a store or repairs a broken binding. For linked facts,
+  supply a trusted `note_lookup` callback that returns a current `MemoryNote`
+  or `None` for a given source ID. The caller controls the callback's access.
 - `manager.decision_memory(tenant_id=...)` opens the same file beside that
   manager's notes. It supplies a lookup for managed note IDs. Reopen this way
   to continue resolving notes after restart. A store without a note lookup
   hides evidence that requires one.
+
+For example, reopen an existing journal of external observations for review.
+
+```python
+from zettelforge import DecisionMemory, Scope
+
+reader = DecisionMemory("/srv/example-team", tenant_id="example-team", read_only=True)
+scope = Scope(domain="ops", max_tlp="GREEN", source_ids=frozenset({"policy"}))
+result = reader.replay("case-42", scope)
+```
+
+The MCP profile supplies a read-only lookup against the sibling
+`zettelforge.db`. The trusted launcher sets the root, tenant and scope before
+startup. Earlier servers ignore these settings and can expose ordinary tools.
+Check the version and [tool list](mcp-protocol.md#decision-tools) before
+authorizing a session.
 
 **Trust boundary.** Only trusted application code should select the directory,
 tenant, clock, reviewer identities and read scope. The library does not authenticate
@@ -103,10 +129,15 @@ History remains available to authorized readers.
 | Call | Result |
 |---|---|
 | `facts(scope, *, valid_at=None, known_at=None)` | Visible, effective fact dictionaries with quote, source digest, timestamps and feed status. |
-| `traverse(scope, *, subject_type, subject, max_depth=2, valid_at=None, known_at=None)` | Directed breadth-first edges with `depth` from 1 through the requested limit (maximum 10). Both endpoint type and value must match. Inaccessible edges cannot bridge a path. |
+| `traverse(scope, *, subject_type, subject, max_depth=2, valid_at=None, known_at=None, limit=None)` | Directed breadth-first edges, optionally limited to the first `limit` visible edges. `max_depth` accepts 1 to 10 hops. Both endpoint type and value must match. Inaccessible edges cannot bridge a path. |
 | `replay(case_id, scope, *, valid_at=None, known_at=None)` | `decision`, pinned `evidence`, `current_evidence`, `needs_review` and `reasons`. Returns `None` for a missing or inaccessible case. |
-| `history(case_id, scope, *, known_at=None)` | Decision revisions oldest first. Absent or denied cases return an empty list. |
+| `history(case_id, scope, *, known_at=None, limit=None)` | Newest `limit` revisions in chronological order, or all revisions by default. Absent and denied cases both return an empty list. |
 | `precedents(scope, *, policy_revision, limit=10)` | Current reviewable examples for the specified policy, latest decision time first, breaking ties by recording order. Limit 1 to 100. Excludes decisions needing review. |
+
+Python list limits accept integers from 1 to 100. For `history` and `traverse`,
+`None` leaves the result size unrestricted. The [MCP reader](mcp-protocol.md#input-and-response-limits)
+defaults to 10 rows and caps lists at 50 rows, traversal at five hops and
+serialized tool results at 256 KiB. It has no bulk `facts` tool.
 
 A source can be `fresh`, `missing`, `conflicting` or `stale`. The elapsed
 `lag_seconds` since reconciliation reaches the stale threshold at

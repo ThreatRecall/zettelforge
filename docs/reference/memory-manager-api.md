@@ -9,13 +9,13 @@ tags:
   - memorynote
   - schema
   - python
-last_updated: "2026-12-11"
-version: "2.12.0"
+last_updated: "2026-12-12"
+version: "2.13.0"
 ---
 
 # MemoryManager API Reference
 
-This page covers **v2.12.0 source**. The published package is **v2.10.0**.
+This page covers **v2.13.0 source**. The published package is **v2.10.0**.
 See the [qualification results and limitations](qualification.md).
 
 ## Reviewed decisions
@@ -384,6 +384,21 @@ for edge in edges:
 
 In `cti` and `threat_intel`, supported affirmative statements can produce `asserted` edges such as `USES`, `TARGETS`, `EXPLOITS` and `ATTRIBUTED_TO`. For these text matches, inspect `edge_properties` on direct neighbors for `method="explicit_text"`, `evidence_start` and `evidence_end`. The rules cover a limited set of phrasings. Review the source before accepting a claim. `CO_MENTIONED_WITH` and `MENTIONED_IN` are discovery links only.
 
+### `extract_relationships`
+
+Import `extract_relationships` from `zettelforge` to preview a string without
+writing a note. It returns a list of `RelationshipCandidate` objects. Each has
+`from_type`, `from_value`, `relationship`, `to_type`, `to_value`, `method`,
+`start` and `end`. The [review guide](../how-to/review-relationships.md)
+explains the supported constructions, methods and limits.
+
+When storing new CTI notes, the manager resolves aliases and prioritizes
+exact source statements. For additional suggestions it stores
+`edge_type="candidate"`. Check `method`, `source_sha256`, `evidence_start`
+and `evidence_end` in `edge_properties`. The digest covers the full UTF-8
+text of the source note. A range is a half-open Python character slice.
+The manager never infers a validity interval from the sentence.
+
 ### `get_entity_relationships`
 
 ```python
@@ -448,7 +463,7 @@ def ingest_relationship(
 ) -> None
 ```
 
-Adds an asserted relationship between alias-resolved nodes. Supply a distinct `properties["note_id"]` for each independent source and include `tlp`, `valid_from`, `valid_until` or `revoked` where applicable. Replaying the same endpoints, relationship and source ID updates the existing claim. Omitting the source ID leaves parallel claims indistinguishable. The method writes to SQLite and the legacy graph without creating a note.
+Adds an asserted relationship between alias-resolved nodes. Supply a distinct `properties["note_id"]` for each independent source and include `tlp`, `valid_from`, `valid_until` or `revoked` where applicable. Replaying the same endpoints, relationship and source ID updates the existing claim. Omitting the source ID leaves parallel claims indistinguishable. The method writes to SQLite and the legacy graph without creating a note. The `candidate` edge type is reserved for extraction from managed notes.
 
 ### `provenance_chain`
 

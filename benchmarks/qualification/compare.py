@@ -6,7 +6,8 @@ import json
 import re
 from pathlib import Path
 
-from .common import BASELINES, CANDIDATE, PREVIOUS, PREVIOUS_SHA256, verify_identity, write_result
+from ._graph import ratio
+from .common import BASELINES, CANDIDATE, PREVIOUS, verify_digest, verify_identity, write_result
 from .rationale import DATASET, OBJECTS
 from .run import TRACKS, failures
 
@@ -48,8 +49,7 @@ def load(directory, version):
         or set(index["results"]) != set(TRACKS)
     ):
         raise ValueError(f"Expected a complete {version} inventory")
-    if version == PREVIOUS and index.get("source_sha256") != PREVIOUS_SHA256:
-        raise ValueError("Unexpected v2.11.0 source digest")
+    verify_digest(version, index.get("source_sha256"))
     if version != "2.10.0" and not re.fullmatch(r"[a-f0-9]{64}", index.get("source_sha256") or ""):
         raise ValueError(f"Invalid source digest for {version}")
     out = {}
@@ -82,6 +82,8 @@ def load(directory, version):
         ):
             raise ValueError("Unpinned CTI-Rationale sample")
         verify_identity(name, row, version, index.get("source_sha256"))
+        if name == "azerg":
+            validate_relations(row)
         out[name] = row
     failed = {f for name, row in out.items() for f in failures(version, name, row)}
     if index["failed_checks"] != sorted(failed):
@@ -91,6 +93,30 @@ def load(directory, version):
         if sorted(index.get(status, [])) != names:
             raise ValueError(f"Inconsistent {status} list for {version}")
     return index, out
+
+
+def validate_relations(row):
+    """Abstention leaves precision undefined. Unjudged predictions cannot raise it."""
+    metrics = row["metrics"]
+    triples = metrics["mapped_directed_triples"]
+    negative = metrics["explicit_negative_pairs"]
+    matched, judged, gold = (triples[k] for k in ("matched", "judged_predictions", "gold"))
+    relations = triples["by_relation"]
+    if (
+        not 0 <= matched <= min(judged, gold)
+        or set(relations) != set(row["relation_mapping"].values())
+        or any(not 0 <= v["matched"] <= v["gold"] for v in relations.values())
+        or sum(v["matched"] for v in relations.values()) != matched
+        or sum(v["gold"] for v in relations.values()) != gold
+        or not 0 <= negative["asserted"] <= min(negative["gold"], row["assertions"])
+        or negative["rate"] != ratio(negative["asserted"], negative["gold"])
+        or metrics["other_or_unjudged_assertions"] < 0
+        or row["assertions"] != judged + metrics["other_or_unjudged_assertions"]
+        or triples["precision"] != ratio(matched, judged)
+        or triples["recall"] != ratio(matched, gold)
+        or triples["f1"] != ratio(2 * matched, judged + gold)
+    ):
+        raise ValueError("Inconsistent AZERG relation counts or scores")
 
 
 def comparable(name, before, after):
@@ -122,6 +148,11 @@ def comparable(name, before, after):
             "entity_names_by_gold_type" if name == "azerg" else "standalone_sentence_extraction"
         )
         paths.extend(f"metrics.{section}.{label}.gold" for label in before["metrics"][section])
+        if name == "azerg":
+            paths.extend(
+                f"metrics.mapped_directed_triples.by_relation.{label}.gold"
+                for label in before["metrics"]["mapped_directed_triples"]["by_relation"]
+            )
     if name in {"ccrb", "sql_probe"}:
         for track in ("attack", "cve", "advisories"):
             if name == "ccrb":
@@ -156,7 +187,7 @@ def comparable(name, before, after):
             raise ValueError(f"Different configuration for {name}.{key}")
 
 
-def metrics(name, row, *, include_211=False):
+def metrics(name, row, *, include_211=False, include_213=False):
     """Select numeric outcomes. The sign of a delta is independent of desirability."""
     if include_211:
         # These fields first appeared in 2.11. Preserve the older comparison exactly.
@@ -215,6 +246,14 @@ def metrics(name, row, *, include_211=False):
             yield f"{label}.found", scores["found"]
         yield "directed_matches", row["metrics"]["mapped_directed_triples"]["matched"]
         yield "asserted_negatives", row["metrics"]["explicit_negative_pairs"]["asserted"]
+        if include_213:
+            yield "assertions", row["assertions"]
+            yield "other_or_unjudged_assertions", row["metrics"]["other_or_unjudged_assertions"]
+            triples = row["metrics"]["mapped_directed_triples"]
+            for key in ("judged_predictions", "precision", "recall", "f1"):
+                yield key, triples[key]
+            for label, scores in triples["by_relation"].items():
+                yield f"{label}.matched", scores["matched"]
     else:
         selected = {
             "guide": "metrics.with_memory.macro_f1 metrics.delta_macro_f1 run.p95_ms",
@@ -228,7 +267,7 @@ def metrics(name, row, *, include_211=False):
 
 def compare(baseline, candidate):
     release = json.loads((baseline / "inventory.json").read_bytes())["release"]
-    successor = {"2.10.0": PREVIOUS, PREVIOUS: CANDIDATE}.get(release)
+    successor = {"2.10.0": "2.11.0", "2.11.0": PREVIOUS, PREVIOUS: CANDIDATE}.get(release)
     if not successor:
         raise ValueError(f"Unsupported baseline {release}")
     previous, before = load(baseline, release)
@@ -240,7 +279,10 @@ def compare(baseline, candidate):
     for name in sorted(paired):
         row = before[name]
         comparable(name, row, after[name])
-        a, b = (dict(metrics(name, r, include_211=release == PREVIOUS)) for r in (row, after[name]))
+        a, b = (
+            dict(metrics(name, r, include_211=release != "2.10.0", include_213=release == PREVIOUS))
+            for r in (row, after[name])
+        )
         if a.keys() != b.keys():
             raise ValueError(f"Different metric coverage for {name}")
         deltas[name] = {
@@ -259,9 +301,15 @@ def compare(baseline, candidate):
         "failed_checks": current["failed_checks"],
         "candidate_minus_baseline": deltas,
     }
-    if release == PREVIOUS:
+    if release != "2.10.0":
         result["baseline_commit"] = current["baseline"]
         result["baseline_source_sha256"] = previous["source_sha256"]
+    if release == PREVIOUS:
+        # The baseline made no predictions. Its precision and the delta are both null.
+        result["azerg_judged_precision"] = {
+            key: row["azerg"]["metrics"]["mapped_directed_triples"]["precision"]
+            for key, row in (("baseline", before), ("candidate", after))
+        }
     if "rationale" in before.keys() ^ after.keys():
         # Keep candidate status separate from availability of a paired measurement.
         result["unpaired"] = {

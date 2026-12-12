@@ -75,6 +75,8 @@ nav:
     - Store Threat Actor: how-to/store-threat-actor.md
     - Troubleshoot: how-to/troubleshoot.md
     - Replay an analyst decision: how-to/replay-a-decision.md
+    - Review decisions over MCP: how-to/review-decisions-over-mcp.md
+    - Review extracted relationships: how-to/review-relationships.md
     - Upgrade: how-to/upgrade.md
     - Use Detection Rules: how-to/use-detection-rules.md
     - Use Web Interface: how-to/use-web-interface.md

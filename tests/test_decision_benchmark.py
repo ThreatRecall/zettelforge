@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from benchmarks.qualification import decisions
+from benchmarks.qualification import common, decisions
 
 
 def test_legacy_comparison_keeps_unsupported_metrics_separate(tmp_path, monkeypatch):
@@ -49,7 +49,7 @@ def test_grid_detects_duplicate_and_future_revisions():
 
 
 def test_candidate_replay_probe_is_aggregate_only(tmp_path):
-    report = decisions.measure(tmp_path, "2.12.0")
+    report = decisions.measure(tmp_path, common.CANDIDATE)
     assert report["failed_checks"] == []
     assert report["production_qualified"] is False
     replay = report["decision_replay"]

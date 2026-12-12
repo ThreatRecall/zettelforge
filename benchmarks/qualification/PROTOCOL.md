@@ -1,11 +1,13 @@
-# Reproducing Specs 004 through 006
+# Reproducing Specs 004 through 007
 
 The [runner](run.py) supports the tagged [v2.10.0 release](https://github.com/ThreatRecall/zettelforge/tree/v2.10.0)
-and the v2.11.0 and v2.12.0 source trees. [Spec 004](../../specs/004-independent-benchmarks/spec.md)
+and v2.11.0 through v2.13.0 source. [Spec 004](../../specs/004-independent-benchmarks/spec.md)
 defines the [baseline](README.md). [Spec 005](../../specs/005-evidence-integrity/spec.md)
 defines the [candidate comparison](results-2.11/README.md). [Spec 006](../../specs/006-decision-memory/spec.md) adds a
 [paired v2.11.0 and v2.12.0 run](results-2.12/README.md) and a separate
-controlled replay benchmark. Only aggregate data belongs in Git.
+controlled replay benchmark. [Spec 007](../../specs/007-decision-mcp-relations/spec.md)
+adds the [v2.12.0 and v2.13.0 comparison](results-2.13/README.md), stdio MCP
+checks and an ATT&CK description probe. Only aggregate data belongs in Git.
 
 ## Run
 
@@ -18,14 +20,17 @@ for noncommercial research with permission to use all selected datasets.
 
 ```sh
 python -m pip install -e ".[dev]" fastembed==0.9.1 lancedb==0.42.1 pyarrow==26.0.1
-python -m pytest tests -q -k "spec004 or spec005 or spec006 or decision or consolidation"
+python -m pytest tests -q -k "spec004 or spec005 or spec006 or spec007 or decision or consolidation"
 python -m benchmarks.qualification.run --data ../zf-data --output ../zf-candidate --noncommercial-research
-python -m benchmarks.qualification.compare benchmarks/qualification/results-2.12/baseline ../zf-candidate --output ../zf-deltas.json
-python -m benchmarks.qualification.decisions --expect-version 2.12.0 --output ../zf-decisions.json
+python -m benchmarks.qualification.compare benchmarks/qualification/results-2.13/baseline ../zf-candidate --output ../zf-deltas.json
+python -m benchmarks.qualification.decisions --expect-version 2.13.0 --output ../zf-decisions.json
+python -m benchmarks.qualification.decision_mcp --expect-version 2.13.0 --output ../zf-decision-mcp.json
+python -m benchmarks.qualification.attack_relations --expect-version 2.13.0 --data ../zf-attack --output ../zf-attack-relations.json
 ```
 
-For a fresh v2.11.0 baseline use the [paired instructions](results-2.12/README.md).
-The runner requires the full Git history containing `826ff36` and the `v2.10.0` tag.
+For a fresh v2.12.0 baseline use the [paired instructions](results-2.13/README.md).
+For the earlier comparison use the [v2.11.0 baseline instructions](results-2.12/README.md).
+Keep the history containing `e289768`, `826ff36` and the `v2.10.0` tag.
 To repeat the earlier v2.10.0 to v2.11.0 comparison use
 `python -m benchmarks.qualification.compare benchmarks/qualification/results benchmarks/qualification/results-2.11 --output ../zf-previous.json`.
 
@@ -119,6 +124,34 @@ A dataset license does not establish rights to republish third-party text.
   100 reports, 15 test reports, 4,494 chunks and 1,740 mappings. Compare
   within-report chunk hits with correct-chunk quotes containing the verbatim
   evidence span. The schema has only been exercised with synthetic fixtures.
+
+## Spec 007 controls and relationship scoring
+
+- Run [decision MCP](decision_mcp.py) against an isolated existing journal
+  over stdio. Verify both tool inventories, scope enforcement, current
+  restrictions, historical behavior and unchanged evidence. Treat unsupported
+  features as unavailable. Time warmed requests separately from startup.
+- [AZERG](azerg.py) stores one note per test passage and scores directed
+  relationships from the graph after readback. Keep the T3 mapping, order,
+  eligibility and normalization fixed. Count suggestions together with
+  assertions, giving exact source assertions priority. Report other or
+  unjudged predictions separately. A missing judged denominator gives null
+  precision. Verify each candidate’s method, digest and character bounds
+  against the original passage for its stored note. Test live markings in
+  the separate access controls. The match criterion requires at least one
+  correctly mapped candidate. Reject explicit negative hits, invalid evidence
+  and incomplete readback. Repeated development runs are disclosed with the
+  [results](results-2.13/README.md). Preserve the test labels for scoring only.
+- [ATT&CK descriptions](attack_relations.py) use the vocabulary builder's
+  pinned Enterprise ATT&CK 20.1 file. Score active intrusion-set to software
+  `uses` links with visible prose, after removing citations and link URLs.
+  Resolve only unique names or aliases within each endpoint family in the
+  scorer. Report the result without alias expansion too. The parser receives
+  no STIX IDs or answer keys. This positive-only diagnostic shares vocabulary
+  with the product and cannot replace AZERG or establish precision.
+- The two supplemental probes and journal checks have separate receipts.
+  The common inventory retains its original 16 tracks. Inspect failures
+  even when the runner or comparison process exits successfully.
 
 ## Candidate instrumentation
 

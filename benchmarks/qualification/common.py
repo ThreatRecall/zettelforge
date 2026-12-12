@@ -18,12 +18,31 @@ from pathlib import Path
 from urllib.request import urlopen
 
 BASELINE = "cce4044c401f87b063c0c51462ce54c51c8e9ac5"
-PREVIOUS = "2.11.0"
-PREVIOUS_COMMIT = "826ff366694351e7e64e74659ba2f5bbbed1dc78"
-PREVIOUS_SHA256 = "e021215e3e077608b332e357347153a46ffcdea8a157afc4f5a4a30183fcda7b"
-CANDIDATE = "2.12.0"
+PREVIOUS = "2.12.0"
+PREVIOUS_COMMIT = "e289768d254b4de31c653a3231fe4f5bdcfd9628"
+PREVIOUS_SHA256 = "591861cd251e831dc1a0fa934a21e3e3301d76f703ad9dda7d0c16d9c0a6e61c"
+CANDIDATE = "2.13.0"
+COMMITS = {
+    "2.10.0": BASELINE,
+    "2.11.0": "826ff366694351e7e64e74659ba2f5bbbed1dc78",
+    PREVIOUS: PREVIOUS_COMMIT,
+}
+SOURCE_DIGESTS = {
+    "2.11.0": "e021215e3e077608b332e357347153a46ffcdea8a157afc4f5a4a30183fcda7b",
+    PREVIOUS: PREVIOUS_SHA256,
+}
 # Each receipt names the baseline in force when it was measured.
-BASELINES = {"2.10.0": BASELINE, PREVIOUS: BASELINE, CANDIDATE: PREVIOUS_COMMIT}
+BASELINES = {
+    "2.10.0": BASELINE,
+    "2.11.0": BASELINE,
+    PREVIOUS: COMMITS["2.11.0"],
+    CANDIDATE: PREVIOUS_COMMIT,
+}
+
+
+def verify_digest(release, fingerprint):
+    if release in SOURCE_DIGESTS and fingerprint != SOURCE_DIGESTS[release]:
+        raise ValueError(f"Unpinned v{release} source digest")
 
 
 def verify_identity(name, row, release, fingerprint):
@@ -73,8 +92,20 @@ def fetch(directory, name, url, expected):
     return path
 
 
+def archived(path):
+    """Guard both complete runs and direct per-track/probe writes."""
+    root = Path(__file__).resolve().parent
+    target = Path(path).resolve()
+    return any(
+        target.is_relative_to(root / folder)
+        for folder in ("results", "results-2.11", "results-2.12", "results-2.13")
+    )
+
+
 def write_result(path, result):
     path = Path(path)
+    if archived(path):
+        raise ValueError("Keep generated results outside the archived evidence directories")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n",
@@ -98,18 +129,21 @@ def runtime():
             AMEM_EMBEDDING_MODEL="nomic-ai/nomic-embed-text-v1.5-Q",
             ZETTELFORGE_RERANK_ENABLED="true",
         )
+        from zettelforge import __file__ as package_file
         from zettelforge import __version__
         from zettelforge.config import get_config
 
         if __version__ not in BASELINES:
             raise RuntimeError("Unexpected product version")
+        fingerprint = product_digest(Path(package_file).resolve().parents[2])
+        verify_digest(__version__, fingerprint)
         cfg = get_config()
         cfg.llm.fallback = ""
         cfg.enrichment.enabled = False
         cfg.llm_ner.enabled = False
         meta = {
             "product": __version__,
-            "source_sha256": product_digest(),
+            "source_sha256": fingerprint,
             "baseline": BASELINES[__version__],
             "platform": platform.system(),
             "processor": platform.processor(),
