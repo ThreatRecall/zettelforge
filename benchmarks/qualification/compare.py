@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from .common import BASELINE, CANDIDATE, write_result
+from .rationale import DATASET, OBJECTS
 from .run import TRACKS
 
 # Compare identical samples, including the slices used for diagnostic experiments.
@@ -20,6 +21,7 @@ SAMPLES = {
     "trec": "inputs topics selected_rows candidate_rows judgments",
     "cticonnect": "sha256 context_sets corpus_reports counts.qa_rows counts.requested_report_instances",
     "eurepoc": "sha256 counts.cutoffs counts.unique_claims counts.expected_claim_cutoff_pairs",
+    "rationale": "source git_blob_ids sha256 counts.reports counts.test_chunks counts.technique_queries counts.mappings counts.span_present_in_original",
     **{
         k: "sha256 chunk_size queries_per_form known_pairs ingestion.source_count ingestion.body_chars"
         for k in TRACKS
@@ -54,6 +56,7 @@ def load(directory, version):
             status == "partial"
             and name == "pilot"
             and entry["status"] == status
+            and row.get("phases")
             and row.get("production_qualified") is False
         ):
             continue
@@ -63,6 +66,14 @@ def load(directory, version):
             if name not in {"pilot", "rationale"}:
                 raise ValueError(f"Missing public track {name}")
             continue
+        if name == "pilot":
+            raise ValueError("Analyst reviews are partial evidence only")
+        if name == "rationale" and (
+            row.get("source") != DATASET
+            or row.get("git_blob_ids") != OBJECTS
+            or set(row.get("sha256", {})) != set(OBJECTS)
+        ):
+            raise ValueError("Unpinned CTI-Rationale sample")
         meta = row.get("runtime", row.get("config", {}))
         if meta.get("baseline") != BASELINE or meta.get("product") != version:
             raise ValueError(f"Invalid release for {name}")
@@ -157,6 +168,7 @@ def metrics(name, row):
             "guide": "metrics.with_memory.macro_f1 metrics.delta_macro_f1 run.p95_ms",
             "cticonnect": "counts.all_sources_retained counts.outside_set_sources source_recall_macro_by_question counts.guarded_reports",
             "eurepoc": "counts.final_matched counts.legacy_final_matched counts.future_claims_returned as_of_precision as_of_recall",
+            "rationale": "known_positive_recall.chunk_5 known_positive_recall.chunk_10 known_positive_recall.quote_5 known_positive_recall.quote_10",
         }
         for path in selected[name].split():
             yield path, field(row, path)
@@ -165,10 +177,12 @@ def metrics(name, row):
 def compare(baseline, candidate):
     previous, before = load(baseline, "2.10.0")
     current, after = load(candidate, CANDIDATE)
-    if before.keys() != after.keys() or set(before) != set(SAMPLES):
+    paired = before.keys() & after.keys()
+    if not (SAMPLES.keys() - {"rationale"}) <= paired:
         raise ValueError("Expected the same public evidence on both versions")
     deltas = {}
-    for name, row in before.items():
+    for name in sorted(paired):
+        row = before[name]
         comparable(name, row, after[name])
         a, b = dict(metrics(name, row)), dict(metrics(name, after[name]))
         if a.keys() != b.keys():
@@ -177,7 +191,7 @@ def compare(baseline, candidate):
             k: round(b[k] - v, 6) if v is not None and b[k] is not None else None
             for k, v in a.items()
         }
-    return {
+    result = {
         "baseline": previous["release"],
         "candidate": current["release"],
         "source_sha256": current["source_sha256"],
@@ -189,6 +203,15 @@ def compare(baseline, candidate):
         "failed_checks": current["failed_checks"],
         "candidate_minus_baseline": deltas,
     }
+    if "rationale" in before.keys() ^ after.keys():
+        # Keep candidate status separate from availability of a paired measurement.
+        result["unpaired"] = {
+            "rationale": {
+                "baseline": previous["results"]["rationale"]["status"],
+                "candidate": current["results"]["rationale"]["status"],
+            }
+        }
+    return result
 
 
 def main():

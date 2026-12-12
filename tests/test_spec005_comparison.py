@@ -2,13 +2,14 @@
 """Tests use only aggregate receipts and synthetic cases."""
 
 import copy
+import hashlib
 import json
 import shutil
 from pathlib import Path
 
 import pytest
 
-from benchmarks.qualification import common, compare, run
+from benchmarks.qualification import common, compare, rationale, run
 
 BASE = Path(__file__).resolve().parents[1] / "benchmarks" / "qualification" / "results"
 
@@ -16,7 +17,7 @@ BASE = Path(__file__).resolve().parents[1] / "benchmarks" / "qualification" / "r
 def test_baseline_receipts_and_denominators():
     index, measured = compare.load(BASE, "2.10.0")
     assert len(index["failed_checks"]) == 3
-    assert set(measured) == set(compare.SAMPLES)
+    assert set(measured) == compare.SAMPLES.keys() - {"rationale"}
     for name, row in measured.items():
         compare.comparable(name, row, row)
         assert dict(compare.metrics(name, row))
@@ -32,6 +33,104 @@ def test_tamper_detection(tmp_path):
         handle.write(b" ")
     with pytest.raises(ValueError, match="Checksum"):
         compare.load(tmp_path, "2.10.0")
+
+
+@pytest.fixture
+def inventories(tmp_path):
+    return tuple(
+        shutil.copytree(path, tmp_path / path.name) for path in (BASE, BASE.parent / "results-2.11")
+    )
+
+
+def replace_receipt(directory, track, row):
+    """Build a new test inventory after replacing a single aggregate result."""
+    path = directory / f"{track}.json"
+    common.write_result(path, row)
+    inventory = directory / "inventory.json"
+    index = json.loads(inventory.read_bytes())
+    index["results"][track] = {
+        "status": row["status"],
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+    index["unverified"].remove(track)
+    if row["status"] == "partial":
+        index.setdefault("partial", []).append(track)
+    common.write_result(inventory, index)
+
+
+def measured_rationale(directory, hits=5):
+    return {
+        "status": "measured",
+        "config": json.loads((directory / "cticonnect.json").read_bytes())["config"],
+        "source": rationale.DATASET,
+        "git_blob_ids": dict(rationale.OBJECTS),
+        "sha256": {key: hashlib.sha256(key.encode()).hexdigest() for key in rationale.OBJECTS},
+        "counts": {
+            "reports": 15,
+            "test_chunks": 100,
+            "technique_queries": 20,
+            "mappings": 20,
+            "span_present_in_original": 20,
+        },
+        "known_positive_recall": {
+            "chunk_5": hits / 20,
+            "chunk_10": (hits + 2) / 20,
+            "quote_5": (hits - 1) / 20,
+            "quote_10": hits / 20,
+        },
+    }
+
+
+def test_measured_rationale_and_partial_pilot(inventories):
+    baseline, candidate = inventories
+    replace_receipt(baseline, "rationale", measured_rationale(baseline))
+    replace_receipt(candidate, "rationale", measured_rationale(candidate, hits=7))
+    replace_receipt(
+        candidate,
+        "pilot",
+        {"status": "partial", "phases": {"pilot": {"questions": 1}}, "production_qualified": False},
+    )
+    result = compare.compare(baseline, candidate)
+    assert result["partial"] == ["pilot"]
+    assert not result["production_qualified"]
+    assert result["unverified"] == []
+    assert "unpaired" not in result
+    assert result["candidate_minus_baseline"]["rationale"] == {
+        f"known_positive_recall.{kind}_{k}": 0.1 for kind in ("chunk", "quote") for k in (5, 10)
+    }
+
+
+@pytest.mark.parametrize("side", [0, 1])
+def test_one_sided_rationale_preserves_public_deltas(inventories, side):
+    original = compare.compare(*inventories)
+    directory = inventories[side]
+    replace_receipt(directory, "rationale", measured_rationale(directory))
+    result = compare.compare(*inventories)
+    assert result["candidate_minus_baseline"] == original["candidate_minus_baseline"]
+    assert result["unpaired"]["rationale"] == {
+        "baseline": "measured" if side == 0 else "unverified",
+        "candidate": "measured" if side == 1 else "unverified",
+    }
+    assert not result["production_qualified"]
+
+
+@pytest.mark.parametrize(
+    ("field", "key", "value"),
+    [
+        ("git_blob_ids", rationale.GOLD, "0" * 40),
+        ("sha256", rationale.CHUNKS, "0" * 64),
+        ("counts", "technique_queries", 19),
+        ("counts", "mappings", 21),
+    ],
+)
+def test_different_rationale_sample_is_rejected(inventories, field, key, value):
+    baseline, candidate = inventories
+    replace_receipt(baseline, "rationale", measured_rationale(baseline))
+    row = measured_rationale(candidate)
+    row[field][key] = value
+    replace_receipt(candidate, "rationale", row)
+    with pytest.raises(ValueError, match="sample"):
+        compare.compare(*inventories)
 
 
 def test_identity_and_missing_inputs(tmp_path):

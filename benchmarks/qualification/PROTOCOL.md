@@ -28,8 +28,9 @@ dependencies, then run the suite with a new output directory. The product guard
 checks the tag, tracked package, metadata and default configuration. Do not replace
 the committed [original inventory](results/inventory.json).
 
-The comparison expects the 14 public or controlled measurements and two unavailable
-inputs used here. It verifies result hashes, product identity, sample counts, pinned
+The comparison expects the 14 public or controlled measurements. If both runs
+include authorized CTI-Rationale results, it compares chunk and quote recall on
+the same pinned sample. A single available run is listed under `unpaired`. It verifies result hashes, product identity, sample counts, pinned
 inputs and model settings. Deltas are candidate minus baseline. A negative latency
 delta means a shorter observation. A null delta means a measurement is missing.
 An authorized analyst study is inventoried separately as partial until independent

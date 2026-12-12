@@ -305,7 +305,7 @@ class BlendedRetriever:
 
 ## Cross-Encoder Reranking & Fanout Guard
 
-After selecting at most `k` eligible notes, `MemoryManager.recall()` can reorder the first `rerank_max_candidates` with an ONNX cross-encoder (`retrieval.rerank_model`, default `Xenova/ms-marco-MiniLM-L-6-v2`). It skips reranking for fewer than two results and keeps the previous order if reranking fails.
+Before applying the final `k` limit, `MemoryManager.recall()` can reorder up to `rerank_max_candidates` eligible notes with an ONNX cross-encoder (`retrieval.rerank_model`, default `Xenova/ms-marco-MiniLM-L-6-v2`). Even `k=1` can compare several notes. It skips reranking for fewer than two eligible candidates and keeps the previous order if reranking fails.
 
 For a long note the cross-encoder sees a bounded verbatim passage. The selector prefers a complete query phrase, then the most distinct query terms within the character budget. It breaks ties by proximity and then earliest occurrence. With no match it uses the prefix. The character limit bounds model input. Finding the passage can still require a scan of the full note.
 
@@ -338,10 +338,10 @@ Salience, lifecycle and spacing adjustments
 Entity and causal additions, lexical priority for recognized CTI queries
   |
   v
-Eligibility check -> literal ID priority -> distinct report selection -> top k
+Eligibility check -> literal ID priority -> distinct report selection
   |
   v
-Optional passage reranking -> restore literal ID priority
+Optional passage reranking -> restore literal ID priority -> select up to k
   |
   v
 Recheck current notes and record access -> list[MemoryNote]
