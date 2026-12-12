@@ -1,0 +1,150 @@
+"""Run Spec 004 in fresh processes and generate a conservative evidence inventory."""
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from importlib.util import find_spec
+from pathlib import Path
+
+from .common import BASELINE, write_result
+
+ROOT = Path(__file__).resolve().parents[2]
+TRACKS = (
+    "invariants",
+    "cyber",
+    "cyber_chunks",
+    "cyber_probe",
+    "guide",
+    "azerg",
+    "annoctr",
+    "smah",
+    "cticonnect",
+    "eurepoc",
+    "ccrb",
+    "sql_probe",
+    "trec",
+    "rationale",
+    "pilot",
+)
+RESEARCH = {"smah", "eurepoc", "trec"}
+VARIANTS = {
+    "cyber_chunks": ("cyber", "cyber", ["--chunk-size", "1000"]),
+    "cyber_probe": ("cyber", "cyber", ["--probe"]),
+    "sql_probe": ("sql_probe", "ccrb", []),
+}
+
+
+def check_log(log):
+    """A loaded model can still fail during recall. Fail closed for measured retrieval."""
+    signals = (
+        b"reranking_failed",
+        b"vector_retrieval_failed",
+        b"embedding_unavailable",
+        b"recall_timed_out",
+        b"fastembed_preload_failed",
+        b"reranker_load_failed",
+    )
+    with log.open("rb") as lines:
+        if any(any(marker in line for marker in signals) for line in lines):
+            raise RuntimeError(f"Retrieval fallback detected in {log.name}")
+
+
+def verify_checkout():
+    git = ["git", "-c", f"safe.directory={ROOT.as_posix()}", "-C", str(ROOT)]
+
+    def check(*args):
+        return subprocess.check_output([*git, *args], text=True).strip()  # noqa: S603
+
+    if check("rev-parse", "v2.10.0^{commit}") != BASELINE:
+        raise RuntimeError("Unexpected v2.10.0 tag")
+    check("diff", "--exit-code", "--quiet", BASELINE, "--", "src", "config.default.yaml")
+    if check("ls-files", "--others", "--exclude-standard", "--", "src") or any(
+        (ROOT / name).exists() for name in ("config.yaml", "config.yml")
+    ):
+        raise RuntimeError("Use an unmodified release checkout without local configuration")
+    spec = find_spec("zettelforge")
+    if not spec or Path(spec.origin).resolve() != ROOT / "src" / "zettelforge" / "__init__.py":
+        raise RuntimeError("Use an editable install from this checkout")
+
+
+def inventory(directory, tracks):
+    entries = {}
+    failed = []
+    for name in tracks:
+        raw = (directory / (name + ".json")).read_bytes()
+        result = json.loads(raw)
+        status = result.get("status", "measured")
+        if status == "measured":
+            meta = result.get("config", result.get("runtime", {}))
+            if meta.get("baseline") != BASELINE or meta.get("product") != "2.10.0":
+                raise ValueError(f"Missing release identity for {name}")
+        if name == "invariants":
+            failed.extend(result["failed_checks"])
+            for method, row in result["matrix"].items():
+                if row["misses"] or row["disclosures"] or row["unexpected"]:
+                    failed.append(method)
+        entries[name] = {"status": status, "sha256": hashlib.sha256(raw).hexdigest()}
+    return {
+        "release": "2.10.0",
+        "baseline": BASELINE,
+        "results": entries,
+        "failed_checks": sorted(set(failed)),
+        "unverified": [k for k, v in entries.items() if v["status"] == "unverified"],
+        "omitted": sorted(set(TRACKS) - set(tracks)),
+        "production_qualified": False,
+        "decision": "failed" if failed else "requires independent review and signed budgets",
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--tracks", nargs="+", choices=TRACKS, default=TRACKS)
+    parser.add_argument("--noncommercial-research", action="store_true")
+    parser.add_argument(
+        "--inventory-only",
+        action="store_true",
+        help="Hash existing results without running benchmarks",
+    )
+    args = parser.parse_args()
+    data = args.data.resolve()
+    output = args.output.resolve()
+    if data.is_relative_to(ROOT):
+        parser.error("Keep the data directory outside the repository")
+    if (
+        not args.inventory_only
+        and RESEARCH.intersection(args.tracks)
+        and not args.noncommercial_research
+    ):
+        parser.error("Use --noncommercial-research for runs with restricted research data")
+    verify_checkout()
+    if not args.inventory_only:
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ZETTELFORGE_", "AMEM_"))}
+        env.update(PYTHONUTF8="1", OPENBLAS_NUM_THREADS="1")
+        data.mkdir(parents=True, exist_ok=True)
+        for name in args.tracks:
+            module, folder, opts = VARIANTS.get(name, (name, name, []))
+            cmd = [
+                sys.executable,
+                "-m",
+                "benchmarks.qualification." + module,
+                "--data",
+                str(data / folder),
+                "--output",
+                str(output / (name + ".json")),
+                *opts,
+            ]
+            sys.stderr.write(f"Running {name}\n")
+            with (data / (name + ".log")).open("wb") as log:
+                subprocess.run(cmd, env=env, cwd=ROOT, check=True, stdout=log, stderr=log)  # noqa: S603
+            if name != "invariants":
+                check_log(data / (name + ".log"))
+    write_result(output / "inventory.json", inventory(output, args.tracks))
+
+
+if __name__ == "__main__":
+    main()

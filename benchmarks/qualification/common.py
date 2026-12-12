@@ -1,0 +1,150 @@
+"""Version guard, input integrity and source-level metrics."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import math
+import os
+import platform
+import sqlite3
+import statistics
+import sys
+import tempfile
+from contextlib import contextmanager
+from importlib.metadata import version
+from pathlib import Path
+from urllib.request import urlopen
+
+BASELINE = "cce4044c401f87b063c0c51462ce54c51c8e9ac5"
+
+
+def fetch(directory, name, url, expected):
+    if not url.startswith("https://"):
+        raise ValueError("Expected an HTTPS benchmark artifact")
+    path = Path(directory) / name
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with urlopen(url, timeout=90) as response:  # noqa: S310 - fixed HTTPS URLs and pinned digests
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"Unexpected download for {name}")
+        path.write_bytes(data)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise ValueError(f"Hash mismatch for {name}")
+    return path
+
+
+def write_result(path, result):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+@contextmanager
+def runtime():
+    # Each CLI is a fresh process. Do not inherit a live database or remote provider.
+    with tempfile.TemporaryDirectory(prefix="zf004-") as root:
+        os.environ.update(
+            AMEM_DATA_DIR=root,
+            ZETTELFORGE_TELEMETRY_DIR=str(Path(root) / "telemetry"),
+            ZETTELFORGE_TELEMETRY_DEBUG="false",
+            ZETTELFORGE_BACKEND="sqlite",
+            ZETTELFORGE_LLM_PROVIDER="mock",
+            ZETTELFORGE_ENRICHMENT_ENABLED="false",
+            ZETTELFORGE_EMBEDDING_PROVIDER="fastembed",
+            AMEM_EMBEDDING_MODEL="nomic-ai/nomic-embed-text-v1.5-Q",
+            ZETTELFORGE_RERANK_ENABLED="true",
+        )
+        from zettelforge import __version__
+        from zettelforge.config import get_config
+
+        if __version__ != "2.10.0":
+            raise RuntimeError("Run this study against ZettelForge v2.10.0")
+        cfg = get_config()
+        cfg.llm.fallback = ""
+        cfg.enrichment.enabled = False
+        cfg.llm_ner.enabled = False
+        meta = {
+            "product": __version__,
+            "baseline": BASELINE,
+            "platform": platform.system(),
+            "processor": platform.processor(),
+            "logical_cpus": os.cpu_count(),
+            "python": sys.version.split()[0],
+            "sqlite": sqlite3.sqlite_version,
+            "fastembed": version("fastembed"),
+            "lancedb": version("lancedb"),
+            "embedding": cfg.embedding.model,
+            "embedding_threads": cfg.embedding.threads,
+            "reranker": cfg.retrieval.rerank_model,
+            "rerank_threads": cfg.retrieval.rerank_threads,
+            "enrichment": False,
+            "generative_llm": False,
+        }
+        try:
+            yield Path(root), meta
+        finally:
+            # The released audit handler holds the file open on Windows.
+            logging.shutdown()
+
+
+def ranking(ids, positives):
+    """Macro inputs for known positives. Unjudged items are not confirmed negatives."""
+    if not positives:
+        raise ValueError("Use a separate abstention test for unanswerable queries")
+    hits = [i for i, x in enumerate(dict.fromkeys(ids), 1) if i <= 10 and x in positives]
+    return {
+        "recall5": sum(i <= 5 for i in hits) / len(positives),
+        "recall10": len(hits) / len(positives),
+        "hit1": float(1 in hits),
+        "hit10": float(bool(hits)),
+        "mrr10": 1 / hits[0] if hits else 0.0,
+    }
+
+
+def ndcg10(ids, grades, *, exponential=False):
+    """Use linear gain for NIST and exponential for CCRB."""
+
+    def dcg(vals):
+        return sum(
+            (2**x - 1 if exponential else x) / math.log2(i + 2) for i, x in enumerate(vals[:10])
+        )
+
+    ideal = dcg(sorted(grades.values(), reverse=True))
+    if ideal <= 0:
+        raise ValueError("No graded positives")
+    return dcg([grades.get(i, 0) for i in dict.fromkeys(ids)]) / ideal
+
+
+def avg(rows):
+    if not rows:
+        return {}
+    return {k: round(statistics.fmean(r[k] for r in rows), 6) for k in rows[0]}
+
+
+def timing(ms):
+    if not ms:
+        raise ValueError("No timings")
+    return {
+        "calls": len(ms),
+        "p50_ms": round(statistics.median(ms), 3),
+        "p95_ms": round(sorted(ms)[math.ceil(0.95 * len(ms)) - 1], 3),
+    }
+
+
+def compare(left, right, key):
+    if len(left) != len(right) or not left:
+        raise ValueError("Expected paired observations")
+    differences = [b[key] - a[key] for a, b in zip(left, right, strict=True)]
+    return {
+        "improved": sum(x > 0 for x in differences),
+        "worse": sum(x < 0 for x in differences),
+        "tied": sum(x == 0 for x in differences),
+        "delta": round(statistics.fmean(differences), 6),
+    }
