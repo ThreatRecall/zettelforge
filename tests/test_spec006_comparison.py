@@ -16,13 +16,18 @@ BASE = Path(__file__).resolve().parents[1] / "benchmarks" / "qualification" / "r
 @pytest.fixture
 def candidate(tmp_path, monkeypatch):
     # Model an unchanged workload using temporary synthetic receipts.
-    monkeypatch.setattr(run, "product_digest", lambda: "a" * 64)
+    monkeypatch.setattr(run, "product_version", lambda: "2.12.0")
+    monkeypatch.setattr(run, "product_digest", lambda: common.SOURCE_DIGESTS["2.12.0"])
     for track in run.TRACKS:
         file = track + ".json"
         row = json.loads((BASE / file).read_bytes())
         if row.get("status", "measured") == "measured":
             meta = row.get("runtime", row.get("config"))
-            meta.update(baseline=common.PREVIOUS_COMMIT, product="2.12.0", source_sha256="a" * 64)
+            meta.update(
+                baseline=common.COMMITS["2.11.0"],
+                product="2.12.0",
+                source_sha256=common.SOURCE_DIGESTS["2.12.0"],
+            )
             if "version" in row:
                 row["version"] = "2.12.0"
         common.write_result(tmp_path / file, row)
@@ -33,8 +38,8 @@ def candidate(tmp_path, monkeypatch):
 def test_adjacent_inventory_comparison(candidate):
     result = compare.compare(BASE, candidate)
     assert result["baseline"] == "2.11.0" and result["candidate"] == "2.12.0"
-    assert result["baseline_commit"] == common.PREVIOUS_COMMIT
-    assert result["baseline_source_sha256"] == common.PREVIOUS_SHA256
+    assert result["baseline_commit"] == common.COMMITS["2.11.0"]
+    assert result["baseline_source_sha256"] == common.SOURCE_DIGESTS["2.11.0"]
     assert result["unverified"] == ["pilot", "rationale"]
     assert not result["production_qualified"]
     deltas = result["candidate_minus_baseline"]

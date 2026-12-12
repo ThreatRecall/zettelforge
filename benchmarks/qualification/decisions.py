@@ -17,11 +17,11 @@ from unittest.mock import patch
 
 from .common import (
     CANDIDATE,
+    COMMITS,
     PREVIOUS,
-    PREVIOUS_COMMIT,
-    PREVIOUS_SHA256,
     product_digest,
     timing,
+    verify_digest,
     write_result,
 )
 
@@ -388,15 +388,14 @@ def identity(expected):
     version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf8"))["project"][
         "version"
     ]
-    if version not in (PREVIOUS, CANDIDATE) or version != zettelforge.__version__:
+    if version not in ("2.11.0", PREVIOUS, CANDIDATE) or version != zettelforge.__version__:
         raise ValueError("Expected a matching source checkout")
     digest = product_digest(root)
-    if version == PREVIOUS and digest != PREVIOUS_SHA256:
-        raise ValueError("Unpinned v2.11.0 source")
+    verify_digest(version, digest)
     return {
         "product": version,
         "source_sha256": digest,
-        "baseline": PREVIOUS_COMMIT,
+        "baseline": COMMITS["2.11.0" if version == "2.11.0" else PREVIOUS],
         "platform": platform.system(),
         "sqlite": sqlite3.sqlite_version,
         "python": platform.python_version(),
@@ -408,7 +407,7 @@ def measure(root, expected=None):
     counts = legacy(root / "legacy")
     replay = (
         replay_probe(root)
-        if meta["product"] == CANDIDATE
+        if meta["product"] != "2.11.0"
         else {
             "status": "unsupported",
             "reason": "No independent knowledge-time or decision replay API.",
@@ -429,7 +428,7 @@ def measure(root, expected=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--expect-version", choices=(PREVIOUS, CANDIDATE))
+    parser.add_argument("--expect-version", choices=("2.11.0", PREVIOUS, CANDIDATE))
     args = parser.parse_args()
     with (
         tempfile.TemporaryDirectory(prefix="zf006-") as tmp,

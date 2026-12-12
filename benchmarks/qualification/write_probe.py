@@ -5,7 +5,7 @@ import statistics
 import time
 from pathlib import Path
 
-from .common import runtime, write_result
+from .common import BASELINES, runtime, write_result
 
 
 def trial(directory, batch):
@@ -54,8 +54,10 @@ def trial(directory, batch):
         store._lance_maintenance.stop()
 
 
-def measure():
+def measure(expected=None):
     with runtime() as (root, meta):
+        if expected and meta["product"] != expected:
+            raise ValueError("Unexpected imported product version")
         sizes = [1] if meta["product"] == "2.10.0" else [1, 32]
         samples = {str(size): [] for size in sizes}
         for run in range(4):
@@ -75,4 +77,6 @@ def measure():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    write_result(parser.parse_args().output, measure())
+    parser.add_argument("--expect-version", choices=tuple(BASELINES))
+    args = parser.parse_args()
+    write_result(args.output, measure(args.expect_version))
