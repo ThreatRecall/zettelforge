@@ -160,37 +160,31 @@ class MemoryNote(BaseModel):
             ttl_days: Override TTL per type. Defaults:
                 knowledge=None (never), memory=30, wisdom=90, intelligence=7
         """
-        defaults: dict[str, int | None] = {
-            "knowledge": None,
-            "memory": 30,
-            "wisdom": 90,
-            "intelligence": 7,
-        }
-        ttls: dict[str, int | None] = {**defaults, **(ttl_days or {})}
+        return is_note_expired(
+            self.metadata.persistence_semantics,
+            self.metadata.ttl_anchor,
+            self.created_at,
+            self.updated_at,
+            ttl_days,
+        )
 
-        ttl = ttls.get(self.metadata.persistence_semantics)
-        if ttl is None:
-            return False  # knowledge never expires
+    def eligible(
+        self,
+        *,
+        domain: str | None = None,
+        max_tlp: str | None = None,
+        include_expired: bool = False,
+        exclude_superseded: bool = True,
+    ) -> bool:
+        """Use the current note's domain, marking and lifecycle before ranking."""
+        from zettelforge.governance_validator import tlp_allowed
 
-        anchor = self.metadata.ttl_anchor or self.created_at
-        if not anchor:
-            return False
-
-        def _to_utc_naive(ts: str) -> datetime:
-            dt = datetime.fromisoformat(ts)
-            if dt.tzinfo is not None:
-                return dt.astimezone(UTC).replace(tzinfo=None)
-            return dt
-
-        try:
-            anchor_dt = _to_utc_naive(anchor)
-            last_access = _to_utc_naive(self.updated_at) if self.updated_at else anchor_dt
-            # TTL resets on access
-            effective_anchor = max(anchor_dt, last_access)
-            age_days = (datetime.now(UTC).replace(tzinfo=None) - effective_anchor).days
-            return age_days > ttl
-        except (ValueError, TypeError):
-            return False
+        return (
+            (not domain or self.metadata.domain == domain)
+            and (not exclude_superseded or not self.links.superseded_by)
+            and tlp_allowed(self.metadata.tlp, max_tlp)
+            and (include_expired or not self.is_expired())
+        )
 
     @staticmethod
     def infer_persistence(source_type: str, domain: str = "") -> str:
@@ -202,3 +196,44 @@ class MemoryNote(BaseModel):
         if source_type == "task_output" and domain != "cti":
             return "intelligence"
         return "memory"  # default for conversation, mcp, unknown
+
+
+def is_note_expired(
+    persistence_semantics: str,
+    ttl_anchor: str | None,
+    created_at: str,
+    updated_at: str,
+    ttl_days: dict[str, int] | None = None,
+) -> bool:
+    """Shared lifecycle computation for materialized notes and SQLite queries."""
+    defaults: dict[str, int | None] = {
+        "knowledge": None,
+        "memory": 30,
+        "wisdom": 90,
+        "intelligence": 7,
+    }
+    ttls: dict[str, int | None] = {**defaults, **(ttl_days or {})}
+
+    ttl = ttls.get(persistence_semantics)
+    if ttl is None:
+        return False  # knowledge never expires
+
+    anchor = ttl_anchor or created_at
+    if not anchor:
+        return False
+
+    def _to_utc_naive(ts: str) -> datetime:
+        dt = datetime.fromisoformat(ts)
+        if dt.tzinfo is not None:
+            return dt.astimezone(UTC).replace(tzinfo=None)
+        return dt
+
+    try:
+        anchor_dt = _to_utc_naive(anchor)
+        last_access = _to_utc_naive(updated_at) if updated_at else anchor_dt
+        # TTL resets on access
+        effective_anchor = max(anchor_dt, last_access)
+        age_days = (datetime.now(UTC).replace(tzinfo=None) - effective_anchor).days
+        return age_days > ttl
+    except (ValueError, TypeError):
+        return False

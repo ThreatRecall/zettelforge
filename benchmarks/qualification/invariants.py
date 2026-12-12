@@ -1,4 +1,4 @@
-"""Controlled invariants for the v2.10.0 Python API. No external corpus is used."""
+"""Controlled invariants for the Python API. No external corpus is used."""
 
 import argparse
 from datetime import UTC, datetime, timedelta
@@ -169,7 +169,10 @@ def citations(mm):
     ids = {n.id for n in mm.recall("test calendar")}
     if note.id not in ids:
         raise RuntimeError("Citation fixture was not retrieved")
+    from zettelforge import __version__
+
     validator = get_synthesis_validator()
+    receipt = {} if __version__ == "2.10.0" else {"retrieved_note_ids": ids}
 
     def response(day, cited, source=note.id):
         return {"synthesis": {"answer": day, "citations": cited}, "sources": [{"note_id": source}]}
@@ -179,7 +182,7 @@ def citations(mm):
     invented = "note_absent"
     forged = response("Tuesday", [invented], source=invented)
     return {
-        "valid_source_id": validator.citation_report(valid)["status"] == "verified",
+        "valid_source_id": validator.citation_report(valid, **receipt)["status"] == "verified",
         "invented_id_rejected": validator.citation_report(response("Monday", [invented]))["status"]
         == "invalid",
         "uncited_distinguished": validator.citation_report(response("Monday", []))["status"]
@@ -188,7 +191,10 @@ def citations(mm):
             forged, retrieved_note_ids=ids
         )[0],
     }, {
-        "contradiction_with_valid_id": validator.citation_report(contradicted)["status"],
+        "contradiction_with_valid_id": validator.citation_report(contradicted, **receipt)["status"],
+        "contradiction_claim_support": validator.citation_report(contradicted, **receipt).get(
+            "claim_support", "unspecified"
+        ),
         "self_reported_sources_with_forged_id": validator.citation_report(forged)["status"],
     }
 
@@ -262,7 +268,7 @@ def run():
             injected["input_sources"] == injected["sources_read_back"]
         )
     return {
-        "command": "python -m benchmarks.qualification.invariants --output benchmarks/qualification/results/invariants.json",
+        "command": "python -m benchmarks.qualification.invariants --output ../results/invariants.json",
         "config": config,
         "status": "measured",
         "scope": "Controlled synthetic Python API regression cases",

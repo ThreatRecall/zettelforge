@@ -17,15 +17,67 @@ import os
 import re
 import tempfile
 import threading
+from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 from typing import ClassVar
 
-from zettelforge.alias_resolver import bundled_mention_patterns
+from zettelforge.alias_resolver import AliasResolver, bundled_mention_patterns
+from zettelforge.cti_vocabulary import mentions
 from zettelforge.json_parse import extract_json
 from zettelforge.log import get_logger
 from zettelforge.prompt_injection_guard import assert_no_prompt_injection
 
 _logger = get_logger("zettelforge.entity_indexer")
+
+_MONTHS = (
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+)
+_MONTH_NUMBERS = {
+    alias: number for number, month in enumerate(_MONTHS, 1) for alias in (month, month[:3])
+}
+_MONTH_NUMBERS["sept"] = 9
+_MONTH = "(?:" + "|".join(_MONTH_NUMBERS) + r")\.?"
+_YEAR = r"(?:19|20)\d\d"
+_DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+_CALENDAR = re.compile(
+    rf"(?<![\w./-])(?:"
+    rf"(?P<iso>{_YEAR}-\d{{2}}-\d{{2}})"
+    rf"|(?P<month>{_MONTH})\s+(?:(?P<day>{_DAY})\s*,?\s+)?(?P<year>{_YEAR})"
+    rf"|(?P<d>{_DAY})\s+(?P<m>{_MONTH})\s+(?P<y>{_YEAR})"
+    rf"|(?:in|by|during|from|since|until|through)\s+(?P<context_year>{_YEAR})"
+    rf")(?![\w/-])",
+    re.IGNORECASE,
+)
+
+
+def calendar_mentions(text: str) -> Iterator[str]:
+    """Return validated date surfaces without inferring event or validity dates."""
+    for match in _CALENDAR.finditer(text):
+        try:
+            if match["context_year"]:
+                yield match["context_year"]
+                continue
+            if match["iso"]:
+                date.fromisoformat(match["iso"])
+            else:
+                month = (match["month"] or match["m"]).rstrip(".").lower()
+                day = re.sub(r"\D+$", "", match["day"] or match["d"] or "1")
+                date(int(match["year"] or match["y"]), _MONTH_NUMBERS[month], int(day))
+        except (ValueError, KeyError):
+            continue
+        yield " ".join(match.group().lower().split())
 
 
 class EntityExtractor:
@@ -78,7 +130,7 @@ class EntityExtractor:
             r"\b(operation\s+\w+)\b",
             re.IGNORECASE,
         ),
-        "attack_pattern": re.compile(r"\b(T\d{4}(?:\.\d{3})?)\b"),
+        "attack_pattern": re.compile(r"\b(T\d{4}(?:\.\d{3})?)\b(?!\.\d)", re.IGNORECASE),
         # Two forms: an explicit label (``sigma:x`` / ``Sigma Rule: x``)
         # accepts any snake_case name or canonical UUID rule id, while bare
         # SigmaHQ-style IDs must start with a known logsource prefix AND
@@ -417,7 +469,7 @@ class EntityExtractor:
             flattened = (
                 m if isinstance(m, str) else next((g for g in m if g), "") for m in matches
             )
-            normalized = list(set(m.lower().replace(" ", "-") for m in flattened if m))
+            normalized = list(dict.fromkeys(m.lower().replace(" ", "-") for m in flattened if m))
             if entity_type in hash_types:
                 normalized = self._filter_false_positive_hashes(normalized, scan_text)
             elif entity_type == "ipv6":
@@ -448,6 +500,14 @@ class EntityExtractor:
                 re.sub(r"[\s-]+", "-", m.group().lower()) for m in pattern.finditer(scan_text)
             )
             results[entity_type] = list(dict.fromkeys([*results[entity_type], *matched]))
+
+        known = set(results["actor"] + results["intrusion_set"] + results["tool"])
+        for bucket, match in mentions(text):
+            term = re.sub(r"[\s-]+", "-", match.group().lower())
+            if term not in known:
+                results[bucket].append(term)
+                known.add(term)
+        results["temporal"] = list(dict.fromkeys(calendar_mentions(text)))
 
         # Person names from dialogue format
         person_matches = self._PERSON_PATTERN.findall(text)
@@ -592,6 +652,95 @@ class EntityExtractor:
                     results[etype] = []
 
         return results
+
+
+_PREDICATE = re.compile(
+    r"(?<!\s)\s+(?:(?:has\s+)?(?P<action>uses|used|targets|targeted|exploits|exploited)"
+    r"|(?P<attribution>(?:was|is|has\s+been)\s+attributed\s+to))\s+",
+    re.IGNORECASE,
+)
+_CLAUSE_BREAK = re.compile(r"(?<!\.)[.!?](?=\s|$)|\n\s*\n|\Z")
+_VERBS = {
+    "uses": "USES",
+    "used": "USES",
+    "targeted": "TARGETS",
+    "targets": "TARGETS",
+    "exploited": "EXPLOITS",
+    "exploits": "EXPLOITS",
+}
+_UNCERTAIN = re.compile(
+    r"\b(?:no|not|never|without|unless|if|possibly|potentially|allegedly|"
+    r"likely|suspected|unconfirmed|reportedly|may|might|could|would|should|"
+    r"denied|disputed|hypothetical|unclear|apparently|purportedly)\b|n['\u2019]t\b",
+    re.IGNORECASE,
+)
+_SUBJECTS = {"actor", "intrusion_set", "campaign", "tool"}
+_OBJECTS = {
+    "USES": {"tool", "attack_pattern"},
+    "EXPLOITS": {"cve"},
+    "TARGETS": {"location"},
+    "ATTRIBUTED_TO": {"actor", "intrusion_set"},
+}
+
+
+def _endpoint(value: str, resolver: AliasResolver) -> tuple[str, str] | None:
+    """Require an entire known entity. Do not infer names from nearby text."""
+    value = " ".join(value.split())
+    for bucket in (
+        "intrusion_set",
+        "actor",
+        "tool",
+        "campaign",
+        "attack_pattern",
+        "cve",
+        "location",
+    ):
+        pattern = EntityExtractor.REGEX_PATTERNS.get(bucket)
+        alias = EntityExtractor._BUNDLED_MENTIONS.get(bucket)
+        if (
+            (pattern and pattern.fullmatch(value))
+            or (alias and alias.fullmatch(value))
+            or (bucket == "location" and EntityExtractor._LOCATION_PATTERN.fullmatch(value))
+        ):
+            return bucket, resolver.resolve_for_index(bucket, value.lower().replace(" ", "-"))
+    for bucket, match in mentions(value):
+        if match.span() == (0, len(value)):
+            return bucket, resolver.resolve_for_index(bucket, value.lower().replace(" ", "-"))
+    return None
+
+
+def explicit_relations(
+    text: str, resolver: AliasResolver
+) -> Iterator[tuple[str, str, str, str, str, int, int]]:
+    """Yield direct source claims and half-open character offsets in the raw note.
+
+    Only accept complete affirmative statements with two known endpoints. The
+    statement is a claim by this source. No temporal bounds are inferred.
+    """
+    start = 0
+    for boundary in _CLAUSE_BREAK.finditer(text):
+        end = boundary.start()
+        raw = text[start:end]
+        sentence = raw.strip()
+        offset = start + len(raw) - len(raw.lstrip())
+        start = boundary.end()
+        if not sentence or boundary.group() == "?" or _UNCERTAIN.search(sentence):
+            continue
+        verb = _PREDICATE.search(sentence)
+        if not verb:
+            continue
+        left = _endpoint(sentence[: verb.start()], resolver)
+        if not left or left[0] not in _SUBJECTS:
+            continue
+        right = _endpoint(sentence[verb.end() :], resolver)
+        if not right:
+            continue
+        relation = "ATTRIBUTED_TO" if verb["attribution"] else _VERBS[verb["action"].lower()]
+        if right[0] not in _OBJECTS[relation] or left == right:
+            continue
+        if relation == "ATTRIBUTED_TO" and left[0] not in {"campaign", "tool"}:
+            continue
+        yield *left, *right, relation, offset, offset + len(sentence)
 
 
 class EntityIndexer:

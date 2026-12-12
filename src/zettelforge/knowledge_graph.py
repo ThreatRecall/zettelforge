@@ -113,6 +113,11 @@ def _normalize_edge_schema(edge: dict) -> dict | None:
     return out
 
 
+def _edge_source(edge: dict) -> str:
+    """SQLite exports store note IDs at top level, JSONL writers in properties."""
+    return str(edge.get("note_id") or (edge.get("properties") or {}).get("note_id") or "")
+
+
 class KnowledgeGraph:
     """
     Knowledge graph storage with temporal indexing.
@@ -168,6 +173,16 @@ class KnowledgeGraph:
                     if edge is None:
                         skipped_malformed += 1
                         continue
+                    # Older append-only writers reused an edge ID across sources.
+                    # Split only records with distinct, explicit provenance. A
+                    # later correction from the same source still replaces it.
+                    previous = self._edges.get(edge["edge_id"])
+                    if previous:
+                        source = _edge_source(edge)
+                        old_source = _edge_source(previous)
+                        if source and old_source and source != old_source:
+                            key = json.dumps([edge["edge_id"], source])
+                            edge["edge_id"] = f"edge_{uuid.uuid5(uuid.NAMESPACE_OID, key).hex}"
                     self._cache_edge(edge)
                     # Index temporal edges
                     if (
@@ -197,30 +212,14 @@ class KnowledgeGraph:
         self._node_index[etype][evalue] = node["node_id"]
 
     def _cache_edge(self, edge: dict):
-        self._edges[edge["edge_id"]] = edge
-
-        from_id = edge["from_node_id"]
-        to_id = edge["to_node_id"]
-
-        if from_id not in self._edges_from:
-            self._edges_from[from_id] = []
-        existing = next(
-            (e for e in self._edges_from[from_id] if e["edge_id"] == edge["edge_id"]), None
-        )
+        existing = self._edges.get(edge["edge_id"])
         if existing:
+            # All adjacency indexes point at this same dictionary.
             existing.update(edge)
-        else:
-            self._edges_from[from_id].append(edge)
-
-        if to_id not in self._edges_to:
-            self._edges_to[to_id] = []
-        existing_to = next(
-            (e for e in self._edges_to[to_id] if e["edge_id"] == edge["edge_id"]), None
-        )
-        if existing_to:
-            existing_to.update(edge)
-        else:
-            self._edges_to[to_id].append(edge)
+            return
+        self._edges[edge["edge_id"]] = edge
+        self._edges_from.setdefault(edge["from_node_id"], []).append(edge)
+        self._edges_to.setdefault(edge["to_node_id"], []).append(edge)
 
     # ===== Temporal Indexing (Task 2) =====
 
@@ -365,27 +364,32 @@ class KnowledgeGraph:
             to_id = self.add_node(to_type, to_value)
 
             # Check if edge exists
+            props = dict(properties or {})
+            source = str(props.get("note_id") or "")
             existing = None
             for edge in self._edges_from.get(from_id, []):
-                if edge["to_node_id"] == to_id and edge["relationship"] == relationship:
+                if (
+                    edge["to_node_id"] == to_id
+                    and edge["relationship"] == relationship
+                    and _edge_source(edge) == source
+                ):
                     existing = edge
                     break
 
             if existing:
-                if properties:
+                if props:
                     # Promote edge_type if a more specific type is provided
                     # (fixes pre-upgrade causal edges stuck as "heuristic")
-                    new_edge_type = properties.pop("edge_type", None)
+                    new_edge_type = props.pop("edge_type", None)
                     if new_edge_type and existing.get("edge_type") == "heuristic":
                         existing["edge_type"] = new_edge_type
-                    existing["properties"].update(properties)
+                    existing.setdefault("properties", {}).update(props)
                     existing["updated_at"] = datetime.now().isoformat()
                     self._append_jsonl(self.edges_file, existing)
                 return existing["edge_id"]
 
             # Create new edge
             edge_id = f"edge_{uuid.uuid4().hex[:12]}"
-            props = properties or {}
             edge_type = props.pop("edge_type", "heuristic")
             edge = {
                 "edge_id": edge_id,
@@ -460,6 +464,8 @@ class KnowledgeGraph:
                         "node": to_node,
                         "relationship": edge["relationship"],
                         "edge_properties": edge.get("properties", {}),
+                        "note_id": _edge_source(edge),
+                        "edge_type": edge.get("edge_type", "heuristic"),
                     }
                 )
         return neighbors
@@ -509,6 +515,9 @@ class KnowledgeGraph:
                     "relationship": rel,
                     "to_type": to_node["entity_type"],
                     "to_value": to_node["entity_value"],
+                    "note_id": _edge_source(edge),
+                    "edge_type": edge.get("edge_type", "heuristic"),
+                    "edge_properties": edge_props,
                 }
                 new_path = [*path, step]
                 results.append(new_path)
@@ -551,6 +560,8 @@ class KnowledgeGraph:
                 *self._edges_from.get(current_id, []),
                 *self._edges_to.get(current_id, []),
             ):
+                if not is_edge_temporally_valid(edge.get("properties")):
+                    continue
                 neighbor_id = (
                     edge["to_node_id"]
                     if edge["from_node_id"] == current_id
@@ -751,7 +762,7 @@ def _sqlite_shortest_path(
     backend.initialize()
     try:
         nodes = backend.get_all_kg_nodes()
-        edges = backend.get_all_kg_edges()
+        edges = backend.get_all_kg_edges(current_only=True)
     finally:
         backend.close()
 

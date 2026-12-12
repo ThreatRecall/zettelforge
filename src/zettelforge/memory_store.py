@@ -12,6 +12,7 @@ import os
 import tempfile
 import threading
 import time
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -186,12 +187,7 @@ class MemoryStore:
     def generate_note_id(self) -> str:
         """Generate unique note ID"""
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        import random
-
-        # Note IDs are not security-sensitive; collisions are tolerated
-        # (timestamp-prefixed → vanishing collision probability per second).
-        suffix = str(random.randint(0, 9999)).zfill(4)  # noqa: S311
-        return f"note_{ts}_{suffix}"
+        return f"note_{ts}_{uuid.uuid4().hex}"
 
     def _ensure_cache(self):
         """Load all notes into memory cache on first access."""
@@ -216,7 +212,6 @@ class MemoryStore:
     def write_note(self, note: MemoryNote) -> None:
         """Append a note to the JSONL store"""
         now_utc = datetime.now(UTC).replace(tzinfo=None).isoformat()
-        note.id = note.id or self.generate_note_id()
         note.created_at = note.created_at or now_utc
         note.updated_at = now_utc
 
@@ -224,7 +219,17 @@ class MemoryStore:
         note.embedding.input_hash = self.compute_input_hash(note)
 
         # Write to JSONL
-        with FileLock(f"{self.jsonl_path}.lock"), open(self.jsonl_path, "a") as f:
+        with FileLock(f"{self.jsonl_path}.lock"), open(self.jsonl_path, "a+") as f:
+            if not note.id:
+                # Recheck on disk under the writer lock. The cache can lag another process.
+                for _ in range(5):
+                    candidate = self.generate_note_id()
+                    f.seek(0)
+                    if not any(candidate in line for line in f):
+                        note.id = candidate
+                        break
+                else:
+                    raise ValueError("Unable to allocate a unique note ID")
             f.write(note.model_dump_json() + "\n")
 
         # Update in-memory cache and source_ref index
@@ -235,6 +240,41 @@ class MemoryStore:
 
         # Index in LanceDB if available
         if self.lancedb is not None:
+            self._index_in_lance(note)
+
+    def index_chunks(self, notes: list[MemoryNote]) -> None:
+        """Upsert a bounded same-domain batch. Retry individually on a transient conflict."""
+        if not notes or self.lancedb is None:
+            return
+        domain = notes[0].metadata.domain
+        table_name = f"notes_{domain}"
+        if len(notes) > 1 and all(
+            n.metadata.domain == domain and len(n.embedding.vector) == self.embedding_dim
+            for n in notes
+        ):
+            try:
+                self._ensure_lance_maintenance_started()
+                self._lance_maintenance.register_table(table_name)
+                rows = [lance_note_row(n) for n in notes]
+                if table_name in lance_table_names(self.lancedb):
+                    self.lancedb.open_table(table_name).merge_insert(
+                        "id"
+                    ).when_matched_update_all().when_not_matched_insert_all().execute(rows)
+                else:
+                    self.lancedb.create_table(
+                        table_name, data=rows, schema=lance_note_schema(self.embedding_dim)
+                    )
+                log_file_activity(
+                    file_path=table_name,
+                    activity="Update",
+                    status_id=STATUS_SUCCESS,
+                    note_count=len(notes),
+                    note_ids=[n.id for n in notes],
+                )
+                return
+            except Exception:
+                _logger.warning("chunk_batch_retry", count=len(notes), exc_info=True)
+        for note in notes:
             self._index_in_lance(note)
 
     def _index_in_lance(self, note: MemoryNote) -> None:

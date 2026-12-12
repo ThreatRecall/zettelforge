@@ -3,6 +3,7 @@ import re
 from functools import cache
 from pathlib import Path
 
+from zettelforge.cti_vocabulary import alias_target
 from zettelforge.log import get_logger
 
 _logger = get_logger("zettelforge.alias_resolver")
@@ -50,6 +51,19 @@ def _read_aliases(path: Path) -> dict[str, dict[str, str]]:
 @cache
 def _bundled_aliases() -> dict[str, dict[str, str]]:
     return _read_aliases(_BUNDLED_ALIASES_PATH)
+
+
+@cache
+def _persisted_titles(bucket: str) -> dict[str, str]:
+    """Keep the existing key when a taxonomy chooses the reverse direction."""
+    local = _bundled_aliases().get(bucket, {})
+    candidates: dict[str, set[str]] = {}
+    for alias, canonical in local.items():
+        for term in (alias, canonical):
+            title = alias_target(bucket, term)
+            if title:
+                candidates.setdefault(title, set()).add(canonical)
+    return {k: next(iter(v)) for k, v in candidates.items() if len(v) == 1}
 
 
 def bundled_mention_patterns() -> dict[str, re.Pattern[str]]:
@@ -204,5 +218,13 @@ class AliasResolver:
             return mapping[entity_lower]
         if entity_hyphenated in mapping:
             return mapping[entity_hyphenated]
+
+        family = _LOCAL_BUCKET_MAP.get(entity_type, entity_type)
+        if family in {"actor", "tool"}:
+            title = alias_target(family, entity_lower)
+            if title:
+                local = self.aliases.get(family, {})
+                persisted = _persisted_titles(family).get(title, title)
+                return local.get(title, local.get(title.replace("-", " "), persisted))
 
         return entity_hyphenated

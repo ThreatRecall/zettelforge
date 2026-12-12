@@ -12,29 +12,33 @@ from .common import fetch, runtime, timing, write_result
 class RankConnection:
     """Benchmark-only proxy. Preserve the query, policy predicates and hydration."""
 
-    def __init__(self, conn):
+    def __init__(self, conn, *, use_rank=True):
+        self.use_rank = use_rank
         self.conn = conn
         self.calls = 0
 
     def execute(self, sql, params):
-        if sql.count("ORDER BY rank_score ASC") != 1 or "bm25(notes_fts)" not in sql:
+        legacy = "ORDER BY rank_score ASC"
+        rank = "ORDER BY notes_fts.rank ASC"
+        if sql.count(legacy) + sql.count(rank) != 1 or "bm25(notes_fts)" not in sql:
             raise RuntimeError("Unexpected lexical SQL")
         self.calls += 1
         return self.conn.execute(
-            sql.replace("ORDER BY rank_score ASC", "ORDER BY notes_fts.rank ASC"), params
+            sql.replace(legacy, rank) if self.use_rank else sql.replace(rank, legacy), params
         )
 
 
 def trial(store, queries):
     original = store._conn
     probe = RankConnection(original)
+    legacy = RankConnection(original, use_rank=False)
     samples = {"released": [], "rank": []}
     same_order = same_set = 0
     try:
         for i, query in enumerate(["benchmark warmup", *queries]):
             results = {}
             for mode in ("released", "rank") if i % 2 else ("rank", "released"):
-                store._conn = original if mode == "released" else probe
+                store._conn = legacy if mode == "released" else probe
                 start = time.perf_counter()
                 hits = store.search_lexical(query, k=10)
                 elapsed = 1000 * (time.perf_counter() - start)
@@ -46,7 +50,7 @@ def trial(store, queries):
                 same_set += int(set(results["released"]) == set(results["rank"]))
     finally:
         store._conn = original
-    if probe.calls != len(queries) + 1:
+    if legacy.calls != probe.calls or probe.calls != len(queries) + 1:
         raise RuntimeError("Probe was not exercised")
     return {
         "identical_order_and_scores": same_order,
@@ -92,7 +96,7 @@ def run(data):
         "sha256": inputs,
         "runtime": meta,
         "metrics": metrics,
-        "scope": "Every sixth CCRB test query starting at zero. Alternate execution order after warm-up. Top 10 IDs and scores using released SQL vs ORDER BY notes_fts.rank. No product files changed. One domain, no exclusions or explicit ceiling. Test mixed permissions before deployment.",
+        "scope": "Every sixth CCRB test query starting at zero. Alternate execution order after warm-up. Top 10 IDs and scores using ORDER BY rank_score (released ordering) vs ORDER BY notes_fts.rank on this build. One domain, no exclusions or explicit ceiling. Test mixed permissions before deployment.",
     }
 
 

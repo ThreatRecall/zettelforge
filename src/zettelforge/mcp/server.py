@@ -109,15 +109,27 @@ def handle_tool_call(name: str, arguments: dict) -> dict:
         synth_kwargs = {"format": fmt, "k": 10}
         if max_tlp is not None:
             synth_kwargs["max_tlp"] = max_tlp
+        if arguments.get("domain") is not None:
+            synth_kwargs["domain"] = arguments["domain"]
         result = mm.synthesize(query, **synth_kwargs)
         meta = result.get("metadata", {})
         sources = result.get("sources", [])
-        validation = get_synthesis_validator().citation_report(result)
+        validation = result.get("citation_verification")
+        if validation is None:
+            # Legacy managers return the retrieved records outside the model's
+            # synthesis object. Never take a receipt from tool arguments.
+            validation = get_synthesis_validator().citation_report(
+                result, retrieved_note_ids={s["note_id"] for s in sources if s.get("note_id")}
+            )
         return {
             "synthesis": result.get("synthesis", {}),
             "sources_count": meta.get("sources_count", len(sources)),
             "sources": sources,
-            "citation_verification": validation,
+            "citation_verification": {
+                key: validation[key] for key in ("status", "unknown_ids", "cited_ids")
+            },
+            "citation_scope": validation["scope"],
+            "claim_support": validation["claim_support"],
             "tlp": meta.get("tlp", ""),
         }
 
@@ -263,11 +275,12 @@ TOOLS = [
     },
     {
         "name": "zettelforge_synthesize",
-        "description": "Generate a synthesized answer from ZettelForge memories using RAG. Formats: direct_answer, synthesized_brief, timeline_analysis, relationship_map.",
+        "description": "Generate an answer with source excerpts and offsets. Citation verification checks retrieved note IDs. Claim support requires independent review.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Question to answer from memory"},
+                "domain": {"type": "string", "description": "Restrict evidence to one domain"},
                 "format": {
                     "type": "string",
                     "description": "Output format",

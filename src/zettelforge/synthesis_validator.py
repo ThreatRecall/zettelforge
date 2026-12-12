@@ -27,36 +27,30 @@ class SynthesisValidator:
         self.max_answer_length = max_answer_length
 
     @classmethod
-    def _extract_inline_text_citations(cls, value: object, cited: list[str]) -> None:
-        """Recursively scan string fields in synthesis output for inline ``[note_...]`` citations."""
+    def _extract_citations(cls, value: object, cited: list[str]) -> None:
+        """Recursively scan synthesis output for inline and structured citations."""
         if isinstance(value, str):
             for match in cls._INLINE_CITATION_RE.finditer(value):
                 cited.append(match.group(1))
         elif isinstance(value, list):
             for item in value:
-                cls._extract_inline_text_citations(item, cited)
+                cls._extract_citations(item, cited)
         elif isinstance(value, dict):
             for k, v in value.items():
                 if k in ("sources", "citations"):
+                    for item in v if isinstance(v, list) else [v]:
+                        if isinstance(item, dict):
+                            item = item.get("note_id") or item.get("id")
+                        if isinstance(item, str) and item.strip():
+                            cited.append(item.strip())
                     continue
-                cls._extract_inline_text_citations(v, cited)
+                cls._extract_citations(v, cited)
 
     @classmethod
     def _extract_cited_ids(cls, synthesis: dict) -> list[str]:
         """Collect all note IDs cited inside structured lists and inline synthesis text."""
         cited: list[str] = []
-        for field_name in ("sources", "citations"):
-            raw_list = synthesis.get(field_name)
-            if not isinstance(raw_list, list):
-                continue
-            for item in raw_list:
-                if isinstance(item, str) and item.strip():
-                    cited.append(item.strip())
-                elif isinstance(item, dict):
-                    nid = item.get("note_id") or item.get("id")
-                    if isinstance(nid, str) and nid.strip():
-                        cited.append(nid.strip())
-        cls._extract_inline_text_citations(synthesis, cited)
+        cls._extract_citations(synthesis, cited)
         return list(dict.fromkeys(cited))
 
     def verify_citations(
@@ -64,10 +58,10 @@ class SynthesisValidator:
         response: dict,
         retrieved_note_ids: set[str] | list[str] | None = None,
     ) -> tuple[bool, list[str]]:
-        """Verify that every cited source ID matches an actually retrieved note ID.
+        """Return (IDs verified against retrieval, unknown IDs).
 
-        When ``retrieved_note_ids`` is omitted, the allowed set is derived from
-        ``response["sources"]``. Returns ``(is_grounded, fabricated_ids)``.
+        Self-reported sources can show inconsistencies but cannot establish
+        retrieval. A match checks ID membership only, without entailment.
         """
         synthesis = response.get("synthesis", {})
         response_sources = response.get("sources", [])
@@ -87,20 +81,30 @@ class SynthesisValidator:
                 if sid not in allowed_ids and sid not in fabricated:
                     fabricated.append(sid)
 
-        if isinstance(synthesis, dict):
-            for cid in self._extract_cited_ids(synthesis):
-                if cid not in allowed_ids and cid not in fabricated:
-                    fabricated.append(cid)
+        cited = self._extract_cited_ids(synthesis) if isinstance(synthesis, dict) else []
+        for cid in cited:
+            if cid not in allowed_ids and cid not in fabricated:
+                fabricated.append(cid)
 
-        return len(fabricated) == 0, fabricated
+        return retrieved_note_ids is not None and bool(cited) and not fabricated, fabricated
 
-    def citation_report(self, response: dict) -> dict:
-        """Distinguish absent citations from IDs verified against retrieved sources."""
+    def citation_report(
+        self, response: dict, *, retrieved_note_ids: set[str] | list[str] | None = None
+    ) -> dict:
+        """Require an independent retrieval receipt for verified status."""
         synthesis = response.get("synthesis", {})
         cited = self._extract_cited_ids(synthesis) if isinstance(synthesis, dict) else []
-        valid, unknown = self.verify_citations(response)
+        valid, unknown = self.verify_citations(response, retrieved_note_ids)
+        if unknown:
+            status = "invalid"
+        elif not cited:
+            status = "uncited"
+        else:
+            status = "verified" if valid else "unverified"
         return {
-            "status": ("verified" if valid else "invalid") if cited else "uncited",
+            "status": status,
+            "scope": "retrieved_note_ids" if retrieved_note_ids is not None else "response_sources",
+            "claim_support": "unverified",
             "cited_ids": cited,
             "unknown_ids": unknown,
         }
@@ -111,7 +115,7 @@ class SynthesisValidator:
         *,
         retrieved_note_ids: set[str] | list[str] | None = None,
     ) -> tuple[bool, list[str]]:
-        """Validate a complete synthesis response, including citation grounding."""
+        """Validate quality thresholds and citation ID membership."""
         errors = []
         synthesis = response.get("synthesis", {})
         sources = response.get("sources", [])
@@ -131,12 +135,13 @@ class SynthesisValidator:
             errors.append(f"sources count exceeds maximum: {len(sources)} > {self.max_sources}")
 
         # Strict citation verification (Spec 002 FR-021)
-        is_grounded, fabricated = self.verify_citations(
-            response, retrieved_note_ids=retrieved_note_ids
-        )
-        if not is_grounded:
-            for bad_id in fabricated:
-                errors.append(f"fabricated citation: {bad_id} not in retrieved sources")
+        report = self.citation_report(response, retrieved_note_ids=retrieved_note_ids)
+        if report["status"] == "unverified":
+            errors.append("citation validation requires independently retrieved note IDs")
+        elif report["status"] == "uncited":
+            errors.append("synthesis contains no citations")
+        for bad_id in report["unknown_ids"]:
+            errors.append(f"fabricated citation: {bad_id} not in retrieved sources")
 
         return len(errors) == 0, errors
 

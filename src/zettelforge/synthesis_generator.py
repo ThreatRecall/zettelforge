@@ -22,7 +22,9 @@ from zettelforge.governance_validator import (
 from zettelforge.json_parse import extract_json
 from zettelforge.log import get_logger
 from zettelforge.ocsf import SEVERITY_HIGH, STATUS_FAILURE, log_api_activity
+from zettelforge.passages import excerpt
 from zettelforge.prompt_injection_guard import PromptInjectionError, assert_no_prompt_injection
+from zettelforge.synthesis_validator import get_synthesis_validator
 
 if TYPE_CHECKING:
     from zettelforge.memory_manager import MemoryManager
@@ -61,6 +63,7 @@ class SynthesisGenerator:
         k: int = 10,
         tier_filter: list[str] | None = None,
         max_tlp: str | None = None,
+        domain: str | None = None,
     ) -> dict:
         """
         Synthesize an answer from retrieved notes.
@@ -72,33 +75,42 @@ class SynthesisGenerator:
             k: Number of notes to retrieve
             tier_filter: Tier filter (A, B, C) - defaults to ["A", "B", "C"]
             max_tlp: Optional maximum TLP sensitivity allowed for retrieved source notes
+            domain: Restrict every evidence source to this memory domain
 
         Returns:
             Synthesis result dictionary with answer, sources, metadata
         """
         start_time = time.time()
         assert_no_prompt_injection(query, field="synthesis.query")
-        tier_filter = tier_filter or ["A", "B", "C"]  # Include all tiers by default
+        if tier_filter is None:
+            tier_filter = ["A", "B", "C"]
 
         # Retrieve notes (respecting max_tlp when specified)
-        notes = self._retrieve_notes(query, memory_manager, k, tier_filter, max_tlp=max_tlp)[:10]
+        notes = self._retrieve_notes(
+            query, memory_manager, min(10, k), tier_filter, max_tlp=max_tlp, domain=domain
+        )
 
         # The query itself can carry a marking even with zero retrieved notes.
         query_tlp = source_tlp(query)
         assert_tlp_cloud_egress_allowed(notes, tlp=query_tlp)
         high_water_tlp = max_tlp_marking([query_tlp, *(n.metadata.tlp for n in notes)])
 
-        # Build context
-        context = self._build_context(notes)
+        # Capture the actual context IDs before generation. The model cannot
+        # enlarge this per-request set by including its own list of sources.
+        context, sources, retrieved_ids = self._evidence(notes, query)
 
         # Generate synthesis
-        synthesis = self._generate_synthesis(query, context, format)
+        synthesis = (
+            self._generate_synthesis(query, context, format)
+            if retrieved_ids
+            else self._fallback_synthesis(query, format)
+        )
 
         # Calculate metrics
         latency_ms = int((time.time() - start_time) * 1000)
         tokens_used = self._estimate_tokens(context)
 
-        return {
+        response = {
             "query": query,
             "format": format,
             "synthesis": synthesis,
@@ -108,12 +120,16 @@ class SynthesisGenerator:
                 "tokens_used": tokens_used,
                 "latency_ms": latency_ms,
                 "confidence_threshold": self.confidence_threshold,
-                "sources_count": len(notes),
+                "sources_count": len(sources),
                 "tier_filter": tier_filter,
                 "tlp": high_water_tlp,
             },
-            "sources": [self._note_to_source(n) for n in notes[:10]],
+            "sources": sources,
         }
+        response["citation_verification"] = get_synthesis_validator().citation_report(
+            response, retrieved_note_ids=retrieved_ids
+        )
+        return response
 
     def _retrieve_notes(
         self,
@@ -122,58 +138,79 @@ class SynthesisGenerator:
         k: int,
         tier_filter: list[str],
         max_tlp: str | None = None,
+        domain: str | None = None,
     ) -> list[MemoryNote]:
-        """Retrieve notes via hybrid search (entity + vector)."""
-        if memory_manager is None:
+        """Count only distinct, eligible sources towards the retrieval budget."""
+        if memory_manager is None or k <= 0 or not tier_filter:
             return []
 
-        notes = []
-
-        # First: Try entity-based recall (this path WORKS)
         from zettelforge.entity_indexer import EntityExtractor
 
-        extractor = EntityExtractor()
-        entities = extractor.extract_all(query)
+        filters = {}
+        if max_tlp is not None:
+            filters["max_tlp"] = max_tlp
+        if domain is not None:
+            filters["domain"] = domain
+        notes: dict[str, MemoryNote] = {}
 
+        def collect(candidates: list[MemoryNote]) -> None:
+            for note in candidates:
+                if (
+                    note.id not in notes
+                    and not note.links.superseded_by
+                    and not note.is_expired()
+                    and note.metadata.tier in tier_filter
+                    and (domain is None or note.metadata.domain == domain)
+                    and tlp_allowed(note.metadata.tlp, max_tlp)
+                ):
+                    notes[note.id] = note
+                    if len(notes) == k:
+                        return
+
+        entities = EntityExtractor().extract_all(query)
         for etype, elist in entities.items():
             for evalue in elist:
-                try:
-                    entity_notes = memory_manager.recall_entity(etype, evalue, k=5, max_tlp=max_tlp)
-                except TypeError:
-                    entity_notes = memory_manager.recall_entity(etype, evalue, k=5)
-                notes.extend(entity_notes)
+                collect(memory_manager.recall_entity(etype, evalue, k=max(5, k), **filters))
+                if len(notes) == k:
+                    return list(notes.values())
 
-        # Second: Fall back to vector recall for semantic similarity
-        if len(notes) < k:
-            try:
-                vector_results = memory_manager.recall(query, k=k * 2, max_tlp=max_tlp)
-            except TypeError:
-                vector_results = memory_manager.recall(query, k=k * 2)
-            notes.extend(vector_results)
+        # Widen the candidate set when a full page contains filtered tiers.
+        limit = 2 * k
+        previous_count = 0
+        while len(notes) < k:
+            page = memory_manager.recall(query, k=limit, **filters)
+            collect(page)
+            if len(page) < limit:
+                break
+            distinct = len({note.id for note in page})
+            if distinct <= previous_count:
+                break
+            previous_count = distinct
+            limit *= 2
+        return list(notes.values())
 
-        # Deduplicate and filter by tier and TLP
-        seen_ids = set()
-        unique_notes = []
-        for n in notes:
-            if (
-                n.id not in seen_ids
-                and n.metadata.tier in tier_filter
-                and tlp_allowed(n.metadata.tlp, max_tlp)
-            ):
-                seen_ids.add(n.id)
-                unique_notes.append(n)
+    def _evidence(self, notes: list[MemoryNote], query: str) -> tuple[str, list[dict], set[str]]:
+        """Share the estimated context budget across notes. Use only verbatim evidence."""
+        remaining = max(0, self.max_context_tokens * 4)
+        selected = notes[:10]
+        parts: list[str] = []
+        sources: list[dict] = []
+        ids: set[str] = set()
+        for index, note in enumerate(selected):
+            header = f"\n--- NOTE: {note.id} (Tier {note.metadata.tier}) ---\nContent: "
+            allowance = remaining // (len(selected) - index) - len(header)
+            passage, start, _ = excerpt(note.content.raw, query, allowance)
+            if not passage:
+                continue
+            ids.add(note.id)
+            parts.append(header + passage)
+            sources.append(self._note_to_source(note, query, passage, start))
+            remaining -= len(header) + len(passage)
+        return "".join(parts), sources, ids
 
-        return unique_notes[:k]
-
-    def _build_context(self, notes: list) -> str:
-        """Build context string for LLM."""
-        context_parts = []
-        for note in notes[:10]:
-            context_parts.append(f"\n--- NOTE: {note.id} (Tier {note.metadata.tier}) ---")
-            context_parts.append(f"Content: {note.content.raw[:500]}...")
-            if note.semantic.context:
-                context_parts.append(f"Summary: {note.semantic.context}")
-        return "\n".join(context_parts)
+    def _build_context(self, notes: list, query: str = "") -> str:
+        """Build the same bounded context used for generation."""
+        return self._evidence(notes, query)[0]
 
     def _generate_synthesis(self, query: str, context: str, format: str) -> dict:
         """Generate synthesis using LLM."""
@@ -319,13 +356,19 @@ Format as valid JSON matching the specified schema."""
         else:
             return {"error": "No data available"}
 
-    def _note_to_source(self, note) -> dict:
+    def _note_to_source(
+        self, note: MemoryNote, query: str = "", passage: str | None = None, start: int = 0
+    ) -> dict:
+        quote, left, right = excerpt(note.content.raw if passage is None else passage, query, 500)
         return {
             "note_id": note.id,
             "source_ref": note.content.source_ref,
+            "domain": note.metadata.domain,
             "created_at": note.created_at,
             "relevance_score": min(1.0, note.metadata.confidence),
-            "quote": note.content.raw[:200] if note.content.raw else "",
+            "quote": quote,
+            "quote_start": start + left,
+            "quote_end": start + right,
             "tier": note.metadata.tier,
             "tlp": note.metadata.tlp,
         }
@@ -343,5 +386,9 @@ def get_synthesis_generator() -> SynthesisGenerator:
     if _synthesis_gen is None:
         with _synthesis_lock:
             if _synthesis_gen is None:
-                _synthesis_gen = SynthesisGenerator()
+                from zettelforge.config import get_config
+
+                _synthesis_gen = SynthesisGenerator(
+                    max_context_tokens=get_config().synthesis.max_context_tokens
+                )
     return _synthesis_gen

@@ -30,7 +30,7 @@ def save(output, adapter, results):
     results.setdefault("status", "measured")
     results["command"] = (
         f"python -m benchmarks.qualification.{adapter} --data ../spec004-data/{adapter} "
-        f"--output benchmarks/qualification/results/{adapter}.json"
+        f"--output ../results/{adapter}.json"
     )
     write_result(output, results)
 

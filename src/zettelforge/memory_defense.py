@@ -363,33 +363,28 @@ def _leave_one_out_jsd(texts: list[str], ngram_size: int) -> list[float]:
     total: Counter[str] = Counter()
     for counter in counters:
         total.update(counter)
-    vocab = {key: idx for idx, key in enumerate(total)}
-    n, v = len(counters), len(vocab)
-
-    counts = np.zeros((n, max(v, 1)), dtype=np.float64)
-    for i, counter in enumerate(counters):
-        for key, value in counter.items():
-            counts[i, vocab[key]] = float(value)
-    row_tot = counts.sum(axis=1)
-    total_vec = counts.sum(axis=0)
-    rest = total_vec[None, :] - counts
-    rest_tot = row_tot.sum() - row_tot
-
-    results = np.zeros(n, dtype=np.float64)
-    both_empty = (row_tot == 0.0) & (rest_tot == 0.0)
-    one_empty = ((row_tot == 0.0) | (rest_tot == 0.0)) & ~both_empty
-    results[one_empty] = 1.0
-
-    regular = ~(both_empty | one_empty)
-    if regular.any():
-        p = counts[regular] / row_tot[regular, None]
-        q = rest[regular] / rest_tot[regular, None]
-        m = 0.5 * (p + q)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            p_term = np.where(p > 0.0, p * np.log2(np.where(p > 0.0, p / m, 1.0)), 0.0)
-            q_term = np.where(q > 0.0, q * np.log2(np.where(q > 0.0, q / m, 1.0)), 0.0)
-        results[regular] = np.clip(0.5 * (p_term.sum(axis=1) + q_term.sum(axis=1)), 0.0, 1.0)
-    return list(results)
+    # Compute only bins present in the current document. Every missing
+    # bin has p=0 and contributes q/2. Recover their mass by subtraction
+    # instead of allocating several dense documents x vocabulary arrays.
+    pooled = total.total()
+    results = []
+    for counts in counters:
+        own = counts.total()
+        others = pooled - own
+        if not own or not others:
+            results.append(float(bool(pooled)))
+            continue
+        p = np.fromiter(counts.values(), dtype=np.float64, count=len(counts))
+        q = np.fromiter((total[key] for key in counts), dtype=np.float64, count=len(counts))
+        q -= p
+        p /= own
+        q /= others
+        mid = 0.5 * (p + q)
+        shared = q > 0
+        left = (p * np.log2(p / mid)).sum()
+        right = (q[shared] * np.log2(q[shared] / mid[shared])).sum() + (1.0 - q.sum())
+        results.append(float(np.clip(0.5 * (left + right), 0.0, 1.0)))
+    return results
 
 
 def _memsad_score(candidate_vector: list[float], refs: list[Any]) -> tuple[float, float, float]:

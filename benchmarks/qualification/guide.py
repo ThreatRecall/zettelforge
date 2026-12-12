@@ -211,7 +211,7 @@ def benchmark(cases: list[Case], root: Path, meta: dict) -> dict:
         "track": "Microsoft GUIDE incident outcome proxy",
         "status": "measured",
         "runtime": {**meta, "reranker": None, "rerank_threads": None},
-        "command": "python -m benchmarks.qualification.guide --data ../spec004-data/guide --output benchmarks/qualification/results/guide.json",
+        "command": "python -m benchmarks.qualification.guide --data ../spec004-data/guide --output ../results/guide.json",
         "source": {
             "original": "https://www.kaggle.com/datasets/Microsoft/microsoft-security-incident-prediction",
             "license": "CDLA-Permissive-2.0 (GUIDE)",

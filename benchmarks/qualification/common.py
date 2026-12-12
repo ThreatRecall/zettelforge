@@ -20,6 +20,25 @@ from urllib.request import urlopen
 BASELINE = "cce4044c401f87b063c0c51462ce54c51c8e9ac5"
 
 
+CANDIDATE = "2.11.0"
+
+
+def product_digest():
+    """Identify the measured source tree independent of Git line-ending conversions."""
+    root = Path(__file__).resolve().parents[2]
+    files = [root / "config.default.yaml", root / "pyproject.toml"]
+    files.extend(
+        p
+        for p in (root / "src" / "zettelforge").rglob("*")
+        if p.is_file() and p.suffix in {".py", ".txt", ".json", ".yaml", ".yml"}
+    )
+    digest = hashlib.sha256()
+    for p in sorted(files, key=lambda p: p.relative_to(root).as_posix()):
+        digest.update(p.relative_to(root).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).digest())
+    return digest.hexdigest()
+
+
 def fetch(directory, name, url, expected):
     if not url.startswith("https://"):
         raise ValueError("Expected an HTTPS benchmark artifact")
@@ -64,14 +83,15 @@ def runtime():
         from zettelforge import __version__
         from zettelforge.config import get_config
 
-        if __version__ != "2.10.0":
-            raise RuntimeError("Run this study against ZettelForge v2.10.0")
+        if __version__ not in {"2.10.0", CANDIDATE}:
+            raise RuntimeError("Unexpected product version")
         cfg = get_config()
         cfg.llm.fallback = ""
         cfg.enrichment.enabled = False
         cfg.llm_ner.enabled = False
         meta = {
             "product": __version__,
+            "source_sha256": product_digest(),
             "baseline": BASELINE,
             "platform": platform.system(),
             "processor": platform.processor(),

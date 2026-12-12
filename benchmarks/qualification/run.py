@@ -6,10 +6,11 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from importlib.util import find_spec
 from pathlib import Path
 
-from .common import BASELINE, write_result
+from .common import BASELINE, CANDIDATE, product_digest, write_result
 
 ROOT = Path(__file__).resolve().parents[2]
 TRACKS = (
@@ -54,6 +55,15 @@ def check_log(log):
             raise RuntimeError(f"Retrieval fallback detected in {log.name}")
 
 
+def product_version():
+    release = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"][
+        "version"
+    ]
+    if release not in {"2.10.0", CANDIDATE}:
+        raise ValueError("Unsupported product version")
+    return release
+
+
 def verify_checkout():
     git = ["git", "-c", f"safe.directory={ROOT.as_posix()}", "-C", str(ROOT)]
 
@@ -62,7 +72,10 @@ def verify_checkout():
 
     if check("rev-parse", "v2.10.0^{commit}") != BASELINE:
         raise RuntimeError("Unexpected v2.10.0 tag")
-    check("diff", "--exit-code", "--quiet", BASELINE, "--", "src", "config.default.yaml")
+    ref = BASELINE if product_version() == "2.10.0" else "HEAD"
+    check(
+        "diff", "--exit-code", "--quiet", ref, "--", "src", "config.default.yaml", "pyproject.toml"
+    )
     if check("ls-files", "--others", "--exclude-standard", "--", "src") or any(
         (ROOT / name).exists() for name in ("config.yaml", "config.yml")
     ):
@@ -73,6 +86,8 @@ def verify_checkout():
 
 
 def inventory(directory, tracks):
+    release = product_version()
+    fingerprint = product_digest()
     entries = {}
     failed = []
     for name in tracks:
@@ -81,8 +96,12 @@ def inventory(directory, tracks):
         status = result.get("status", "measured")
         if status == "measured":
             meta = result.get("config", result.get("runtime", {}))
-            if meta.get("baseline") != BASELINE or meta.get("product") != "2.10.0":
+            if meta.get("baseline") != BASELINE or meta.get("product") != release:
                 raise ValueError(f"Missing release identity for {name}")
+            if release == CANDIDATE and meta.get("source_sha256") != fingerprint:
+                raise ValueError(f"Different product source for {name}")
+        elif status != "unverified":
+            raise ValueError(f"Unexpected status for {name}")
         if name == "invariants":
             failed.extend(result["failed_checks"])
             for method, row in result["matrix"].items():
@@ -90,7 +109,8 @@ def inventory(directory, tracks):
                     failed.append(method)
         entries[name] = {"status": status, "sha256": hashlib.sha256(raw).hexdigest()}
     return {
-        "release": "2.10.0",
+        "release": release,
+        "source_sha256": fingerprint,
         "baseline": BASELINE,
         "results": entries,
         "failed_checks": sorted(set(failed)),
@@ -115,6 +135,10 @@ def main():
     args = parser.parse_args()
     data = args.data.resolve()
     output = args.output.resolve()
+    if product_version() == CANDIDATE and output.is_relative_to(
+        Path(__file__).parent.resolve() / "results"
+    ):
+        parser.error("Preserve the v2.10.0 baseline. Choose a new output directory.")
     if data.is_relative_to(ROOT):
         parser.error("Keep the data directory outside the repository")
     if (

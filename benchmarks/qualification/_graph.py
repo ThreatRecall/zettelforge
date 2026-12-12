@@ -67,7 +67,7 @@ def store_reports(manager, reports, *, chunked=True):
 
 
 def run(name, license_name, files, evaluate):
-    parser = argparse.ArgumentParser(description=f"Run the {name} test split on v2.10.0.")
+    parser = argparse.ArgumentParser(description=f"Run the {name} test split.")
     parser.add_argument("--data", type=Path, required=True, help="Cache for pinned upstream files")
     parser.add_argument("--output", type=Path, required=True, help="Aggregate JSON output")
     args = parser.parse_args()
@@ -96,7 +96,7 @@ def run(name, license_name, files, evaluate):
         "license": license_name,
         "inputs": {k: {"url": url, "sha256": digest} for k, (url, digest) in files.items()},
         "config": configuration(meta, embedded),
-        "command": f"python -m benchmarks.qualification.{name} --data ../spec004-data/{name} --output benchmarks/qualification/results/{name}.json",
+        "command": f"python -m benchmarks.qualification.{name} --data ../spec004-data/{name} --output ../results/{name}.json",
         **results,
     }
     write_result(args.output, record)
