@@ -363,6 +363,9 @@ _UPSERT_NOTE_SQL = (
 )
 
 
+_CANDIDATE_NODE = json.dumps({"_candidate_only": True})
+
+
 class SQLiteBackend(StorageBackend):
     """SQLite-backed storage with WAL mode for ZettelForge."""
 
@@ -1120,20 +1123,26 @@ class SQLiteBackend(StorageBackend):
         entity_type: str,
         entity_value: str,
         properties: dict | None = None,
+        *,
+        _candidate_only: bool = False,
     ) -> str:
         now = datetime.now().isoformat()
-        props_json = json.dumps(properties or {})
+        props_json = _CANDIDATE_NODE if _candidate_only else json.dumps(properties or {})
 
         with self.write_transaction():
             # Try to find existing node
             cur = self._conn.execute(
-                "SELECT node_id FROM kg_nodes WHERE entity_type = ? AND entity_value = ?",
+                "SELECT node_id, properties FROM kg_nodes WHERE entity_type = ? AND entity_value = ?",
                 (entity_type, entity_value),
             )
             existing = cur.fetchone()
             if existing:
                 node_id = existing["node_id"]
-                if properties:
+                # A candidate never changes an established node. An independent
+                # mention, assertion or explicit node write permits normal export.
+                if properties or (
+                    not _candidate_only and existing["properties"] == _CANDIDATE_NODE
+                ):
                     self._conn.execute(
                         "UPDATE kg_nodes SET properties = ?, updated_at = ? WHERE node_id = ?",
                         (props_json, now, node_id),
@@ -1180,8 +1189,9 @@ class SQLiteBackend(StorageBackend):
         properties: dict | None = None,
     ) -> str:
         with self.write_transaction():
-            from_node_id = self.add_kg_node(from_type, from_value)
-            to_node_id = self.add_kg_node(to_type, to_value)
+            suggestion = (properties or {}).get("edge_type") == "candidate"
+            from_node_id = self.add_kg_node(from_type, from_value, _candidate_only=suggestion)
+            to_node_id = self.add_kg_node(to_type, to_value, _candidate_only=suggestion)
             now = datetime.now().isoformat()
 
             props = dict(properties or {})
@@ -1203,7 +1213,9 @@ class SQLiteBackend(StorageBackend):
                     return existing["edge_id"]
                 if existing["edge_type"] == "candidate":
                     if edge_type not in {"candidate", "asserted"}:
-                        return existing["edge_id"]
+                        raise ValueError(
+                            "A conflicting candidate requires a separate source or an explicit assertion"
+                        )
                     merged = props
                 else:
                     merged = json.loads(existing["properties"] or "{}")

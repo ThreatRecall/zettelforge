@@ -83,7 +83,11 @@ def read_source_graph(backend: SQLiteBackend) -> dict[str, Any]:
     the reported ``edges`` count equals the number of ``:REL`` relationships
     the load will produce, so the post-load parity check is exact.
     """
-    nodes = backend.get_all_kg_nodes()
+    # An endpoint introduced only by a suggestion must stay local even after
+    # its source has been removed and the edge no longer exists.
+    nodes = [
+        node for node in backend.get_all_kg_nodes() if not node["properties"].get("_candidate_only")
+    ]
     raw_edges = backend.get_all_kg_edges()
     _, total_edges = backend.count_kg()
 

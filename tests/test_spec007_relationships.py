@@ -77,7 +77,8 @@ def test_strict_statement_priority_and_separate_sources(manager):
     }
     (strict,) = [e for e in uses(manager) if e["note_id"] == first.id]
     assert strict["edge_properties"]["method"] == "explicit_text"
-    manager.store.add_kg_edge(*KEY, note_id=second.id, properties={"edge_type": "causal"})
+    with pytest.raises(ValueError, match="conflicting candidate"):
+        manager.ingest_relationship(*KEY, properties={"edge_type": "causal", "note_id": second.id})
     (suggested,) = [e for e in uses(manager) if e["note_id"] == second.id]
     assert suggested["edge_type"] == "candidate"
     assert valid_evidence(suggested["edge_properties"], TEXT)
@@ -91,6 +92,22 @@ def test_strict_statement_priority_and_separate_sources(manager):
     (imported,) = [e for e in uses(manager, "RED") if e["note_id"] == second.id]
     assert imported["edge_type"] == "asserted"
     assert imported["edge_properties"] == {"tlp": "RED"}
+
+
+def test_candidate_only_endpoints_stay_out_of_sync_after_deletion(manager):
+    note, _ = manager.remember("Local evidence for review.", domain="cti", tlp="RED", evolve=False)
+    store = manager.store
+    key = ("tool", "sampleone", "tool", "sampletwo", "USES")
+    store.add_kg_edge(*key, note_id=note.id, properties={"edge_type": "candidate"})
+
+    def exported():
+        return {node["entity_value"] for node in read_source_graph(store)["nodes"]}
+
+    assert not {"sampleone", "sampletwo"} & exported()
+    store.delete_note(note.id)
+    assert not {"sampleone", "sampletwo"} & exported()
+    store.add_kg_edge(*key, properties={"edge_type": "asserted"})
+    assert {"sampleone", "sampletwo"} <= exported()
 
 
 @pytest.mark.parametrize("edit", ["text", "reference", "domain", "deletion"])

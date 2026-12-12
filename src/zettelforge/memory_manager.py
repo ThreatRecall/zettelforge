@@ -1487,6 +1487,8 @@ class MemoryManager:
     def _note_fanout(self, node_id: str) -> int:
         fanout = 0
         for edge in self.store.get_kg_edges_from(node_id):
+            if edge.get("edge_type") == "candidate":
+                continue
             if edge.get("relationship") == "MENTIONED_IN":
                 fanout += 1
                 continue
