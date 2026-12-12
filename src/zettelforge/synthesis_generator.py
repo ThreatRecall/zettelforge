@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from zettelforge.governance_validator import (
     assert_tlp_cloud_egress_allowed,
     max_tlp_marking,
+    source_tlp,
     tlp_allowed,
 )
 from zettelforge.json_parse import extract_json
@@ -82,11 +83,10 @@ class SynthesisGenerator:
         # Retrieve notes (respecting max_tlp when specified)
         notes = self._retrieve_notes(query, memory_manager, k, tier_filter, max_tlp=max_tlp)[:10]
 
-        # Enforce cloud-LLM TLP egress policy before sending note content to LLM
-        assert_tlp_cloud_egress_allowed(notes)
-
-        # Compute high-water-mark TLP across all source notes used
-        high_water_tlp = max_tlp_marking(n.metadata.tlp for n in notes) if notes else "TLP:CLEAR"
+        # The query itself can carry a marking even with zero retrieved notes.
+        query_tlp = source_tlp(query)
+        assert_tlp_cloud_egress_allowed(notes, tlp=query_tlp)
+        high_water_tlp = max_tlp_marking([query_tlp, *(n.metadata.tlp for n in notes)])
 
         # Build context
         context = self._build_context(notes)

@@ -15,6 +15,7 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from filelock import FileLock
 
@@ -26,6 +27,10 @@ from zettelforge.ocsf import (
     STATUS_SUCCESS,
     log_file_activity,
 )
+
+if TYPE_CHECKING:
+    from lancedb.db import DBConnection
+    from pyarrow import Schema
 
 _logger = get_logger("zettelforge.store")
 
@@ -51,7 +56,7 @@ def lance_note_row(note: MemoryNote) -> dict:
     }
 
 
-def lance_note_schema(dimensions: int):
+def lance_note_schema(dimensions: int) -> "Schema":
     import pyarrow as pa
 
     return pa.schema(
@@ -67,10 +72,10 @@ def lance_note_schema(dimensions: int):
     )
 
 
-def lance_table_names(db) -> list[str]:
+def lance_table_names(db: "DBConnection") -> list[str]:
     """Read all pages on current LanceDB and accept legacy list responses."""
     if not hasattr(db, "list_tables"):
-        return db.table_names()
+        return list(db.table_names())
     listing = db.list_tables()
     if isinstance(listing, dict):
         return listing.get("tables", [])

@@ -247,7 +247,7 @@ Generate a synthesized answer from ZettelForge memories using RAG (Retrieval-Aug
 | `sources` | object[] | Retrieved evidence including `note_id`, `source_ref`, `created_at` and `tlp` |
 | `citation_verification` | object | Contains `cited_ids`, `unknown_ids` and a status of `verified`, `invalid` or `uncited`. Verification checks ID membership only. Claims still require source review. |
 | `sources_count` | integer | Number of memory notes used as sources |
-| `tlp` | string | High-water-mark canonical TLP marking across all source notes |
+| `tlp` | string | Highest TLP marking across the query and all source notes |
 
 ---
 

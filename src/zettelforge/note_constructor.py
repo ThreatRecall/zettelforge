@@ -10,7 +10,7 @@ Causal Triple Extension (2026-04-06):
 
 import re
 from datetime import UTC, datetime
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from zettelforge.alias_resolver import AliasResolver
 from zettelforge.config import get_config
@@ -18,6 +18,9 @@ from zettelforge.governance_validator import assert_embedding_egress_allowed, so
 from zettelforge.json_parse import extract_json
 from zettelforge.log import get_logger
 from zettelforge.prompt_injection_guard import assert_no_prompt_injection
+
+if TYPE_CHECKING:
+    from zettelforge.storage_backend import StorageBackend
 
 _logger = get_logger("zettelforge.constructor")
 
@@ -208,7 +211,12 @@ JSON:"""
             return []
 
     def store_causal_edges(
-        self, triples: list[dict], note_id: str = "", backend=None, *, tlp: str = ""
+        self,
+        triples: list[dict],
+        note_id: str = "",
+        backend: "StorageBackend | None" = None,
+        *,
+        tlp: str = "",
     ) -> int:
         """
         Store causal triples as edges in KnowledgeGraph.

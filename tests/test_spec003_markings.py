@@ -158,3 +158,20 @@ def test_failed_graph_write_rolls_back_note_and_entity_index(manager, monkeypatc
     assert manager.store.count_notes() == 0
     assert not manager.store.get_note_ids_for_entity("intrusion_set", "apt28")
     assert not manager.store.search_lexical("observation")
+
+
+def test_synthesis_protects_the_query_without_any_retrieved_notes(monkeypatch):
+    from zettelforge.synthesis_generator import SynthesisGenerator
+
+    generator = SynthesisGenerator()
+    model = Mock(return_value={"answer": "No evidence"})
+    monkeypatch.setattr(generator, "_generate_synthesis", model)
+    monkeypatch.setattr(get_config().llm, "fallback", "")
+    monkeypatch.setenv("ZETTELFORGE_CLOUD_MAX_TLP", "AMBER")
+    monkeypatch.setenv("ZETTELFORGE_LLM_PROVIDER", "litellm")
+    query = "TLP:RED\nSummarize the quarterly review"
+    with pytest.raises(TLPEgressViolationError):
+        generator.synthesize(query)
+    model.assert_not_called()
+    monkeypatch.setenv("ZETTELFORGE_LLM_PROVIDER", "mock")
+    assert generator.synthesize(query)["metadata"]["tlp"] == "TLP:RED"

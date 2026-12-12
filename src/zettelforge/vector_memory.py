@@ -29,6 +29,8 @@ from zettelforge.config import get_config
 from zettelforge.log import get_logger
 
 if TYPE_CHECKING:
+    from fastembed import TextEmbedding
+
     from zettelforge.cache import SmartCache
 
 _logger = get_logger("zettelforge.vector_memory")
@@ -63,23 +65,21 @@ def get_embedding_url() -> str:
 
 # ── fastembed singleton ──────────────────────────────────────────────────────
 
-_embed_model = None
-_embed_model_name = None
+_embed_model: "tuple[str, TextEmbedding] | None" = None
 _embed_lock = threading.Lock()
 
 
-def _get_embed_model(model: str | None = None):
+def _get_embed_model(model: str | None = None) -> "TextEmbedding":
     """Get or create the fastembed TextEmbedding model (singleton)."""
-    global _embed_model, _embed_model_name
+    global _embed_model
     name = model or get_embedding_model()
     with _embed_lock:
-        if _embed_model is None or _embed_model_name != name:
+        if _embed_model is None or _embed_model[0] != name:
             from fastembed import TextEmbedding
 
             threads = get_config().embedding.threads or None
-            _embed_model = TextEmbedding(name, threads=threads)
-            _embed_model_name = name
-        return _embed_model
+            _embed_model = (name, TextEmbedding(name, threads=threads))
+        return _embed_model[1]
 
 
 def preload_embedding_model() -> None:
