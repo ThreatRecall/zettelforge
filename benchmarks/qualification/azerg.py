@@ -101,7 +101,7 @@ def valid_evidence(properties, text):
     start = properties.get("evidence_start")
     end = properties.get("evidence_end")
     return (
-        properties.get("method") == "directed_text"
+        properties.get("method") in {"directed_text", "technique_capability", "technique_procedure"}
         and type(start) is int
         and type(end) is int
         and 0 <= start < end <= len(text)
@@ -122,6 +122,7 @@ def evaluate(inputs, manager):
     mentions = set()
     assertions = set()
     candidates = set()
+    methods = {}
     invalid = set()
     edges = Counter()
     for edge in manager.store.get_all_kg_edges():
@@ -139,6 +140,9 @@ def evaluate(inputs, manager):
             assertions.add(prediction)
             if edge["edge_type"] == "candidate":
                 candidates.add(prediction)
+                methods.setdefault(edge["properties"].get("method", "missing"), set()).add(
+                    prediction
+                )
                 if document is None or not valid_evidence(
                     edge["properties"], rows[document]["paragraph"]
                 ):
@@ -146,6 +150,16 @@ def evaluate(inputs, manager):
     gold, positives, negatives, annotated = labels(rows, json.loads(inputs["pairs"]))
     metrics = score(gold, positives, negatives, assertions, mentions)
     subset = score(gold, positives, negatives, candidates, mentions)
+    metrics["by_candidate_method"] = {
+        method: {
+            "total": len(items),
+            "matched": len(items & gold),
+            "judged": score(gold, positives, negatives, items, mentions)["mapped_directed_triples"][
+                "judged_predictions"
+            ],
+        }
+        for method, items in methods.items()
+    }
     metrics["candidate_evidence"] = {
         "total": len(candidates),
         "invalid": len(invalid),

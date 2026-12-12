@@ -1797,7 +1797,7 @@ class MemoryManager:
                 digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
             claims[key] = {
                 "edge_type": "candidate",
-                "method": "directed_text",
+                "method": item.method,
                 "evidence_start": item.start,
                 "evidence_end": item.end,
                 "source_sha256": digest,

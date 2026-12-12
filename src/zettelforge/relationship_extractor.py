@@ -6,6 +6,7 @@ calls, cross-sentence joins, validity intervals or pronoun resolution.
 """
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from ._relation_context import nested_clause, plain_clause
@@ -28,6 +29,7 @@ class RelationshipCandidate:
     to_value: str
     start: int
     end: int
+    method: str = "directed_text"
 
 
 # Reject uncertainty anywhere, including the text following the second mention.
@@ -541,14 +543,82 @@ def _parse(sentence: str, start: int, end: int) -> list[RelationshipCandidate]:
     return first
 
 
-def extract_relationships(text: str) -> list[RelationshipCandidate]:
-    """Return at most 32 distinct candidates with half-open source character offsets.
+_TECHNIQUE = re.compile(r"T[0-9]{4}(?:\.[0-9]{3})?", re.I)
+_COLUMNS = re.compile(r"\s*\|\s*|\t+| {2,}")
+_PROCEDURE = re.compile(
+    rf"^(?P<name>{_NAME}) (?P<aux>can |has |had )?"
+    r"(?P<action>access|add|collect|communicate|compress|connect|copy|create|decode|delete|"
+    r"deliver|deploy|detect|disable|download|drop|encode|encrypt|enumerate|establish|execute|"
+    r"exfiltrate|exploit|extract|get|hide|identify|inject|install|intercept|invoke|launch|"
+    r"leverage|list|load|log|modify|monitor|obtain|open|perform|persist|query|read|receive|"
+    r"record|remove|retrieve|run|save|scan|search|send|set|start|steal|store|use|write)"
+    r"(?:s|es|d|ed)?\b"
+)
 
-    Inspect up to 64 Ki characters. Ignore incomplete trailing sentences at the
-    scan limit and sentences over 1,024 characters instead of extracting fragments.
+
+def _table_rows(text: str) -> Iterator[RelationshipCandidate]:
+    """A technique mapping requires an ID column, a title and an active procedure.
+
+    The table supplies the mapping. Preserve whether the description states
+    capability ("can") rather than reporting execution. Never borrow a subject
+    from a previous row, or interpret a mitigation, reference or tactic as one.
     """
-    output = []
-    seen = set()
+    if not _TECHNIQUE.search(text, 0, _MAX_SCAN):
+        return
+    offset = 0
+    for raw in text[:_MAX_SCAN].splitlines(keepends=True):
+        start = offset + len(raw) - len(raw.lstrip())
+        offset += len(raw)
+        if offset == _MAX_SCAN and offset < len(text):
+            return
+        line = raw.strip()
+        if len(line) > _MAX_SENTENCE or not _TECHNIQUE.search(line):
+            continue
+        visible = plain_clause(line)
+        cols = _COLUMNS.split(visible.strip("| "))
+        if len(cols) not in (3, 4):
+            continue
+        technique, title, procedure = cols[-3:]
+        if (
+            not _TECHNIQUE.fullmatch(technique)
+            or len(_TECHNIQUE.findall(visible)) != 1
+            or not 2 <= len(title) <= 180
+            or not any(c.isalpha() for c in title)
+        ):
+            continue
+        match = _PROCEDURE.match(procedure)
+        if not match or not procedure[match.end() :].strip(" ."):
+            continue
+        name = match["name"]
+        if not _named(name) or _GENERIC_NAME.search(name):
+            continue
+        capability = match["aux"] == "can "
+        qualifiers = procedure[match.end("aux") :] if capability else procedure
+        if (
+            _UNCERTAIN.search(visible)
+            or _REJECT.search(qualifiers)
+            or re.search(
+                r"\b(?:mitigation|prevention|recommendations?|hypothetical|disputed|unverified|negated|examples? only)\b",
+                visible,
+                re.I,
+            )
+        ):
+            continue
+        subject = _classify(name, "USES", source=True)
+        if not subject or subject[0] not in _SOURCES:
+            continue
+        yield RelationshipCandidate(
+            *subject,
+            "USES",
+            "attack_pattern",
+            technique.lower(),
+            start,
+            start + len(line),
+            "technique_capability" if capability else "technique_procedure",
+        )
+
+
+def _prose(text: str) -> Iterator[RelationshipCandidate]:
     start = 0
     for boundary in _CLAUSE_BREAK.finditer(text, 0, _MAX_SCAN):
         if boundary.lastgroup == "abbreviation":
@@ -562,7 +632,20 @@ def extract_relationships(text: str) -> list[RelationshipCandidate]:
             continue
         sentence = raw.strip()
         offset = end - len(raw.lstrip())
-        for candidate in _parse(plain_clause(sentence), offset, offset + len(sentence)):
+        yield from _parse(plain_clause(sentence), offset, offset + len(sentence))
+
+
+def extract_relationships(text: str) -> list[RelationshipCandidate]:
+    """Return at most 32 distinct candidates with half-open source character offsets.
+
+    Inspect up to 65,536 characters. Ignore incomplete trailing sentences at the
+    scan limit and sentences or rows over 1,024 characters. Prefer explicit
+    table mappings for repeated triples.
+    """
+    output = []
+    seen = set()
+    for stream in (_table_rows(text), _prose(text)):
+        for candidate in stream:
             key = (
                 candidate.from_type,
                 candidate.from_value,
