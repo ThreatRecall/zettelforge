@@ -146,6 +146,7 @@ def metrics(name, row):
                 scores["isolated_mentions"]["all"]["equivalent_recall"],
             )
             yield f"{label}.report_recall", scores["report_lookup"]["recall"]
+            yield f"{label}.exact_title", scores["isolated_mentions"]["all"]["exact_title"]
     elif name == "azerg":
         for label, scores in row["metrics"]["entity_names_by_gold_type"].items():
             yield f"{label}.found", scores["found"]
@@ -181,7 +182,11 @@ def compare(baseline, candidate):
         "candidate": current["release"],
         "source_sha256": current["source_sha256"],
         "production_qualified": False,
-        "unverified": sorted(set(TRACKS) - set(after)),
+        "unverified": sorted(
+            k for k, v in current["results"].items() if v["status"] == "unverified"
+        ),
+        "partial": sorted(k for k, v in current["results"].items() if v["status"] == "partial"),
+        "failed_checks": current["failed_checks"],
         "candidate_minus_baseline": deltas,
     }
 

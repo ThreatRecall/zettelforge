@@ -1,5 +1,7 @@
 # ZettelForge v2.10.0 qualification report
 
+The [Spec 005 follow-up](results-2.11/README.md) compares the source candidate with this frozen baseline.
+
 **Decision — fails [Spec 004](../../specs/004-independent-benchmarks/spec.md).**
 A forced ID collision silently replaced an independent observation. Two read paths
 returned expired intelligence. Fix those defects before deployment. Blinded
@@ -15,10 +17,10 @@ at `cce4044c401f87b063c0c51462ce54c51c8e9ac5`.
 
 | Priority | Reproduced behavior | Change and acceptance test |
 |---|---|---|
-| P0 · Preserve observations | Two blank-ID SQLite writes at a forced common timestamp with different UUIDs sharing four initial hex digits produced **one readable source out of two**. [ID generation](../../src/zettelforge/sqlite_backend.py#L586) and [replacement on insert](../../src/zettelforge/sqlite_backend.py#L335) explain this result. This is fault injection. The incidence in normal traffic is unknown. | Generate high-entropy IDs. Use insert-only semantics with collision retry on creation and a separate explicit update path. Replay the collision and concurrent writes, then verify both sources, vectors, graph links and index rows after reopen. |
-| P0 · Apply expiry consistently | [Ordinary recall](../../src/zettelforge/memory_manager.py#L1259) excluded expired intelligence. [Actor lookup](../../src/zettelforge/memory_manager.py#L1436) and [synthesis](../../src/zettelforge/synthesis_generator.py#L129) returned it alongside current evidence. | Apply one eligibility check to every source path before taking the top results. Include expired material only on explicit historical reads. Rerun with current, expired, superseded and restricted sources together. |
-| P1 · Preserve attribution on legacy reads | SQLite returned **1,562/1,562** dated EuRepoC assertions. The live JSONL compatibility graph returned **1,041/1,562**. Its [edge update](../../src/zettelforge/knowledge_graph.py#L365) merges repeated endpoints and relation, leaving 521 claims indistinguishable in the live view. Earlier records may still exist on disk. | Read from the authoritative SQLite graph or include source and validity in legacy edge identity. Reopen and replay the same cutoffs before trusting a migration. |
-| P1 · Explain citation verification | [Citation status](../../src/zettelforge/synthesis_validator.py#L97) reported a contradictory claim as verified when it cited a real ID. An invented ID with a matching self-reported source list also verified. Supplying the external retrieval set to the verifier rejected the invented ID. | Bind citations to trusted retrieval results. Label the check as ID membership. Require independent span and claim support review before presenting an answer as grounded. |
+| P0 · Preserve observations | Two blank-ID SQLite writes at a forced common timestamp with different UUIDs sharing four initial hex digits produced **one readable source out of two**. [ID generation](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/sqlite_backend.py#L586) and [replacement on insert](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/sqlite_backend.py#L335) explain this result. This is fault injection. The incidence in normal traffic is unknown. | Generate high-entropy IDs. Use insert-only semantics with collision retry on creation and a separate explicit update path. Replay the collision and concurrent writes, then verify both sources, vectors, graph links and index rows after reopen. |
+| P0 · Apply expiry consistently | [Ordinary recall](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/memory_manager.py#L1259) excluded expired intelligence. [Actor lookup](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/memory_manager.py#L1436) and [synthesis](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/synthesis_generator.py#L129) returned it alongside current evidence. | Apply one eligibility check to every source path before taking the top results. Include expired material only on explicit historical reads. Rerun with current, expired, superseded and restricted sources together. |
+| P1 · Preserve attribution on legacy reads | SQLite returned **1,562/1,562** dated EuRepoC assertions. The live JSONL compatibility graph returned **1,041/1,562**. Its [edge update](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/knowledge_graph.py#L365) merges repeated endpoints and relation, leaving 521 claims indistinguishable in the live view. Earlier records may still exist on disk. | Read from the authoritative SQLite graph or include source and validity in legacy edge identity. Reopen and replay the same cutoffs before trusting a migration. |
+| P1 · Explain citation verification | [Citation status](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/synthesis_validator.py#L97) reported a contradictory claim as verified when it cited a real ID. An invented ID with a matching self-reported source list also verified. Supplying the external retrieval set to the verifier rejected the invented ID. | Bind citations to trusted retrieval results. Label the check as ID membership. Require independent span and claim support review before presenting an answer as grounded. |
 
 The [controlled report](results/invariants.json) separates observed failures
 from missing evidence. Across recall, actor lookup, graph traversal and synthesis,
@@ -70,13 +72,13 @@ literal ID matches when expanding names.
 reranking up to 32 and displaying ten reduced name Recall@10 from 0.173 to
 0.126. It helped 26 queries and hurt 65. The p95 rose from 105 to 219 ms.
 The experiment changed both candidate retrieval and reranking depth because
-[blending already takes k](../../src/zettelforge/memory_manager.py#L1144).
+[blending already takes k](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/memory_manager.py#L1144).
 Combining ID and name gave 0.172 on the standard manager and 0.203 on FTS5.
 Test a versioned ID-to-name dictionary and lexical candidate preservation
 under the same eligibility rules as ordinary recall.
 
-Every article exceeded both the [1,000-character embedding prefix](../../src/zettelforge/note_constructor.py#L65)
-and the [256-character reranker input](../../src/zettelforge/memory_manager.py#L1244).
+Every article exceeded both the [1,000-character embedding prefix](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/note_constructor.py#L65)
+and the [256-character reranker input](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/memory_manager.py#L1244).
 These are plausible contributors to misses. The passage experiment also changes
 document frequencies, candidate competition and storage cost.
 
@@ -94,9 +96,9 @@ FTS5 and LanceDB ID sets. Ordered passage text reconstructed all 182 articles
 after whitespace normalization. The original discrepancy is unexplained.
 The complete ingestion wall timer was lost. The [write profile](results/cyber_chunks.json)
 retained all 1,509 individual timing events. Mean per-write time was 874 ms
-and p95 was 3,728 ms. The [incoming-note checks](../../src/zettelforge/memory_manager.py#L378)
+and p95 was 3,728 ms. The [incoming-note checks](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/memory_manager.py#L378)
 accounted for 61.7% of summed write time and LanceDB indexing for 20.6%.
-Profile [recent-note reads](../../src/zettelforge/memory_manager.py#L1353) and
+Profile [recent-note reads](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/memory_manager.py#L1353) and
 vector processing separately. Test smaller projections and batched index
 writes while preserving validation decisions and read-after-write consistency.
 
@@ -125,15 +127,15 @@ The sample, aggregate incident features and perturbed dates limit generalization
 | External evaluation | Observation | Interpretation |
 |---|---|---|
 | [AZERG](results/azerg.json) | Across 108 passages, 249 of 565 annotations mapped to supported relationships, yielding 243 distinct directed triples. Zero assertions matched. No assertions appeared on 73 explicitly unrelated pairs. | The deterministic path emitted 342 mention edges and 8 co-mentions. Precision is undefined with no assertions. Only one mapped triple had both endpoint names present. Improve entity coverage first and keep co-mentions distinct. |
-| [AnnoCTR](results/annoctr.json) | On 34 reports, exhaustive lookup recovered 8/30 group-title and 0/12 tool-title document pairs. Isolated mentions with a different surface matched the canonical title in 2/67 group and 0/11 tool cases. | Measure alias and type coverage against independently linked names. There were zero temporal outputs for 272 date spans, consistent with [optional LLM extraction](../../src/zettelforge/entity_indexer.py#L590) being off. |
+| [AnnoCTR](results/annoctr.json) | On 34 reports, exhaustive lookup recovered 8/30 group-title and 0/12 tool-title document pairs. Isolated mentions with a different surface matched the canonical title in 2/67 group and 0/11 tool cases. | Measure alias and type coverage against independently linked names. There were zero temporal outputs for 272 date spans, consistent with [optional LLM extraction](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/entity_indexer.py#L590) being off. |
 | [SMAH-CTI](results/smah.json) | All 862 intelligence-bearing sentences survived across 20 reports, including 852 intact in one chunk. All 1,569 other sentences survived too. | Standalone sentence extraction matched 69/499 actor names, 6/569 malware or tool names and 12/985 infrastructure or indicator strings. The external types are broader than the product types. Text retention alone says little about searchability. |
 | [EuRepoC](results/eurepoc.json) | From 5,217 rows, 1,562 unique dated claims met the criteria across 866 incidents. All 1,838 SQLite snapshots matched, with zero future claims and complete retention in 83 multi-initiator incidents. | Explicit claims were supplied through the structured API. The study does not test automatic attribution or determine which source is correct. |
-| [CTIConnect](results/cticonnect.json) | 333/341 questions retained all requested sources across 54 supplied contexts. One of 158 report instances was guarded. Zero outside-set sources appeared. | These context sets contain no distractors. The [500-character context prefix](../../src/zettelforge/synthesis_generator.py#L168) included only 1/157 stored bodies in full. Complete-body inclusion is a truncation diagnostic. No answer quality or entailment score was assigned. |
+| [CTIConnect](results/cticonnect.json) | 333/341 questions retained all requested sources across 54 supplied contexts. One of 158 report instances was guarded. Zero outside-set sources appeared. | These context sets contain no distractors. The [500-character context prefix](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/synthesis_generator.py#L168) included only 1/157 stored bodies in full. Complete-body inclusion is a truncation diagnostic. No answer quality or entailment score was assigned. |
 
 ## Where is optimization worthwhile?
 
 **Test SQLite's built-in rank ordering first.** The [paired SQL experiment](results/sql_probe.json)
-changed only [the ordering expression](../../src/zettelforge/sqlite_backend.py#L712)
+changed only [the ordering expression](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/sqlite_backend.py#L712)
 to [FTS5's rank column](https://www.sqlite.org/fts5.html#sorting_by_auxiliary_function_results).
 All **232/232** sampled queries returned identical ordered IDs and scores.
 The runner alternated which arm ran first on the same index. On the advisory
@@ -155,7 +157,7 @@ Different host contention and query selection affect the full-run figures.
 The [publisher's BM25 results](https://huggingface.co/datasets/continuum-oss/ccrb/blob/43e2585f9afaf41844eb120fad25de9c9569fa56/results/bm25_test.json)
 for the same test queries report nDCG@10 of 0.182, 0.947 and 0.876 respectively.
 The largest gap is on advisory text. Compare tokenization, punctuation,
-field weighting and [the first 24 OR terms](../../src/zettelforge/sqlite_backend.py#L697)
+field weighting and [the first 24 OR terms](https://github.com/ThreatRecall/zettelforge/blob/v2.10.0/src/zettelforge/sqlite_backend.py#L697)
 one at a time. The published scores are external reference points. Differences
 in preprocessing prevent assigning the gap to a single cause.
 

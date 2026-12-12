@@ -4,17 +4,20 @@ description: ZettelForge documentation — tutorials, API reference, and archite
 diataxis_type: "navigation"
 audience: "all"
 tags: [overview, navigation]
-last_updated: "2026-12-02"
+last_updated: "2026-12-11"
 version: "2.10.0"
 ---
 
 # ZettelForge Documentation
 
-**Your SOC's most expensive asset walks out the door every day.**
+**Keep the source of an observation alongside the observation.**
 
-When a senior analyst leaves, two or three years of context walks out with them -- customer environments, prior investigations, actor TTPs, false-positive patterns, every hard-won "wait, we've seen this before." ZettelForge is an agentic memory system built so that context stays with the team.
+Use ZettelForge to store reports and investigation notes, search them by text or entity, and follow a result back to its source. Python applications and MCP clients can share a local store.
 
-It extracts CVEs, threat actors, IOCs (including defanged indicators), ATT&CK techniques, Sigma rule IDs, and YARA rules from analyst notes and threat reports, resolves aliases (APT28 = Fancy Bear = STRONTIUM = Sofacy) against 106 bundled MITRE ATT&CK / MISP mappings, enforces TLP 2.0 boundaries, and indexes notes in SQLite (WAL + CTI-friendly FTS5 BM25) and LanceDB for 3-way hybrid retrieval by analysts and MCP clients (Claude Code, Claude Desktop, OpenClaw, Cline). Community defaults use SQLite + LanceDB, with an opt-in Neo4j path-query seam for fast undirected shortest-path queries and an optional TypeDB-backed STIX 2.1 enterprise graph backend. No external API keys are required by default. Fully offline operation is possible with the `local` provider after preloading models. For cloud-connected deployments, the `litellm` provider routes to OpenAI, Anthropic, Google, Groq, and 100+ other backends through a single interface, with a fail-closed synthesis TLP egress guard.
+The Community backend uses SQLite, FTS5 and LanceDB. You can search locally after downloading the models. Set a handling ceiling when reading marked content and check provider settings before enabling cloud synthesis.
+
+!!! info "Released packages and current source"
+    Package installs use **v2.10.0**. The **v2.11.0 source candidate** addresses three controlled failures, including source loss under an ID collision and expired evidence in actor lookup and synthesis. See the [qualification comparison](reference/qualification.md) for measured gains, regressions and missing production evidence. Read the [upgrade guide](how-to/upgrade.md) before evaluating it on an existing store.
 
 **New here?** Start with the [5-minute Quickstart](tutorials/01-quickstart.md), `pip install zettelforge`, or `npx --yes zettelforge` for MCP clients.
 
@@ -43,7 +46,7 @@ graph TB
     subgraph Storage
         D --> E[(LanceDB<br/>Vector Index<br/>768-dim cosine)]
         D --> F[(SQLite WAL + FTS5 /<br/>Optional Neo4j or TypeDB)]
-        F --- G[106 Bundled Aliases<br/>APT28, Lazarus, ...]
+        F --- G[Offline aliases<br/>APT28, Lazarus, ...]
         F --- H[Knowledge Graph +<br/>Crash-Safe Ledger]
     end
 
@@ -103,7 +106,7 @@ Practical recipes for specific tasks you need to accomplish.
 | [Store a Threat Actor](how-to/store-threat-actor.md) | Use `remember()` with automatic entity extraction and knowledge graph population. |
 | [Query APT Tools](how-to/query-apt-tools.md) | Use `recall()` + `synthesize()` to analyze APT tooling. |
 | [Ingest a News Report](how-to/ingest-news-report.md) | Chunk and store a long-form CTI report with `remember_report()`. |
-| [Resolve Aliases](how-to/resolve-aliases.md) | Map Fancy Bear to APT28 via 106 bundled MITRE/MISP aliases and custom overrides. |
+| [Resolve Aliases](how-to/resolve-aliases.md) | Map Fancy Bear to APT28 using the bundled vocabulary and custom overrides. |
 | [Run Temporal Queries](how-to/run-temporal-query.md) | Query `valid_from`/`valid_until`/`revoked` edge validity and entity timelines. |
 | [Set Up MCP Server](how-to/set-up-mcp-server.md) | Connect Claude Code, Claude Desktop, or other MCP clients via `npx zettelforge` or `python -m zettelforge.mcp`. |
 | [Configure Neo4j](how-to/configure-neo4j.md) | Enable the opt-in Neo4j path-query backend and standalone sync job (`zettelforge[neo4j]`). |
@@ -123,6 +126,7 @@ Exact specifications for every public class, method, and configuration option.
 
 | Reference | Description |
 |-----------|-------------|
+| [Evidence and benchmark results](reference/qualification.md) | Compare the v2.11.0 source candidate with v2.10.0 and review the limits of the evidence. |
 | [Memory Manager API](reference/memory-manager-api.md) | `MemoryManager` public methods (including `max_tlp`, `replay_orphaned_enrichment_jobs`, `reinforce_note`, `refresh_memory_tiers`, `flush`, `validate_synthesis`) and `MemoryNote` / `DetectionMeta` schemas. |
 | [Configuration](reference/configuration.md) | All `config.yaml` sections (including `neo4j`, `salience`, `spacing`, `decay`, `retrieval_weights`, `governance.cloud_max_tlp`, `governance.memory_defense`), defaults, and environment variable overrides. |
 | [Retrieval Policies](reference/retrieval-policies.md) | Intent-to-policy weight mapping, 3-way normalized fusion (vector + graph + FTS5 BM25), RFC-008 salience/spacing/tier boosts, and cross-encoder reranking. |
@@ -162,7 +166,7 @@ Background context and design rationale for the system's architecture.
 
 ## LLM Quick Reference
 
-ZettelForge (v2.10.0, MIT license) is an agentic memory system for cyber threat intelligence. It requires **Python 3.11+**. By default, storage uses SQLite (WAL mode + CTI-friendly FTS5 BM25 index) together with LanceDB for vector-indexed notes; an opt-in Neo4j path-query seam (`zettelforge[neo4j]`, `ZETTELFORGE_NEO4J_PATHFINDING=true`) accelerates undirected shortest-path queries via a derived read-replica synced by `python -m zettelforge.scripts.neo4j_sync`; TypeDB 3.x via Docker on port 1729 is an optional enterprise graph backend. Embeddings run in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768-dim, ONNX). The default LLM provider is Ollama (`provider: ollama`, `model: qwen3.5:9b`).
+ZettelForge (v2.10.0 packages, v2.11.0 source, MIT license) is an agentic memory system for cyber threat intelligence. It requires **Python 3.11+**. By default, storage uses SQLite (WAL mode + CTI-friendly FTS5 BM25 index) together with LanceDB for vector-indexed notes; an opt-in Neo4j path-query seam (`zettelforge[neo4j]`, `ZETTELFORGE_NEO4J_PATHFINDING=true`) accelerates undirected shortest-path queries via a derived read-replica synced by `python -m zettelforge.scripts.neo4j_sync`; TypeDB 3.x via Docker on port 1729 is an optional enterprise graph backend. Embeddings run in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768-dim, ONNX). The default LLM provider is Ollama (`provider: ollama`, `model: qwen3.5:9b`).
 
 Three additional LLM providers are available as optional extras:
 
@@ -170,4 +174,4 @@ Three additional LLM providers are available as optional extras:
 - **`provider: local` with `local_backend: onnxruntime-genai`** and `pip install zettelforge[local-onnx]` for in-process ONNX inference (AMD ROCm, Intel OpenVINO, Apple CoreML support).
 - **`provider: litellm`** with `pip install zettelforge[litellm]` for unified routing to 100+ providers (OpenAI, Anthropic, Google, Groq, Together AI, AWS Bedrock, OpenRouter, and more) via model name prefix matching (synthesis enforces a fail-closed TLP cloud egress guard via `governance.cloud_max_tlp` / `ZETTELFORGE_CLOUD_MAX_TLP`).
 
-The primary interface is `MemoryManager`. `remember(content, ..., metadata=...)` stores a note with governance/prompt-injection/MemSAD checks, non-mutating IOC refanging and entity extraction (24 types including `sigma_rule`, `yara_rule`, `ipv6`, `cidr`, `asn`), alias resolution (106 bundled MITRE/MISP mappings), salience scoring, SQLite FTS5 indexing, knowledge graph update (suppressing non-routable IP/CIDR hubs and tagging edge TLP/provenance), explicit replacement tracking, and async background enrichment (causal triples, LLM NER, A-Mem evolution) tracked in the crash-safe SQLite ledger. `remember_chunked()` splits long inputs into linked notes; `remember_with_extraction()` and `remember_report()` run the two-phase FactExtractor + MemoryUpdater pipeline; `replay_orphaned_enrichment_jobs()` recovers abandoned jobs on startup (when `enrichment.enabled` is true); `flush()` drains queued, replayed, and in-flight enrichment. `recall(query, ..., max_tlp=...)` classifies intent (`FACTUAL`/`TEMPORAL`/`RELATIONAL`/`CAUSAL`/`EXPLORATORY`), runs `BlendedRetriever` with 3-way vector + graph + SQLite FTS5 BM25 fusion (with automatic local FTS5 fallback on vector timeout/error), applies RFC-008 salience, spacing strength, and HOT/WARM/COLD/FROZEN tier multipliers (excluding frozen notes; durable CTI notes capped at `COLD`), cross-encoder reranks, and filters superseded/expired/above-TLP notes. `reinforce_note(note_id)` increments spacing-effect reinforcement; `refresh_memory_tiers()` recomputes lifecycle tiers. `recall_actor()`, `recall_cve()`, `recall_tool()`, `recall_technique()`, and `recall_entity()` perform fast entity-indexed lookups (with `max_tlp` support on `recall_entity` / `recall_actor`). `synthesize(query, format, ..., max_tlp=...)` produces a TLP-annotated LLM-synthesized answer in one of four formats (`direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`), with opt-in citation grounding via `validate_synthesis()`. `get_entity_relationships()`, `traverse_graph()`, `ingest_relationship()`, and `provenance_chain()` expose graph operations enforcing temporal edge validity (`valid_from`/`valid_until`/`revoked`) and optional `max_tlp`. Configuration lives in `config.yaml` with sections for `storage`, `typedb`, `neo4j`, `backend`, `embedding`, `llm`, `llm_ner`, `enrichment`, `extraction`, `retrieval`, `synthesis`, `governance` (`cloud_max_tlp`, `pii`, `limits`, `memory_defense`), `cache`, `lance`, `logging`, `telemetry`, `web`, `salience`, `spacing`, `decay`, `retrieval_weights`, and `opencti`.
+The primary interface is `MemoryManager`. `remember(content, ..., metadata=...)` stores a note with governance/prompt-injection/MemSAD checks, non-mutating IOC refanging and entity extraction (24 types including `sigma_rule`, `yara_rule`, `ipv6`, `cidr`, `asn`), alias resolution with local overrides, salience scoring, SQLite FTS5 indexing, knowledge graph update (suppressing non-routable IP/CIDR hubs and tagging edge TLP/provenance), explicit replacement tracking, and async background enrichment (causal triples, LLM NER, A-Mem evolution) tracked in the crash-safe SQLite ledger. `remember_chunked()` splits long inputs into linked notes; `remember_with_extraction()` and `remember_report()` run the two-phase FactExtractor + MemoryUpdater pipeline; `replay_orphaned_enrichment_jobs()` recovers abandoned jobs on startup (when `enrichment.enabled` is true); `flush()` drains queued, replayed, and in-flight enrichment. `recall(query, ..., max_tlp=...)` classifies intent (`FACTUAL`/`TEMPORAL`/`RELATIONAL`/`CAUSAL`/`EXPLORATORY`), runs `BlendedRetriever` with 3-way vector + graph + SQLite FTS5 BM25 fusion (with automatic local FTS5 fallback on vector timeout/error), applies RFC-008 salience, spacing strength, and HOT/WARM/COLD/FROZEN tier multipliers (excluding frozen notes; durable CTI notes capped at `COLD`), cross-encoder reranks, and filters superseded/expired/above-TLP notes. `reinforce_note(note_id)` increments spacing-effect reinforcement; `refresh_memory_tiers()` recomputes lifecycle tiers. `recall_actor()`, `recall_cve()`, `recall_tool()`, `recall_technique()`, and `recall_entity()` perform fast entity-indexed lookups (with `max_tlp` support on `recall_entity` / `recall_actor`). `synthesize(query, format, ..., max_tlp=...)` produces a TLP-annotated LLM-synthesized answer in one of four formats (`direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`), with citation ID checks. In the source candidate, `validate_synthesis()` needs an independent retrieval set. Verifying IDs leaves claim support unverified. `get_entity_relationships()`, `traverse_graph()`, `ingest_relationship()`, and `provenance_chain()` expose graph operations enforcing temporal edge validity (`valid_from`/`valid_until`/`revoked`) and optional `max_tlp`. Configuration lives in `config.yaml` with sections for `storage`, `typedb`, `neo4j`, `backend`, `embedding`, `llm`, `llm_ner`, `enrichment`, `extraction`, `retrieval`, `synthesis`, `governance` (`cloud_max_tlp`, `pii`, `limits`, `memory_defense`), `cache`, `lance`, `logging`, `telemetry`, `web`, `salience`, `spacing`, `decay`, `retrieval_weights`, and `opencti`.

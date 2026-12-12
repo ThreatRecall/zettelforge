@@ -18,6 +18,7 @@ the full list of changes per release see
 
 | From -> To | Required action | Data migration? |
 |-----------|-----------------|-----------------|
+| 2.10.0 -> 2.11.0 source | Evaluate on a copy and revisit citation clients | No automatic historical repair |
 | 2.9.x -> 2.10.0 | Upgrade and review the historical evidence below | SQLite adds an index on open |
 | 2.8.x -> 2.9.0 | **Python 3.11+** + fresh venv (`pip install -U zettelforge`); see [Security Update 2.9.0](../security-update-2.9.0.md) | No (auto-backfill on open) |
 | 2.7.x -> 2.8.0 | `pip install -U zettelforge` | No |
@@ -28,6 +29,17 @@ the full list of changes per release see
 | 2.1.x -> 2.2.x | `pip install -U zettelforge` + run JSONL -> SQLite migration | **Yes** |
 | 2.0.x -> 2.2.x | Upgrade in two hops via 2.1.x is recommended but not required | **Yes** |
 | < 2.0 | Not supported -- export notes manually, fresh-install 2.2.x | **Yes** |
+
+## Evaluate the 2.11.0 source candidate
+
+The published package remains 2.10.0. Review the [qualification results](../reference/qualification.md) before deciding whether to switch.
+
+1. Stop writers and back up the entire data directory. In a separate environment, install the reviewed source checkout with `python -m pip install -e .`. Point `AMEM_DATA_DIR` at a disposable copy before opening the store. On Windows, use a local NTFS volume for LanceDB. Verify FTS5 and vector readback independently.
+2. Treat note IDs as opaque strings. Existing short IDs remain readable. New generated IDs carry the full UUID. Supplying an existing ID explicitly still updates its row. Compare counts, original source references, handling labels and relationships against the source archive.
+3. Review past collisions, missing relationships and prior deletions manually. An earlier overwrite may require recovery from the original sources. An edge without a local note can refer to external evidence. Deletion cleanup applies to new operations. Do not purge all such edges.
+4. For new aliases, dates, spans and explicit relationships, reprocess original documents into an empty evaluation store. A [vector rebuild](maintain-lancedb.md) only restores the derived vector index. It cannot recover missing text or generate new entity mappings.
+5. Verify ordinary reads, explicit historical reads, restricted sources, and at least one intentionally contradictory citation. Use the [Python API](../reference/memory-manager-api.md) or [MCP protocol](../reference/mcp-protocol.md) to inspect source IDs and offsets. Pass independently retrieved IDs to the validator. A matching ID does not establish support.
+6. Keep the original environment and backup until the comparison is complete. For rollback, stop all clients, restore both together and verify counts and policy checks again.
 
 ## 2.9.x -> 2.10.0
 

@@ -1,9 +1,9 @@
-# Reproducing Spec 004
+# Reproducing Specs 004 and 005
 
-Use this branch's [runner](run.py) with the source tree from the
-[v2.10.0 release](https://github.com/ThreatRecall/zettelforge/tree/v2.10.0).
-The [specification](../../specs/004-independent-benchmarks/spec.md) defines the
-decision. The [report](README.md) interprets the checked-in aggregate results.
+The [runner](run.py) supports the tagged [v2.10.0 release](https://github.com/ThreatRecall/zettelforge/tree/v2.10.0)
+and the v2.11.0 source candidate. [Spec 004](../../specs/004-independent-benchmarks/spec.md)
+defines the [baseline](README.md). [Spec 005](../../specs/005-evidence-integrity/spec.md)
+defines the [candidate comparison](results-2.11/README.md). Only aggregate data belongs in Git.
 
 ## Run
 
@@ -16,9 +16,24 @@ for noncommercial research with permission to use all selected datasets.
 
 ```sh
 python -m pip install -e ".[dev]" fastembed==0.9.1 lancedb==0.42.1 pyarrow==26.0.1
-python -m pytest tests -q -k spec004
-python -m benchmarks.qualification.run --data ../spec004-data --output ../spec004-results --noncommercial-research
+python -m pytest tests -q -k "spec004 or spec005"
+python -m benchmarks.qualification.run --data ../zf-data --output ../zf-candidate --noncommercial-research
+python -m benchmarks.qualification.compare benchmarks/qualification/results ../zf-candidate --output ../zf-deltas.json
 ```
+
+To remeasure the baseline, use a separate clean clone at tag `v2.10.0` and a separate
+virtual environment. Copy only this branch's `benchmarks/qualification` directory
+into that clone, install the released checkout in editable mode with the same
+dependencies, then run the suite with a new output directory. The product guard
+checks the tag, tracked package, metadata and default configuration. Do not replace
+the committed [original inventory](results/inventory.json).
+
+The comparison expects the 14 public or controlled measurements and two unavailable
+inputs used here. It verifies result hashes, product identity, sample counts, pinned
+inputs and model settings. Deltas are candidate minus baseline. A negative latency
+delta means a shorter observation. A null delta means a measurement is missing.
+An authorized analyst study is inventoried separately as partial until independent
+review. Neither the CLI nor a completed comparison grants production approval.
 
 Each adapter runs in its own process. Add `--tracks` and any space-separated
 names from the table for a subset. The runner checks the tag, tracked product
@@ -52,7 +67,7 @@ A dataset license does not establish rights to republish third-party text.
 
 ## Measurement rules
 
-- Use the released SQLite backend. The manager uses actual local Nomic
+- Use the SQLite backend of the version under test. The manager uses actual local Nomic
   embeddings and the configured MiniLM cross-encoder where enabled. Disable
   generative enrichment, LLM-based named entity extraction and remote fallback.
   A mock generator allows inspection of source selection. No generated answer
@@ -95,6 +110,41 @@ A dataset license does not establish rights to republish third-party text.
   100 reports, 15 test reports, 4,494 chunks and 1,740 mappings. Compare
   within-report chunk hits with correct-chunk quotes containing the verbatim
   evidence span. The schema has only been exercised with synthetic fixtures.
+
+## Candidate instrumentation
+
+The v2.11.0 aggregate results use the original inputs, split, query order and
+scoring functions. The following additions leave the historical controls intact.
+
+- A normalized SHA-256 fingerprint covers the package source, bundled text data,
+  project metadata and default config. Each measured result carries this identity.
+  When scheduling subsets independently, use separate output directories and
+  assemble exactly one file per track. Recompute the inventory with the runner's
+  `--inventory-only` option in the same clean source checkout.
+- Check the new citation status with the independent retrieval set. Probe forged
+  self-reported sources separately. CTIConnect compares returned offsets with
+  the exact stored note. Its single-report complete-body diagnostic has no query.
+- Repeat EuRepoC cutoffs after reopening SQLite and the compatibility graph.
+  The SQL experiment compares the original sort expression and rank ordering
+  using the same build's eligibility predicates for both arms.
+- TREC preserves the original prefix arm and reports query-aware excerpts
+  separately. The wider and longer arms remain diagnostic only.
+- The candidate batches LanceDB writes. Per-note vector timings count queue work.
+  Use wall time for complete ingestion. The resumed baseline lacks a chunk wall
+  timer, so a chunk speedup cannot be calculated from those logs.
+
+The supplemental vector write probe has no public corpus dependency. In each
+editable checkout with the benchmark overlay, run the following in a fresh
+process with local storage. Choose a distinct output name for each version.
+
+```sh
+python -m benchmarks.qualification.write_probe --output ../writes.json
+```
+
+The probe verifies all fields of 64 precomputed synthetic vector rows per
+trial. It times the per-row write path in both builds and the batch path on
+the candidate. The probe and baseline invariant replay are supplementary
+artifacts outside the 16-track inventory.
 
 ## Blinded analyst study
 

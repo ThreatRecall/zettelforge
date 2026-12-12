@@ -61,3 +61,19 @@ deployment. Distribution is a separate decision.
   defaults, limitations and benchmark provenance in README, documentation and
   GitHub Pages. Open a PR, merge after required checks pass and verify the
   deployed page. Do not create a release or publish packages in this change.
+
+## Evidence map
+
+| Acceptance area | Automated checks | Independent or controlled evidence |
+|---|---|---|
+| Observation identity and claim history | [Storage regressions](../../tests/test_spec005_storage.py) | [Collision and handling](../../benchmarks/qualification/results-2.11/invariants.json), [dated claims](../../benchmarks/qualification/results-2.11/eurepoc.json) |
+| Eligibility and search | [Retrieval regressions](../../tests/test_spec005_retrieval.py) | [Full reports](../../benchmarks/qualification/results-2.11/cyber.json), [chunked reports](../../benchmarks/qualification/results-2.11/cyber_chunks.json) |
+| Citation semantics | [Synthesis regressions](../../tests/test_spec005_synthesis.py) | [Source retention and quote checks](../../benchmarks/qualification/results-2.11/cticonnect.json) |
+| Entity coverage | [Entity regressions](../../tests/test_spec005_entities.py) | [AnnoCTR](../../benchmarks/qualification/results-2.11/annoctr.json), [AZERG](../../benchmarks/qualification/results-2.11/azerg.json), [SMAH-CTI](../../benchmarks/qualification/results-2.11/smah.json) |
+| Cost and reproducibility | [Comparison regressions](../../tests/test_spec005_comparison.py) | [Paired SQL](../../benchmarks/qualification/results-2.11/sql_probe.json), [vector writes](../../benchmarks/qualification/results-2.11/writes-2.11.json) |
+
+Read the [comparison](../../benchmarks/qualification/results-2.11/README.md) for the
+remaining gaps. Completion of this specification does not certify a deployment.
+
+The [decision replay proposal](decision-replay.md) describes a separate future
+experiment for late corrections, case outcomes and access changes.

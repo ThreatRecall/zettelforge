@@ -86,6 +86,7 @@ nav:
     - LLM Budgets & Timeouts: explanation/llm-budgets-and-timeouts.md
     - Zettelkasten Philosophy: explanation/zettelkasten-philosophy.md
   - Reference:
+    - Evidence and benchmark results: reference/qualification.md
     - Architecture Deep Dive: reference/architecture-deep-dive.md
     - Configuration: reference/configuration.md
     - Detection Rules Schema: reference/detection-rules-schema.md

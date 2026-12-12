@@ -31,6 +31,27 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e .[dev]
 ```
 
+## Independent public benchmarks
+
+The [qualification report](../reference/qualification.md) compares the 2.11.0 source candidate
+with the archived 2.10.0 measurements. Run from a clean checkout with Git tags, the editable
+package and the dependencies in the [protocol](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/PROTOCOL.md).
+Keep the input directory outside the repository. A minimal controlled run is available without research corpora.
+
+```bash
+python -m benchmarks.qualification.run --data ../zf-data --output ../zf-check --tracks invariants
+```
+
+For authorized noncommercial research, run all tracks and compare the two inventories.
+
+```bash
+python -m benchmarks.qualification.run --data ../zf-data --output ../zf-candidate --noncommercial-research
+python -m benchmarks.qualification.compare benchmarks/qualification/results ../zf-candidate --output ../zf-deltas.json
+```
+
+The comparison expects the public evidence set. The runner records missing restricted data and analyst judgments as unverified.
+Review `failed_checks`, `omitted`, `partial` and `unverified` before interpreting deltas. A completed run alone cannot certify a deployment.
+
 ## Source retrieval and storage cost in v2.10.0
 
 Run the following from the tagged checkout. Both scripts print results to the terminal.

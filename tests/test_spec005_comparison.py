@@ -82,3 +82,27 @@ def test_identity_and_missing_inputs(tmp_path):
 )
 def test_candidate_gates(track, row, failure):
     assert list(run.candidate_failures(track, row)) == [failure]
+
+
+def test_checked_in_public_comparison():
+    candidate = BASE.parent / "results-2.11"
+    result = compare.compare(BASE, candidate)
+    assert result == json.loads((candidate / "deltas.json").read_bytes())
+    assert result["unverified"] == ["pilot", "rationale"]
+    assert not result["production_qualified"]
+    _, after = compare.load(candidate, common.CANDIDATE)
+    failures = {
+        failure for name, row in after.items() for failure in run.candidate_failures(name, row)
+    }
+    assert not failures
+    assert result["failed_checks"] == []
+    before = json.loads((BASE / "invariants.json").read_bytes())
+    replay = json.loads((candidate / "control-2.10.json").read_bytes())
+    for key in ("checks", "matrix", "failed_checks", "forced_collision"):
+        assert replay[key] == before[key]
+    for label, version in (("2.10", "2.10.0"), ("2.11", common.CANDIDATE)):
+        probe = json.loads((candidate / f"writes-{label}.json").read_bytes())
+        assert probe["runtime"]["product"] == version
+        assert probe["runtime"]["source_sha256"] == (
+            replay["config"]["source_sha256"] if label == "2.10" else result["source_sha256"]
+        )

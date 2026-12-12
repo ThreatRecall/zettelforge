@@ -1,0 +1,80 @@
+{
+  "baseline": "cce4044c401f87b063c0c51462ce54c51c8e9ac5",
+  "decision": "requires independent review and signed budgets",
+  "failed_checks": [],
+  "omitted": [],
+  "partial": [],
+  "production_qualified": false,
+  "release": "2.11.0",
+  "results": {
+    "annoctr": {
+      "sha256": "bf35b09dce855247e81149f8e25d709378dd1d13a08be25b1ac36d3972a2a532",
+      "status": "measured"
+    },
+    "azerg": {
+      "sha256": "cb112be2784faf68bc56909a0356a7940bc046989975c66817d0413e4112cdce",
+      "status": "measured"
+    },
+    "ccrb": {
+      "sha256": "398e7699836d68629bf6b7cb7ecf46b55404e1dcc8d7d691f7235bc2c5dea66e",
+      "status": "measured"
+    },
+    "cticonnect": {
+      "sha256": "509cf1e411999d3b9f62d319a9bedb305eb3889c2f3bbdadb60cab21ea5b8ad5",
+      "status": "measured"
+    },
+    "cyber": {
+      "sha256": "34de179f9a404d975c6501f4397e0ab7bc9aa3f95eb0b27598466cf304836369",
+      "status": "measured"
+    },
+    "cyber_chunks": {
+      "sha256": "8bdd6a4cc4b70c2ddb136a1a11fd351c0bb12f9bfaa19d7b030ee0cb864881b1",
+      "status": "measured"
+    },
+    "cyber_probe": {
+      "sha256": "9c64387a7229f8246c8fb1ed4ce686b1d11aa2e086e1d4d81a9de4d56e074418",
+      "status": "measured"
+    },
+    "cyber_repeat": {
+      "sha256": "a27807ecca25c2317ddaed7ab02a4148b8e044a317396bb8af022cb173e3ac98",
+      "status": "measured"
+    },
+    "eurepoc": {
+      "sha256": "6051e22907b6bee37589409bc63bca50abb712ee917c51d03aa4bb4c93601e45",
+      "status": "measured"
+    },
+    "guide": {
+      "sha256": "f9f749fa058b8871299c528937ef8717b3b041faf284886b25b18378a24acc30",
+      "status": "measured"
+    },
+    "invariants": {
+      "sha256": "3e03094026406c4d45218276f85bffc802a132d6d7198cb32be4d3848c68a5ad",
+      "status": "measured"
+    },
+    "pilot": {
+      "sha256": "9826e410ad58800300fcf5bdf54ddedb08011419ff001febb64524b7b83c1c04",
+      "status": "unverified"
+    },
+    "rationale": {
+      "sha256": "ae54687d6efbcd9e91088410ff37962000e2f1d877c26ef8cc6ddb5b9c8d3b00",
+      "status": "unverified"
+    },
+    "smah": {
+      "sha256": "da5ff40c5edb756f7b83d3290b8429e5b8fb27895aca30c270dd0161323bf1e7",
+      "status": "measured"
+    },
+    "sql_probe": {
+      "sha256": "ab44837dae871ecc8713a6d3ae60f058461eae75aa037925fa517dcdbbf87a95",
+      "status": "measured"
+    },
+    "trec": {
+      "sha256": "e011dc17150c3700d6bd31f31f845da09cf546732748f554ea270a0a9a070ecb",
+      "status": "measured"
+    }
+  },
+  "source_sha256": "1201a2a099e42d0faa1084119c2bed6c9e86fe2f1cecd2979ba98bdbb679035c",
+  "unverified": [
+    "rationale",
+    "pilot"
+  ]
+}

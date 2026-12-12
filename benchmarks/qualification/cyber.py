@@ -16,7 +16,7 @@ from .common import avg, compare, fetch, ranking, runtime, timing, write_result
 
 
 def phase_profile(root):
-    """Use only aggregated durations from v2.10.0's own local events."""
+    """Use only aggregated durations from the measured build's local events."""
     measurements = []
     path = root / "logs" / "zettelforge.log"
     if not path.exists():

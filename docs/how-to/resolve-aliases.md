@@ -1,162 +1,124 @@
 ---
 title: "Resolve Threat Actor Aliases"
-description: "Use AliasResolver to map threat actor and tool aliases (Fancy Bear, Pawn Storm, Midnight Blizzard, CS Beacon) to canonical names via 106 bundled MITRE/MISP mappings, user overrides, and optional TypeDB."
+description: "Resolve actor and software names offline, check dated mentions and explicit source claims, and reproduce the bundled MITRE ATT&CK vocabulary."
 diataxis_type: "how-to"
 audience: "CTI analysts, platform engineers configuring entity resolution"
 tags: [alias-resolver, entity-resolution, typedb, threat-actor, cti]
-last_updated: "2026-12-02"
-version: "2.9.0"
+last_updated: "2026-12-11"
+version: "2.11.0"
 ---
 
 # Resolve Threat Actor Aliases
 
-Map threat actor and tool aliases to canonical names automatically. ZettelForge's `AliasResolver` ships with **106 bundled MITRE ATT&CK / MISP mappings** (`85` threat actor + `21` tool) in `src/zettelforge/data/cti_aliases.json`, layered beneath user overrides in `~/.amem/entity_aliases.json` and optional TypeDB `alias-of` relations (Enterprise). Zero external services are required in default SQLite mode.
+Use an alias to find notes about the same actor or software family. The bundled names work offline in SQLite mode. The published v2.10.0 package includes 106 curated MITRE/MISP mappings. The v2.11.0 source candidate also includes a filtered vocabulary from MITRE ATT&CK® Enterprise 20.1. The new technique helpers and relationship evidence fields below require that source version.
 
-## Prerequisites
+## Look up an actor or tool
 
-- ZettelForge installed (`pip install zettelforge`)
-- TypeDB running (optional — Enterprise only; the bundled catalog + local JSON overrides work out of the box)
-
-## Steps
-
-### 1. Observe automatic alias resolution via `recall_actor()`
+With ZettelForge installed, open the store you want to search. Use a TLP ceiling appropriate to your investigation.
 
 ```python
 from zettelforge.memory_manager import MemoryManager
 
 mm = MemoryManager()
-
-# "Fancy Bear" resolves to "apt28" internally
-notes = mm.recall_actor("Fancy Bear", k=5)
-
-print(f"Found {len(notes)} notes for Fancy Bear (resolved to apt28)")
+notes = mm.recall_actor("Fancy Bear", k=5, max_tlp="GREEN")
 for note in notes:
-    print(f"  {note.id}: {note.content.raw[:80]}")
+    print(note.id)
 ```
 
-All query methods resolve aliases before lookup. These queries return identical results:
-
-```python
-mm.recall_actor("Fancy Bear")      # resolves -> apt28
-mm.recall_actor("Pawn Storm")      # resolves -> apt28
-mm.recall_actor("Forest Blizzard") # resolves -> apt28
-mm.recall_actor("APT28")           # already canonical
-```
-
-### 2. Use AliasResolver directly
+To inspect a lookup without saving a note, compare the canonical name with the key used for indexing.
 
 ```python
 from zettelforge.alias_resolver import AliasResolver
 
 resolver = AliasResolver()
-
-# Actor aliases
-print(resolver.resolve("actor", "Fancy Bear"))       # "apt28"
-print(resolver.resolve("actor", "Cozy Bear"))        # "apt29"
-print(resolver.resolve("actor", "Hidden Cobra"))     # "lazarus"
-print(resolver.resolve("actor", "Bronze Silhouette"))# "volt typhoon"
-print(resolver.resolve("actor", "Scattered Spider")) # "scattered spider" / canonical
-
-# Tool aliases
-print(resolver.resolve("tool", "CS Beacon"))         # "cobalt strike"
-print(resolver.resolve("tool", "MSF"))               # "metasploit"
-
-# Unknown entities pass through unchanged
-print(resolver.resolve("actor", "NewGroup42"))       # "newgroup42"
+print(resolver.resolve("actor", "Fancy Bear"))               # apt28
+print(resolver.resolve("actor", "Lazarus Group"))            # lazarus
+print(resolver.resolve("tool", "CS Beacon"))                 # cobalt strike
+print(resolver.resolve_for_index("actor", "BRONZE PRESIDENT"))  # mustang-panda
+print(resolver.resolve_for_index("tool", "CrashOverride"))   # industroyer
+print(resolver.resolve_for_index("actor", "APT-10"))         # apt10
 ```
 
-> [!NOTE]
-> Resolution is case-insensitive with space/hyphen normalization. `"Fancy Bear"`, `"fancy-bear"`, and `"FANCY BEAR"` all resolve to `"apt28"`.
+These examples assume the default mappings. Lookup ignores case and tries space and hyphen variants. Unknown names retain their spelling in lowercase after trimming. The index uses hyphens for spaces in multiword actor and software names.
 
-### 3. View bundled MITRE/MISP alias mappings (106 entries)
+## Set a local override
 
-Starting in v2.9.0, `src/zettelforge/data/cti_aliases.json` ships 106 curated MITRE ATT&CK / MISP actor and tool mappings loaded automatically by `AliasResolver` in SQLite/offline mode:
+Merge your mappings into `entity_aliases.json` in the data directory (`AMEM_DATA_DIR` or `~/.amem` by default). For example, to let analysts search by an internal nickname, add a mapping under `actor`.
 
-| Canonical | Sample Bundled Aliases |
-|-----------|------------------------|
-| `apt28` | Fancy Bear, Pawn Storm, Sofacy, Sednit, Strontium, Forest Blizzard |
-| `apt29` | Cozy Bear, The Dukes, Nobelium, Midnight Blizzard |
-| `lazarus` | Lazarus Group, Hidden Cobra, Zinc, Diamond Sleet *(note: `apt38` is kept distinct from `lazarus`)* |
-| `volt typhoon` | Bronze Silhouette, Vanguard Panda |
-| `sandworm` | Voodoo Bear, Iridium, Seashell Blizzard |
-| `cobalt strike` | CobaltStrike, CS Beacon |
+```json
+{
+  "actor": {"case team violet": "apt28"},
+  "tool": {"internal beacon label": "cobalt strike"}
+}
+```
 
-### 4. Add custom aliases via the JSON override file
+Create a new `AliasResolver` or `MemoryManager` after editing the file. Check that `AliasResolver().resolve("actor", "Case Team Violet")` returns `apt28`. An override changes lookup and the mapping of recognized mentions. An unfamiliar nickname appearing in free text still needs an extraction rule before it can be indexed automatically.
 
-User-defined aliases live in `~/.amem/entity_aliases.json` and take precedence over the bundled `cti_aliases.json` catalog:
+The resolver tries the following sources in order.
+
+1. An `alias-of` relation in TypeDB when the Enterprise backend is available.
+2. Local overrides in the matching entity bucket.
+3. The curated `cti_aliases.json` mappings (85 actor and 21 tool aliases).
+4. Unambiguous names in the bundled Enterprise vocabulary, preserving established local keys where possible.
+5. The lowercase input.
+
+The local resolver groups intrusion sets and threat actors under `actor` and malware under `tool` unless a more specific bucket exists. The additional vocabulary excludes short labels, selected ordinary words and ambiguous names from automatic matching. An alias match alone cannot establish attribution.
+
+## Check dates and source claims
+
+To see what the deterministic extractor recognizes, try a date in context.
 
 ```python
-import json
-from pathlib import Path
+from zettelforge.entity_indexer import EntityExtractor
 
-alias_file = Path.home() / ".amem" / "entity_aliases.json"
-alias_file.parent.mkdir(parents=True, exist_ok=True)
-
-# Load existing overrides
-aliases = {}
-if alias_file.exists():
-    aliases = json.loads(alias_file.read_text())
-
-# Add custom actor alias
-aliases.setdefault("actor", {})
-aliases["actor"]["charming kitten"] = "apt35"
-aliases["actor"]["phosphorus"] = "apt35"
-
-# Add custom tool alias
-aliases.setdefault("tool", {})
-aliases["tool"]["sliver c2"] = "sliver"
-
-alias_file.write_text(json.dumps(aliases, indent=2))
-print(f"Written to {alias_file}")
+text = "In 2019, then 2024-02-29 and 5 Apr 2024."
+print(EntityExtractor().extract_regex(text)["temporal"])
+# ['2019', '2024-02-29', '5 apr 2024']
 ```
 
-Verify:
+The calendar matcher accepts years from 1900 through 2099. It checks ISO calendar dates, English month and year expressions, and English dates in either day or month order. A year alone requires a cue such as `in`, `during` or `since`. Invalid dates and years embedded in CVE IDs are skipped. A `temporal` mention records the wording in the note. Event times and relationship validity still require separate evidence.
+
+For new notes in `cti` and `threat_intel`, the graph records direct claims when a complete affirmative statement has two recognized endpoints. For example, the sentence “Fancy Bear used CS Beacon.” supports a directed `USES` claim.
+
+| Relationship | Source | Destination |
+| --- | --- | --- |
+| `USES` | Actor, intrusion set, campaign or tool | Tool or technique ID |
+| `TARGETS` | Actor, intrusion set, campaign or tool | Recognized location |
+| `EXPLOITS` | Actor, intrusion set, campaign or tool | CVE |
+| `ATTRIBUTED_TO` | Campaign or tool | Actor or intrusion set |
+
+Questions, negations, speculative wording and ambiguous lists of subjects are skipped by this rule. Co-mentions can still appear as discovery links. An asserted edge records what the source said and requires independent verification.
+
+Use the source note ID and character offsets to check the evidence. In this example, `mm` is the manager opened above. Retrieve the authorized original note by its ID and use `note.content.raw[start:end]` to inspect the statement. The end offset is exclusive.
 
 ```python
-resolver = AliasResolver()  # Loads bundled cti_aliases.json + user overrides
-print(resolver.resolve("actor", "Charming Kitten"))  # "apt35"
+for edge in mm.get_entity_relationships("actor", "APT28", max_tlp="GREEN"):
+    props = edge.get("edge_properties") or {}
+    if edge.get("edge_type") == "asserted" and props.get("method") == "explicit_text":
+        start, end = props["evidence_start"], props["evidence_end"]
+        print(edge["note_id"], edge["relationship"], start, end)
 ```
 
-### 5. Seed TypeDB with alias relations (Enterprise)
+**Existing notes.** Upgrading or changing aliases does not automatically re-extract historical notes or create missing graph claims. Lookups can find existing keys, but older notes may lack the new mentions and evidence offsets. A vector index rebuild alone cannot add these. For a historical comparison, ingest authorized original sources into a separate store with the same markings and source references.
 
-For Enterprise deployments using TypeDB:
+## Reproduce the offline vocabulary
+
+The [pinned Enterprise ATT&CK 20.1 bundle](https://raw.githubusercontent.com/mitre-attack/attack-stix-data/f59b03ecf828579d5f9e93683ce25b7e2e5fd9d7/enterprise-attack/enterprise-attack-20.1.json) supplies 178 active intrusion sets, 95 tools, 747 malware entries and 706 technique titles. The generated file stores names, aliases, technique IDs and provenance. The builder skips revoked and deprecated records and discards descriptions, procedures and relationships. No benchmark labels are used.
+
+Save the linked file as `enterprise-attack-20.1.json` without changing its bytes. From the repository root, use Python 3.11 or later and a new output path. The builder works offline, verifies the pinned SHA-256 before parsing and refuses to overwrite an existing file.
 
 ```bash
-python -m zettelforge.schema.seed_aliases
+python scripts/build_cti_vocabulary.py enterprise-attack-20.1.json rebuilt-names.json
+python -c "from pathlib import Path; import hashlib; print(hashlib.sha256(Path('rebuilt-names.json').read_bytes()).hexdigest())"
 ```
 
-```
-Seeded alias relations into TypeDB.
-```
+The expected SHA-256 of `src/zettelforge/data/enterprise_names.json` with LF line endings is `3504648e02d1b8031af03242cb2b4be3f6e66cfa66fc56bb1178fafe2d8b9de8`. Keep `src/zettelforge/data/MITRE-ATTACK-LICENSE.txt` with redistributed copies. See the [upstream license](https://github.com/mitre-attack/attack-stix-data/blob/f59b03ecf828579d5f9e93683ce25b7e2e5fd9d7/LICENSE.txt).
 
-> [!TIP]
-> TypeDB alias resolution is queried live on each `resolve()` call (with caching). Adding aliases to TypeDB makes them available immediately without restarting ZettelForge.
-
-### 6. Verify TypeDB alias resolution
-
-```python
-from zettelforge.alias_resolver import AliasResolver
-
-resolver = AliasResolver()
-
-# Force TypeDB path (bypasses local JSON)
-canonical = resolver._try_typedb_resolve("actor", "fancy bear")
-print(f"TypeDB resolved: {canonical}")  # "apt28" or None if TypeDB unavailable
-```
-
-> [!WARNING]
-> If TypeDB is unreachable, `_try_typedb_resolve()` returns `None` and sets `_typedb_available = False` for the lifetime of that `AliasResolver` instance. The bundled `cti_aliases.json` catalog and `~/.amem/entity_aliases.json` overrides handle all resolution seamlessly offline.
+© 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation.
 
 ## LLM Quick Reference
 
-**Task**: Map threat actor and tool aliases to canonical names for consistent entity indexing.
-
-**Resolution order**: (1) TypeDB `alias-of` relation query (Enterprise, if configured), (2) user overrides in `~/.amem/entity_aliases.json`, (3) 106 bundled MITRE ATT&CK / MISP mappings (`85` actor + `21` tool) in `src/zettelforge/data/cti_aliases.json` (`apt38` kept distinct from `lazarus`), (4) passthrough (normalized input returned as-is).
-
-**Automatic usage**: All `MemoryManager` methods (`remember()`, `recall()`, `recall_actor()`, `recall_entity()`, `traverse_graph()`, `get_entity_relationships()`) resolve aliases internally before indexing or querying.
-
-**Direct API**: `AliasResolver().resolve(entity_type, entity_value)` returns canonical name as `str`. Entity types: `"actor"`, `"tool"`, `"malware"`.
-
-**Custom aliases**: Write to `~/.amem/entity_aliases.json` with structure `{"actor": {"alias": "canonical"}, "tool": {"alias": "canonical"}}`. User overrides take precedence over bundled mappings; reload by creating a new `AliasResolver()` instance.
-
-**Normalization**: Input is lowercased with space/hyphen normalization before lookup. `"Fancy-Bear"` and `"fancy bear"` are equivalent.
+- Use `AliasResolver.resolve()` for the canonical name and `resolve_for_index()` for the stored key.
+- Use `MemoryManager.recall_actor()` with an appropriate `max_tlp` to look up authorized notes.
+- Use `technique_name()` and `is_technique_name()` from `zettelforge.cti_vocabulary` for complete technique IDs and titles respectively.
+- Check `edge_type`, `method`, the source note and the evidence span before reporting a source claim.

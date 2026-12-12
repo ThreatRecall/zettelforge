@@ -257,6 +257,56 @@ def test_graph_filters_sources_and_still_checks_markings_for_history(store, tmp_
     assert _sqlite_shortest_path(str(tmp_path), "incident", "case", "asset", "a") is None
 
 
+@pytest.mark.parametrize(
+    "method", ["get_kg_neighbors", "traverse_kg", "get_causal_edges", "get_incoming_causal"]
+)
+def test_graph_cutoff_applies_to_both_claim_and_source(store, method):
+    # UTC creation at May 5 midnight. Intelligence expires after seven full days.
+    for key, created in (
+        ("original", "2020-05-04T23:00:00-01:00"),
+        ("renewed", "2020-05-05"),
+        ("restricted", "2020-05-05"),
+        ("future-note", "2020-05-13T00:00:01Z"),
+        ("undated", "invalid"),
+    ):
+        note = observation(key, key)
+        note.created_at = note.updated_at = created
+        note.metadata.persistence_semantics = "intelligence"
+        if key == "original":
+            # Backfill and access after the historical cutoff must not renew the TTL.
+            note.metadata.ttl_anchor = note.updated_at = "2021-05-05"
+        elif key == "renewed":
+            note.updated_at = "2020-05-11"
+        elif key == "future-note":
+            note.metadata.persistence_semantics = "knowledge"
+        store.write_note(note)
+        store.add_kg_edge(*CLAIM, note_id=key, properties={"edge_type": "causal"})
+        if key == "restricted":
+            note.metadata.tlp = "TLP:RED"
+            store.rewrite_note(note)
+
+    for key, validity in (
+        ("external", {"valid_from": "2020-05-12", "valid_until": "2020-05-13"}),
+        ("future-claim", {"valid_from": "2020-05-14"}),
+        ("past-claim", {"valid_until": "2020-05-10"}),
+        ("revoked", {"revoked": True}),
+    ):
+        store.add_kg_edge(*CLAIM, note_id=key, properties={"edge_type": "causal", **validity})
+
+    def sources(cutoff, **filters):
+        start = CLAIM[2:4] if method == "get_incoming_causal" else CLAIM[:2]
+        rows = getattr(store, method)(*start, at_time=cutoff, max_tlp="CLEAR", **filters)
+        if method == "traverse_kg":
+            rows = [path[-1] for path in rows]
+        return {edge["note_id"] for edge in rows}
+
+    assert sources("2020-05-12T23:59:59Z") == {"original", "renewed", "external"}
+    expiry = datetime(2020, 5, 13, tzinfo=UTC)
+    assert sources(expiry) == {"renewed", "external"}
+    assert sources(expiry, include_expired=True) == {"original", "renewed", "external"}
+    assert sources("2020-05-12T19:00:01-05:00") == {"renewed", "future-note"}
+
+
 def test_delete_rolls_back_projections_together_and_preserves_external_claims(store):
     store.write_note(observation("orchard", "local"))
     store.add_entity_mapping("actor", "group", "local")
@@ -267,7 +317,8 @@ def test_delete_rolls_back_projections_together_and_preserves_external_claims(st
     store.add_kg_edge("actor", "group", "note", "local", "MENTIONED_IN")
     store.add_kg_edge("note", "local", "note", "previous", "SUPERSEDES")
     with pytest.raises(RuntimeError, match="abort"), store.write_transaction():
-        assert store.delete_note("local")
+        store.delete_note("local")
+        assert store.get_note_by_id("local") is None
         raise RuntimeError("abort")
     assert store.get_note_by_id("local")
     assert store.get_kg_node("note", "local")
@@ -275,8 +326,10 @@ def test_delete_rolls_back_projections_together_and_preserves_external_claims(st
     assert len(store.get_all_kg_edges()) == 4
     if store._fts_available:
         assert store.search_lexical("orchard")
-    assert not store.delete_note("external")
-    assert store.delete_note("local")
+    deleted = store.delete_note("external")
+    assert not deleted
+    deleted = store.delete_note("local")
+    assert deleted
     store.close()
     store.initialize()
     assert store.get_note_by_id("local") is None

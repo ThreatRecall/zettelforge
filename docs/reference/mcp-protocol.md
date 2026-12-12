@@ -4,12 +4,15 @@ description: "Complete reference for the ZettelForge MCP server: tool schemas, J
 diataxis_type: "reference"
 audience: "Tool integrators, MCP client developers, LLM agent framework authors"
 tags: [mcp, protocol, json-rpc, schema, server, reference]
-last_updated: "2026-12-02"
-version: "2.10.0"
+last_updated: "2026-12-11"
+version: "2.11.0"
 ---
 
 # MCP Protocol Reference
 
+This page describes **v2.11.0 source**. The published **v2.10.0** release exposes the same seven tool names. Check `result.serverInfo.version` in the `initialize` response and the schema returned by `tools/list` before relying on the new synthesis domain filter or evidence fields.
+
+Launch the server with `python -m zettelforge.mcp` from the environment containing your chosen version. The client sends one JSON-RPC message per line. Tool results contain JSON encoded as a string in `result.content[0].text`.
 The ZettelForge MCP server implements the [Model Context Protocol](https://modelcontextprotocol.io) specification (protocol version `2024-11-05`) over stdio transport using JSON-RPC 2.0.
 
 ## Protocol overview
@@ -74,10 +77,11 @@ Store threat intelligence in memory. Extracts entities (actors, CVEs, tools, cam
   "params": {
     "name": "zettelforge_remember",
     "arguments": {
-      "content": "APT28 used CVE-2024-3094 against NATO networks.",
+      "content": "The report mentions APT28.",
       "domain": "cti",
       "source": "report-2026-001",
-      "evolve": true
+      "tlp": "TLP:AMBER",
+      "evolve": false
     }
   }
 }
@@ -93,7 +97,7 @@ Store threat intelligence in memory. Extracts entities (actors, CVEs, tools, cam
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"note_id\": \"abc123-def456\",\n  \"status\": \"created\",\n  \"entities\": [\"apt28\", \"cve-2024-3094\"]\n}"
+        "text": "{\n  \"note_id\": \"note_20261211_152502_271f32a406b044739545d077ce54a3de\",\n  \"status\": \"created\",\n  \"tlp\": \"TLP:AMBER\",\n  \"entities\": [\n    \"apt28\"\n  ]\n}"
       }
     ]
   }
@@ -115,7 +119,7 @@ Store threat intelligence in memory. Extracts entities (actors, CVEs, tools, cam
 | Field | Type | Description |
 |---|---|---|
 | `tlp` | string or null | Stored marking when a note is returned |
-| `note_id` | string or null | ID of the created/updated note, or null on error |
+| `note_id` | string or null | ID when a note is returned. Preserve the entire ID, including the longer UUID suffix on v2.11.0 observations. |
 | `status` | string | `"created"`, `"updated"`, `"corrected"`, `"noop"` |
 | `entities` | string[] | Up to 10 extracted entity values |
 
@@ -123,7 +127,7 @@ Store threat intelligence in memory. Extracts entities (actors, CVEs, tools, cam
 
 ### zettelforge_recall
 
-Search memory using blended vector + graph + SQLite FTS5 lexical retrieval. Returns ranked results with entities, confidence scores, tier metadata, and provenance. By default, notes superseded by newer intelligence are excluded (`exclude_superseded: true`).
+Search memory with [hybrid retrieval](retrieval-policies.md). The manager checks domain, TLP, expiry and supersession before choosing the top results. To include previous revisions, set `exclude_superseded` to `false`. Expired notes stay excluded through MCP. For historical controls see the [Python API](memory-manager-api.md#recall).
 
 **Request**:
 
@@ -180,7 +184,7 @@ Search memory using blended vector + graph + SQLite FTS5 lexical retrieval. Retu
 | `results[].content` | string | First 500 characters of note content |
 | `results[].context` | string | Semantic context string |
 | `results[].entities` | string[] | Up to 10 extracted entities |
-| `results[].tier` | string | Epistemic tier (`A`, `B`, `C`, `D`) |
+| `results[].tier` | string | Epistemic tier (`A`, `B`, `C`) |
 | `results[].confidence` | number | Confidence score (0.0 to 1.0) |
 | `results[].source_ref` | string | Provenance reference from ingestion/MCP |
 | `results[].created_at` | string | UTC ISO 8601 creation timestamp |
@@ -195,7 +199,7 @@ Search memory using blended vector + graph + SQLite FTS5 lexical retrieval. Retu
 
 ### zettelforge_synthesize
 
-Generate a synthesized answer from ZettelForge memories using RAG (Retrieval-Augmented Generation). Supports multiple output formats.
+Generate an answer from up to ten current notes. The server includes the source excerpts and an ID check. The answer can still misstate what a cited note says.
 
 **Request**:
 
@@ -207,27 +211,53 @@ Generate a synthesized answer from ZettelForge memories using RAG (Retrieval-Aug
   "params": {
     "name": "zettelforge_synthesize",
     "arguments": {
-      "query": "Describe the relationship between APT28 and Lazarus Group",
-      "format": "relationship_map"
+      "query": "Which group does the report mention?",
+      "domain": "cti",
+      "max_tlp": "TLP:AMBER",
+      "format": "direct_answer"
     }
   }
 }
 ```
 
-**Response**:
+**Decoded response**
+
+This example cites a stored note with a legacy ID. Parse `result.content[0].text` to obtain this object.
 
 ```json
 {
-  "jsonrpc": "2.0",
-  "id": 3,
-  "result": {
-    "content": [
-      {
-        "type": "text",
-        "text": "{\n  \"synthesis\": {\n    \"answer\": \"Based on stored intelligence, the retrieved reports concern two different groups...\",\n    \"format\": \"relationship_map\"\n  },\n  \"sources_count\": 4,\n  \"tlp\": \"TLP:AMBER\"\n}"
-      }
+  "synthesis": {
+    "answer": "The report mentions APT28. [note_20260315_120000_ab12]",
+    "confidence": 0.8,
+    "sources": [
+      "note_20260315_120000_ab12"
     ]
-  }
+  },
+  "sources_count": 1,
+  "sources": [
+    {
+      "note_id": "note_20260315_120000_ab12",
+      "source_ref": "report-2026-001",
+      "domain": "cti",
+      "created_at": "2026-03-15T12:00:00",
+      "relevance_score": 0.9,
+      "quote": "The report mentions APT28.",
+      "quote_start": 0,
+      "quote_end": 26,
+      "tier": "A",
+      "tlp": "TLP:AMBER"
+    }
+  ],
+  "citation_verification": {
+    "status": "verified",
+    "unknown_ids": [],
+    "cited_ids": [
+      "note_20260315_120000_ab12"
+    ]
+  },
+  "citation_scope": "retrieved_note_ids",
+  "claim_support": "unverified",
+  "tlp": "TLP:AMBER"
 }
 ```
 
@@ -236,7 +266,8 @@ Generate a synthesized answer from ZettelForge memories using RAG (Retrieval-Aug
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `query` | string | yes | — | Question to answer from memory |
-| `format` | string | no | `"direct_answer"` | Output format: `direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map` |
+| `domain` | string | no | — | Restrict evidence to one domain (v2.11.0 source). |
+| `format` | string | no | `"direct_answer"` | Community returns `direct_answer`. `synthesized_brief`, `timeline_analysis` and `relationship_map` require the enterprise extension and otherwise fall back to `direct_answer`. |
 | `max_tlp` | string | no | — | Optional maximum TLP sensitivity for retrieved source notes |
 
 **Response fields**:
@@ -244,16 +275,22 @@ Generate a synthesized answer from ZettelForge memories using RAG (Retrieval-Aug
 | Field | Type | Description |
 |---|---|---|
 | `synthesis` | object | The generated answer (shape varies by format) |
-| `sources` | object[] | Retrieved evidence including `note_id`, `source_ref`, `created_at` and `tlp` |
-| `citation_verification` | object | Contains `cited_ids`, `unknown_ids` and a status of `verified`, `invalid` or `uncited`. Verification checks ID membership only. Claims still require source review. |
+| `sources` | object[] | Evidence supplied to the model, including `note_id`, `source_ref`, `created_at`, `domain`, `tier`, `tlp` and `relevance_score` (note confidence) |
+| `sources[].quote` | string | Verbatim text of up to 500 characters drawn from the passage supplied for the note |
+| `sources[].quote_start`, `sources[].quote_end` | integer | Zero-based Python character offsets in the stored note or chunk, with an exclusive end |
+| `citation_verification` | object | Contains `cited_ids`, `unknown_ids` and `status`. The server checks the cited IDs against the context it supplied. |
+| `citation_scope` | string | `retrieved_note_ids` for the producer's ID check |
+| `claim_support` | string | `unverified`. Review the cited source to assess whether it supports the answer. |
 | `sources_count` | integer | Number of memory notes used as sources |
-| `tlp` | string | Highest TLP marking across the query and all source notes |
+| `tlp` | string | Highest TLP marking across the query and selected source notes |
+
+Treat `verified` as ID membership only. `invalid` means one or more IDs failed the check, while `uncited` means no recognized citation was found. The server takes no client-supplied verification set. With no usable evidence, Community skips generation and returns a fallback answer with zero confidence. See [Python validation](memory-manager-api.md#validate_synthesis) for separate checks on saved responses.
 
 ---
 
 ### zettelforge_entity
 
-Fast entity lookup by CTI, IOC, or conversational entity type. Uses an O(1) index for direct entity-to-note mapping, and routes `actor` / `intrusion_set` queries through alias-aware `MemoryManager.recall_actor()`.
+Look up current notes by entity. The server resolves `actor` and `intrusion_set` aliases through `MemoryManager.recall_actor()` and applies the TLP ceiling before counting matches toward `k`. Use the [Python entity API](memory-manager-api.md#recall_entity) for domain or history controls.
 
 **Request**:
 
@@ -306,7 +343,7 @@ Fast entity lookup by CTI, IOC, or conversational entity type. Uses an O(1) inde
 | `results` | object[] | Notes referencing this entity |
 | `results[].id` | string | Note ID |
 | `results[].content` | string | First 300 characters of note content |
-| `results[].tier` | string | Epistemic tier (`A`, `B`, `C`, `D`) |
+| `results[].tier` | string | Epistemic tier (`A`, `B`, `C`) |
 | `results[].source_ref` | string | Provenance reference |
 | `results[].created_at` | string | UTC ISO 8601 creation timestamp |
 | `results[].tlp` | string | Traffic Light Protocol marking |
@@ -317,7 +354,7 @@ Fast entity lookup by CTI, IOC, or conversational entity type. Uses an O(1) inde
 
 ### zettelforge_graph
 
-Traverse the STIX 2.1 knowledge graph starting from a given entity. Shows relationships such as `uses`, `targets`, `attributed-to`.
+Traverse the graph starting from an entity. Inspect `edge_type` and `note_id` on each step. Multiple sources can assert the same relationship. `MENTIONED_IN` and `CO_MENTIONED_WITH` are discovery links and establish no attribution.
 
 **Request**:
 
@@ -331,7 +368,9 @@ Traverse the STIX 2.1 knowledge graph starting from a given entity. Shows relati
     "arguments": {
       "type": "actor",
       "value": "apt28",
-      "max_depth": 2
+      "max_depth": 2,
+      "at_time": "2026-04-01T00:00:00Z",
+      "max_tlp": "TLP:AMBER"
     }
   }
 }
@@ -347,7 +386,7 @@ Traverse the STIX 2.1 knowledge graph starting from a given entity. Shows relati
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"paths\": [\n    [\n      {\"from\": \"apt28\", \"rel\": \"uses\", \"to\": \"cobalt strike\"},\n      {\"from\": \"cobalt strike\", \"rel\": \"targets\", \"to\": \"windows\"}\n    ]\n  ],\n  \"count\": 1\n}"
+        "text": "{\n  \"paths\": [\n    [\n      {\n        \"from\": \"apt28\",\n        \"rel\": \"MENTIONED_IN\",\n        \"to\": \"note_20260315_120000_ab12\",\n        \"note_id\": \"note_20260315_120000_ab12\",\n        \"edge_type\": \"heuristic\",\n        \"edge_properties\": {\n          \"tlp\": \"TLP:AMBER\"\n        }\n      }\n    ]\n  ],\n  \"count\": 1\n}"
       }
     ]
   }
@@ -360,8 +399,8 @@ Traverse the STIX 2.1 knowledge graph starting from a given entity. Shows relati
 |---|---|---|---|---|
 | `type` | string | yes | — | Starting entity type |
 | `value` | string | yes | — | Starting entity value |
-| `max_depth` | integer | no | `2` | Maximum traversal depth |
-| `at_time` | string | no | — | ISO 8601 time for edge validity |
+| `max_depth` | integer | no | `2` | Maximum traversal depth. Community caps traversal at two hops. |
+| `at_time` | string | no | now | ISO 8601 cutoff for edge validity and local source TTL. Local notes created after the cutoff are excluded. Current TLP and supersession checks still apply. |
 | `max_tlp` | string | no | — | Optional maximum TLP sensitivity for traversed graph edges |
 
 **Response fields**:
@@ -375,7 +414,9 @@ Traverse the STIX 2.1 knowledge graph starting from a given entity. Shows relati
 | `paths[][].note_id` | string | Source note ID when known |
 | `paths[][].edge_type` | string | Edge classification |
 | `paths[][].edge_properties` | object | Stored provenance, markings and temporal fields when supplied |
-| `count` | integer | Number of paths found |
+| `count` | integer | Total paths found before truncation to 20 |
+
+MCP excludes revoked edges. For historical source controls, use the [Python graph methods](memory-manager-api.md#graph-methods). An explicit cutoff still requires edges to be active at that instant.
 
 ---
 
@@ -397,7 +438,9 @@ Return memory system statistics including version, total note count, retrieval c
 }
 ```
 
-**Response**:
+**Abbreviated response**
+
+Only one entry is shown. The server returns all seven tools.
 
 ```json
 {
@@ -407,7 +450,7 @@ Return memory system statistics including version, total note count, retrieval c
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"version\": \"2.10.0\",\n  \"total_notes\": 142,\n  \"retrievals\": 3891,\n  \"entity_index\": {\n    \"actor\": 12,\n    \"cve\": 34,\n    \"tool\": 28,\n    \"campaign\": 7,\n    \"person\": 3,\n    \"location\": 9\n  }\n}"
+        "text": "{\n  \"version\": \"2.11.0\",\n  \"total_notes\": 142,\n  \"retrievals\": 3891,\n  \"entity_index\": {\n    \"actor\": 12,\n    \"cve\": 34,\n    \"tool\": 28,\n    \"campaign\": 7,\n    \"person\": 3,\n    \"location\": 9\n  }\n}"
       }
     ]
   }
@@ -528,7 +571,7 @@ The client sends `initialize` as the first message to negotiate protocol version
     },
     "serverInfo": {
       "name": "zettelforge",
-      "version": "2.0.0"
+      "version": "2.11.0"
     }
   }
 }
@@ -572,12 +615,9 @@ Return the full list of available tools with their input schemas.
   "result": {
     "tools": [
       {
-        "name": "zettelforge_remember",
-        "description": "Store threat intelligence in ZettelForge memory...",
-        "inputSchema": {
-          "type": "object",
-          "properties": { ... }
-        }
+        "name": "zettelforge_stats",
+        "description": "Get ZettelForge memory system statistics: total notes, entity counts, retrieval count.",
+        "inputSchema": {"type": "object", "properties": {}}
       }
     ]
   }
@@ -615,7 +655,7 @@ Execute a named tool with the provided arguments.
     "content": [
       {
         "type": "text",
-        "text": "{ ... }"
+        "text": "{\"results\": [], \"count\": 0, \"latency_ms\": 8}"
       }
     ]
   }
@@ -644,13 +684,7 @@ Execute a named tool with the provided arguments.
 
 ### JSON-RPC standard error codes
 
-| Code | Meaning | When it occurs |
-|---|---|---|
-| `-32700` | Parse error | Invalid JSON in request |
-| `-32600` | Invalid request | Request object is malformed |
-| `-32601` | Method not found | Unknown method sent (not `initialize`, `tools/list`, `tools/call`, or `notifications/initialized`) |
-| `-32602` | Invalid params | Tool arguments fail schema validation (handled by the MCP client; server does not validate schemas) |
-| `-32603` | Internal error | Unhandled exception in tool handler |
+The stdio server returns `-32601` for an unknown method. It skips malformed JSON lines. Clients should validate request objects and tool arguments against the advertised schemas before sending them.
 
 ### Method-not-found response example
 
@@ -667,7 +701,7 @@ Execute a named tool with the provided arguments.
 
 ### Tool-level errors
 
-Tool errors do not use JSON-RPC error codes. They are returned as successful JSON-RPC responses with `isError: true` in the result payload, and the error message inside the text content:
+Check both `result.isError` and the decoded JSON payload. An exception raised by the handler sets `isError` to `true`. An unknown tool or unavailable OpenCTI sync returns a payload with `error` and can omit `isError`.
 
 ```json
 {
@@ -679,8 +713,7 @@ Tool errors do not use JSON-RPC error codes. They are returned as successful JSO
         "type": "text",
         "text": "{\"error\": \"Unknown tool: zettelforge_nonexistent\"}"
       }
-    ],
-    "isError": true
+    ]
   }
 }
 ```
@@ -731,15 +764,16 @@ from zettelforge.mcp import TOOLS, handle_tool_call, run_stdio
 
 | Variable | Default | Description |
 |---|---|---|
-| `ZETTELFORGE_BACKEND` | `sqlite` | Storage backend: `sqlite`, `jsonl`, `typedb`, `lancedb` |
-| `ZETTELFORGE_HOME` | `~/.zettelforge` | Memory store directory |
+| `ZETTELFORGE_BACKEND` | `sqlite` | The Community storage factory uses SQLite. LanceDB is a secondary vector index. |
+| `AMEM_DATA_DIR` | `~/.amem` | Memory store directory |
 
 The backend environment variable is set automatically to `sqlite` if no other value is provided, ensuring the server works out of the box without configuration.
 
 ### Test coverage
 
-Unit tests are in `tests/test_mcp_server.py` and cover:
+Tests in `tests/test_mcp_server.py` and `tests/test_spec005_synthesis.py` cover MCP behavior.
 
+- Synthesis domain filtering, source offsets and citation scope
 - Lazy singleton contract (import does not instantiate MemoryManager)
 - `initialize` handshake response structure
 - `tools/list` returns all 7 tools with valid schemas

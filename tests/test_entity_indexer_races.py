@@ -198,6 +198,9 @@ def test_save_retries_busy_destination_only(indexer, monkeypatch, transient):
     attempts = []
 
     def busy(source, target):
+        # Other indexers can flush on background timers during this test.
+        if target != indexer.index_path:
+            return replace(source, target)
         attempts.append(source)
         if transient and len(attempts) == 2:
             return replace(source, target)

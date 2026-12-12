@@ -1,8 +1,10 @@
 # ZettelForge
 
-> Agentic memory system for cyber threat intelligence (v2.10.0, Python 3.11+, MIT). Combines SQLite-backed notes, knowledge graph, and CTI-friendly FTS5 BM25 lexical index, LanceDB vector search, opt-in Neo4j path-finding, entity extraction with IOC refanging (24 types including Sigma/YARA rules, IPv6, CIDR, ASN), 106 bundled MITRE/MISP aliases, STIX-aligned ontology with temporal edge validity, TLP 2.0 governance + synthesis cloud-egress guard, intent-classified 3-way hybrid retrieval with RFC-008 salience/spacing/tiered decay, crash-safe enrichment replay, and prompt-injection/MemSAD write-time defenses. Offline-first, no cloud or API keys required.
+> Agentic memory system for cyber threat intelligence (v2.10.0 packages, v2.11.0 source candidate, Python 3.11+, MIT). Combines SQLite-backed notes, knowledge graph, and CTI-friendly FTS5 BM25 lexical index, LanceDB vector search, opt-in Neo4j path-finding, entity extraction with IOC refanging (24 types including Sigma/YARA rules, IPv6, CIDR, ASN), offline aliases and ATT&CK vocabulary, STIX-aligned ontology with temporal edge validity, TLP 2.0 governance + synthesis cloud-egress guard, intent-classified 3-way hybrid retrieval with RFC-008 salience/spacing/tiered decay, crash-safe enrichment replay, and prompt-injection/MemSAD write-time defenses. Offline-first, no cloud or API keys required.
 
 ## Reference (highest priority for agents)
+
+- [Evidence and benchmark results](reference/qualification.md) compares v2.11.0 source with v2.10.0. Production qualification remains open. Independent claim support and analyst relevance are unverified.
 
 - [Memory Manager API](reference/memory-manager-api.md): Full MemoryManager API surface — remember, recall (with `max_tlp`), synthesize, validate_synthesis, reinforce_note, refresh_memory_tiers, replay_orphaned_enrichment_jobs, flush, traverse, entity lookups, and MemoryNote/DetectionMeta schemas
 - [Configuration](reference/configuration.md): All config keys, types, defaults, and environment variable overrides (including neo4j, salience, spacing, decay, retrieval_weights, governance.cloud_max_tlp, governance.memory_defense)
@@ -27,7 +29,7 @@
 - [Store a Threat Actor](how-to/store-threat-actor.md): remember() with CTI entity extraction
 - [Query APT Tools](how-to/query-apt-tools.md): recall() + synthesize() for APT tooling analysis
 - [Ingest News Reports](how-to/ingest-news-report.md): remember_report() chunked ingestion
-- [Resolve Aliases](how-to/resolve-aliases.md): Fancy Bear → APT28 via 106 bundled MITRE/MISP aliases and custom overrides
+- [Resolve Aliases](how-to/resolve-aliases.md): Fancy Bear → APT28 via bundled MITRE/MISP aliases and custom overrides
 - [Run Temporal Queries](how-to/run-temporal-query.md): valid_from/valid_until/revoked edge validity and entity timelines
 - [Configure LanceDB](how-to/configure-lancedb.md) & [Maintain LanceDB](how-to/maintain-lancedb.md): Offline vector recovery, optional IVF_FLAT and version cleanup
 - [Configure TypeDB](how-to/configure-typedb.md) & [Configure OpenCTI](how-to/configure-opencti.md): Enterprise extensions
@@ -73,10 +75,10 @@
 - **TLP 2.0 enforcement & synthesis cloud egress guard**: `max_tlp` (`TLP:CLEAR` .. `TLP:RED`, fail-closed on unknown ceilings/markings) filters `recall()`, `recall_entity()`, `recall_actor()`, `get_context()`, `synthesize()`, `traverse_graph()`, `get_entity_relationships()`, `provenance_chain()`, and MCP tools. `synthesize()` annotates responses with high-water-mark `metadata["tlp"]` and raises `TLPEgressViolationError` before sending `TLP:AMBER+STRICT`/`TLP:RED` notes to cloud LLM providers (configurable via `ZETTELFORGE_CLOUD_MAX_TLP`; for strict zero-cloud-egress across ingestion, `remember(evolve=True)`, `remember_report()`, and background enrichment, configure a local LLM provider with no cloud fallback).
 - **Intent classification**: Five intents — `FACTUAL`, `TEMPORAL`, `RELATIONAL`, `CAUSAL`, `EXPLORATORY` — each maps to a different vector/graph/lexical/entity-index weight policy.
 - **Entity extraction & IOC refanging**: Recognizes 24 types — 18 regex CTI/IOC types (`cve`, `intrusion_set`, `actor`, `tool`, `campaign`, `attack_pattern`, `sigma_rule`, `yara_rule`, `ipv4`, `ipv6`, `cidr`, `asn`, `domain`, `url`, `md5`, `sha1`, `sha256`, `email`) plus 6 LLM NER conversational types (`person`, `location`, `organization`, `event`, `activity`, `temporal`). Non-mutating IOC refanging (`hxxp://`, `[.]`, `[@]`, `[:]`) runs before regex extraction, and non-routable IP/CIDR ranges are suppressed from becoming KG hubs.
-- **Alias resolution**: 106 bundled MITRE ATT&CK / MISP actor and tool alias mappings (`src/zettelforge/data/cti_aliases.json`) loaded automatically beneath `~/.amem/entity_aliases.json` overrides. Fires automatically on both store and recall.
+- **Alias resolution** uses local overrides, bundled mappings and, on the source branch, a pinned Enterprise ATT&CK name index. Existing notes require reprocessing for new entity mappings.
 - **Epistemic vs. lifecycle tiers**: `metadata.tier` classifies source authority (`A` authoritative, `B` operational, `C` support); `metadata.memory_tier` (RFC-008) classifies recency/reinforcement priority (`hot`, `warm`, `cold`, `frozen`).
 - **Detection rules as memory**: First-class Sigma and YARA ingestion with typed `DetectionMeta` on `MemoryNote.metadata.detection`, SigmaHQ schema validation, CCCS YARA tiers, and LLM rule explanation.
-- **Security & citation defenses**: CTI-calibrated AGE-127 deterministic prompt-injection guardrails across pipeline boundaries; SEC-011/MemSAD write-time anomaly gate (`governance.memory_defense`, default `audit`, also `block` / `quarantine`); optional Presidio PII detection (`governance.pii`); opt-in synthesis citation grounding via `validate_synthesis()` / `SynthesisValidator.verify_citations()` checking structured source lists and inline `[note_...]` citations.
+- **Evidence checks** include write-time anomaly detection, optional PII detection and prompt-injection guards. In v2.11.0 source, verified citations require a trusted retrieval set. Verify quotes at the supplied offsets and review the claim separately.
 - **MCP server**: Launch via `npx --yes zettelforge` or `python -m zettelforge.mcp` (`zettelforge-mcp`); exposes 7 stdio tools (`zettelforge_remember`, `zettelforge_recall`, `zettelforge_synthesize`, `zettelforge_entity`, `zettelforge_graph`, `zettelforge_stats`, `zettelforge_sync`).
 - **Governance controls**:
   - **GOV-003** — Python Standards: ruff lint, ruff format, mypy `disallow_untyped_defs` (build/CI gate)
