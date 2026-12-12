@@ -10,7 +10,16 @@ import tomllib
 from importlib.util import find_spec
 from pathlib import Path
 
-from .common import BASELINE, CANDIDATE, product_digest, write_result
+from .common import (
+    BASELINE,
+    BASELINES,
+    PREVIOUS,
+    PREVIOUS_COMMIT,
+    PREVIOUS_SHA256,
+    product_digest,
+    verify_identity,
+    write_result,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 TRACKS = (
@@ -59,7 +68,7 @@ def product_version():
     release = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"][
         "version"
     ]
-    if release not in {"2.10.0", CANDIDATE}:
+    if release not in BASELINES:
         raise ValueError("Unsupported product version")
     return release
 
@@ -72,7 +81,11 @@ def verify_checkout():
 
     if check("rev-parse", "v2.10.0^{commit}") != BASELINE:
         raise RuntimeError("Unexpected v2.10.0 tag")
-    ref = BASELINE if product_version() == "2.10.0" else "HEAD"
+    release = product_version()
+    # v2.11.0 was merged as source only. It has no release tag.
+    if release != "2.10.0" and check("rev-parse", PREVIOUS_COMMIT + "^{commit}") != PREVIOUS_COMMIT:
+        raise RuntimeError("Unexpected v2.11.0 source baseline")
+    ref = {"2.10.0": BASELINE, PREVIOUS: PREVIOUS_COMMIT}.get(release, "HEAD")
     check(
         "diff", "--exit-code", "--quiet", ref, "--", "src", "config.default.yaml", "pyproject.toml"
     )
@@ -132,9 +145,21 @@ def candidate_failures(name, row):
             yield name + "_readback"
 
 
+def failures(release, name, row):
+    if release != "2.10.0":
+        yield from candidate_failures(name, row)
+    if name == "invariants":
+        yield from row["failed_checks"]
+        for method, counts in row["matrix"].items():
+            if counts["misses"] or counts["disclosures"] or counts["unexpected"]:
+                yield method
+
+
 def inventory(directory, tracks):
     release = product_version()
     fingerprint = product_digest()
+    if release == PREVIOUS and fingerprint != PREVIOUS_SHA256:
+        raise ValueError("Unexpected v2.11.0 source digest")
     entries = {}
     failed = []
     for name in tracks:
@@ -142,28 +167,18 @@ def inventory(directory, tracks):
         result = json.loads(raw)
         status = result.get("status", "measured")
         if status == "measured":
-            meta = result.get("config", result.get("runtime", {}))
-            if meta.get("baseline") != BASELINE or meta.get("product") != release:
-                raise ValueError(f"Missing release identity for {name}")
-            if release == CANDIDATE and meta.get("source_sha256") != fingerprint:
-                raise ValueError(f"Different product source for {name}")
-            if release == CANDIDATE:
-                failed.extend(candidate_failures(name, result))
+            verify_identity(name, result, release, fingerprint)
+            failed.extend(failures(release, name, result))
         elif name == "pilot" and status == "partial":
             if not result.get("phases") or result.get("production_qualified") is not False:
                 raise ValueError("Invalid partial pilot")
         elif status != "unverified" or name not in {"pilot", "rationale"}:
             raise ValueError(f"Unexpected status for {name}")
-        if name == "invariants":
-            failed.extend(result["failed_checks"])
-            for method, row in result["matrix"].items():
-                if row["misses"] or row["disclosures"] or row["unexpected"]:
-                    failed.append(method)
         entries[name] = {"status": status, "sha256": hashlib.sha256(raw).hexdigest()}
     return {
         "release": release,
         "source_sha256": fingerprint,
-        "baseline": BASELINE,
+        "baseline": BASELINES[release],
         "results": entries,
         "failed_checks": sorted(set(failed)),
         "unverified": [k for k, v in entries.items() if v["status"] == "unverified"],
@@ -188,10 +203,9 @@ def main():
     args = parser.parse_args()
     data = args.data.resolve()
     output = args.output.resolve()
-    if product_version() == CANDIDATE and output.is_relative_to(
-        Path(__file__).parent.resolve() / "results"
-    ):
-        parser.error("Preserve the v2.10.0 baseline. Choose a new output directory.")
+    for protected in ("results", "results-2.11"):
+        if output.is_relative_to((Path(__file__).parent / protected).resolve()):
+            parser.error("Preserve the archived baselines. Choose a new output directory.")
     if data.is_relative_to(ROOT):
         parser.error("Keep the data directory outside the repository")
     if (

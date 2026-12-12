@@ -5,7 +5,7 @@ import statistics
 import time
 from pathlib import Path
 
-from .common import CANDIDATE, runtime, write_result
+from .common import runtime, write_result
 
 
 def trial(directory, batch):
@@ -56,7 +56,7 @@ def trial(directory, batch):
 
 def measure():
     with runtime() as (root, meta):
-        sizes = [1, 32] if meta["product"] == CANDIDATE else [1]
+        sizes = [1] if meta["product"] == "2.10.0" else [1, 32]
         samples = {str(size): [] for size in sizes}
         for run in range(4):
             for size in sizes if run % 2 == 0 else reversed(sizes):

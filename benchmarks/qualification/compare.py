@@ -3,22 +3,23 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
-from .common import BASELINE, CANDIDATE, write_result
+from .common import BASELINES, CANDIDATE, PREVIOUS, PREVIOUS_SHA256, verify_identity, write_result
 from .rationale import DATASET, OBJECTS
-from .run import TRACKS
+from .run import TRACKS, failures
 
 # Compare identical samples, including the slices used for diagnostic experiments.
 SAMPLES = {
-    "invariants": "markings_low_to_high",
-    "guide": "source scope run.queries run.k metrics.no_memory",
-    "azerg": "inputs split entity_annotations relation_annotations mapped_annotations metrics.explicit_negative_pairs.gold metrics.mapped_directed_triples.gold",
-    "annoctr": "inputs split sentences metrics.date_surfaces.gold_date_spans",
-    "smah": "inputs split annotated_spans",
+    "invariants": "markings_low_to_high forced_collision.input_sources",
+    "guide": "source scope run.queries run.calls run.k run.backend run.enrichment run.rerank metrics.no_memory",
+    "azerg": "inputs split relation_mapping ingestion.reports entity_annotations relation_annotations mapped_annotations metrics.explicit_negative_pairs.gold metrics.mapped_directed_triples.gold",
+    "annoctr": "inputs split sentences ingestion.reports metrics.date_surfaces.gold_date_spans",
+    "smah": "inputs split entity_mapping ingestion.reports annotated_spans",
     "ccrb": "sha256",
     "sql_probe": "sha256",
-    "trec": "inputs topics selected_rows candidate_rows judgments",
+    "trec": "inputs topics topics_with_full_32 selected_rows candidate_rows judgments",
     "cticonnect": "sha256 context_sets corpus_reports counts.qa_rows counts.requested_report_instances",
     "eurepoc": "sha256 counts.cutoffs counts.unique_claims counts.expected_claim_cutoff_pairs",
     "rationale": "source git_blob_ids sha256 counts.reports counts.test_chunks counts.technique_queries counts.mappings counts.span_present_in_original",
@@ -39,12 +40,18 @@ def field(row, path):
 def load(directory, version):
     index = json.loads((directory / "inventory.json").read_bytes())
     if (
-        index["release"] != version
-        or index["baseline"] != BASELINE
+        version not in BASELINES
+        or index["release"] != version
+        or index["baseline"] != BASELINES[version]
+        or index.get("production_qualified") is not False
         or index["omitted"]
         or set(index["results"]) != set(TRACKS)
     ):
         raise ValueError(f"Expected a complete {version} inventory")
+    if version == PREVIOUS and index.get("source_sha256") != PREVIOUS_SHA256:
+        raise ValueError("Unexpected v2.11.0 source digest")
+    if version != "2.10.0" and not re.fullmatch(r"[a-f0-9]{64}", index.get("source_sha256") or ""):
+        raise ValueError(f"Invalid source digest for {version}")
     out = {}
     for name, entry in index["results"].items():
         raw = (directory / f"{name}.json").read_bytes()
@@ -74,19 +81,47 @@ def load(directory, version):
             or set(row.get("sha256", {})) != set(OBJECTS)
         ):
             raise ValueError("Unpinned CTI-Rationale sample")
-        meta = row.get("runtime", row.get("config", {}))
-        if meta.get("baseline") != BASELINE or meta.get("product") != version:
-            raise ValueError(f"Invalid release for {name}")
-        if version == CANDIDATE and (
-            not index.get("source_sha256") or meta.get("source_sha256") != index["source_sha256"]
-        ):
-            raise ValueError(f"Mixed source revisions for {name}")
+        verify_identity(name, row, version, index.get("source_sha256"))
         out[name] = row
+    failed = {f for name, row in out.items() for f in failures(version, name, row)}
+    if index["failed_checks"] != sorted(failed):
+        raise ValueError(f"Inconsistent failed checks for {version}")
+    for status in ("unverified", "partial"):
+        names = sorted(k for k, v in index["results"].items() if v["status"] == status)
+        if sorted(index.get(status, [])) != names:
+            raise ValueError(f"Inconsistent {status} list for {version}")
     return index, out
 
 
 def comparable(name, before, after):
     paths = SAMPLES[name].split()
+    if name == "invariants":
+        if any(before[k].keys() != after[k].keys() for k in ("checks", "matrix")):
+            raise ValueError("Different sample for invariants")
+        for method in before["matrix"]:
+            paths.extend(f"matrix.{method}.{key}" for key in ("allowed", "denied"))
+    elif name.startswith("cyber"):
+        for form, variants in before["metrics"].items():
+            for variant, groups in variants.items():
+                paths.extend(f"metrics.{form}.{variant}.{s}.calls" for s in groups)
+    elif name == "trec":
+        for label, scores in before["metrics"].items():
+            paths.extend(
+                f"metrics.{label}.{key}" for key in ("head", "chars", "calls") if key in scores
+            )
+        if "excerpt_experiment" in before:
+            paths.extend(f"excerpt_experiment.metrics.{key}" for key in ("head", "chars", "calls"))
+    elif name == "cticonnect":
+        paths.extend(f"tasks.{task}.rows" for task in before["tasks"])
+    elif name == "annoctr":
+        for label in before["metrics"]["entity_links"]:
+            for key in ("isolated_mentions.all.gold", "report_lookup.gold_title_document_pairs"):
+                paths.append(f"metrics.entity_links.{label}.{key}")
+    elif name in {"azerg", "smah"}:
+        section = (
+            "entity_names_by_gold_type" if name == "azerg" else "standalone_sentence_extraction"
+        )
+        paths.extend(f"metrics.{section}.{label}.gold" for label in before["metrics"][section])
     if name in {"ccrb", "sql_probe"}:
         for track in ("attack", "cve", "advisories"):
             if name == "ccrb":
@@ -97,24 +132,41 @@ def comparable(name, before, after):
                     for key in ("documents", "released.calls", "rank.calls")
                 )
     for path in paths:
-        if field(before, path) != field(after, path):
+        try:
+            same = field(before, path) == field(after, path)
+        except KeyError as exc:
+            raise ValueError(f"Missing sample for {name}.{path}") from exc
+        if not same:
             raise ValueError(f"Different sample for {name}.{path}")
     left, right = (r.get("runtime", r.get("config")) for r in (before, after))
     for key in (
         "embedding",
+        "embedding_provider",
+        "embedding_threads",
         "reranker",
+        "rerank_threads",
         "rerank_k",
         "rerank_chars",
         "enrichment",
         "generative_llm",
+        "llm",
         "backend",
     ):
         if left.get(key) != right.get(key):
             raise ValueError(f"Different configuration for {name}.{key}")
 
 
-def metrics(name, row):
+def metrics(name, row, *, include_211=False):
     """Select numeric outcomes. The sign of a delta is independent of desirability."""
+    if include_211:
+        # These fields first appeared in 2.11. Preserve the older comparison exactly.
+        extra = {
+            "trec": "excerpt_experiment.metrics.ndcg10 excerpt_experiment.metrics.p95_ms",
+            "cticonnect": "counts.exact_quote_offsets counts.source_quotes counts.quotes_after_prefix",
+            "eurepoc": "counts.legacy_reopened_exact_cutoffs counts.sqlite_reopened_exact_cutoffs counts.legacy_reopened_unexpected counts.sqlite_reopened_unexpected",
+        }
+        for path in extra.get(name, "").split():
+            yield path, field(row, path)
     if name == "invariants":
         yield "failed_checks", len(row["failed_checks"])
         yield "sources_read_back", row["forced_collision"]["sources_read_back"]
@@ -175,8 +227,12 @@ def metrics(name, row):
 
 
 def compare(baseline, candidate):
-    previous, before = load(baseline, "2.10.0")
-    current, after = load(candidate, CANDIDATE)
+    release = json.loads((baseline / "inventory.json").read_bytes())["release"]
+    successor = {"2.10.0": PREVIOUS, PREVIOUS: CANDIDATE}.get(release)
+    if not successor:
+        raise ValueError(f"Unsupported baseline {release}")
+    previous, before = load(baseline, release)
+    current, after = load(candidate, successor)
     paired = before.keys() & after.keys()
     if not (SAMPLES.keys() - {"rationale"}) <= paired:
         raise ValueError("Expected the same public evidence on both versions")
@@ -184,7 +240,7 @@ def compare(baseline, candidate):
     for name in sorted(paired):
         row = before[name]
         comparable(name, row, after[name])
-        a, b = dict(metrics(name, row)), dict(metrics(name, after[name]))
+        a, b = (dict(metrics(name, r, include_211=release == PREVIOUS)) for r in (row, after[name]))
         if a.keys() != b.keys():
             raise ValueError(f"Different metric coverage for {name}")
         deltas[name] = {
@@ -203,6 +259,9 @@ def compare(baseline, candidate):
         "failed_checks": current["failed_checks"],
         "candidate_minus_baseline": deltas,
     }
+    if release == PREVIOUS:
+        result["baseline_commit"] = current["baseline"]
+        result["baseline_source_sha256"] = previous["source_sha256"]
     if "rationale" in before.keys() ^ after.keys():
         # Keep candidate status separate from availability of a paired measurement.
         result["unpaired"] = {

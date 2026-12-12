@@ -135,7 +135,9 @@ def test_different_rationale_sample_is_rejected(inventories, field, key, value):
 
 def test_identity_and_missing_inputs(tmp_path):
     row = json.loads((BASE / "invariants.json").read_bytes())
-    row["config"].update(product=common.CANDIDATE, source_sha256="wrong")
+    row["config"].update(
+        product=common.CANDIDATE, baseline=common.PREVIOUS_COMMIT, source_sha256="wrong"
+    )
     common.write_result(tmp_path / "invariants.json", row)
     with pytest.raises(ValueError, match="source"):
         run.inventory(tmp_path, ["invariants"])
@@ -189,7 +191,7 @@ def test_checked_in_public_comparison():
     assert result == json.loads((candidate / "deltas.json").read_bytes())
     assert result["unverified"] == ["pilot", "rationale"]
     assert not result["production_qualified"]
-    _, after = compare.load(candidate, common.CANDIDATE)
+    _, after = compare.load(candidate, "2.11.0")
     failures = {
         failure for name, row in after.items() for failure in run.candidate_failures(name, row)
     }
@@ -199,7 +201,7 @@ def test_checked_in_public_comparison():
     replay = json.loads((candidate / "control-2.10.json").read_bytes())
     for key in ("checks", "matrix", "failed_checks", "forced_collision"):
         assert replay[key] == before[key]
-    for label, version in (("2.10", "2.10.0"), ("2.11", common.CANDIDATE)):
+    for label, version in (("2.10", "2.10.0"), ("2.11", "2.11.0")):
         probe = json.loads((candidate / f"writes-{label}.json").read_bytes())
         assert probe["runtime"]["product"] == version
         assert probe["runtime"]["source_sha256"] == (
