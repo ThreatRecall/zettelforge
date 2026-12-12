@@ -1,6 +1,7 @@
 {
   "name": "zettelforge",
-  "version": "2.9.0",
+  "version": "2.10.0",
+  "mcpName": "io.github.rolandpg/zettelforge",
   "description": "Agentic memory for cyber threat intelligence. STIX graphs, actor aliasing, offline RAG, Sigma/YARA.",
   "keywords": [
     "mcp",

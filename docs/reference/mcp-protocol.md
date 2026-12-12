@@ -5,7 +5,7 @@ diataxis_type: "reference"
 audience: "Tool integrators, MCP client developers, LLM agent framework authors"
 tags: [mcp, protocol, json-rpc, schema, server, reference]
 last_updated: "2026-12-02"
-version: "2.9.0"
+version: "2.10.0"
 ---
 
 # MCP Protocol Reference
@@ -106,6 +106,7 @@ Store threat intelligence in memory. Extracts entities (actors, CVEs, tools, cam
 |---|---|---|---|---|
 | `content` | string | yes | — | Threat intelligence text to store |
 | `domain` | string | no | `"cti"` | Domain: `cti`, `incident`, `general` |
+| `tlp` | string | no | — | Source TLP marking. Unknown labels are treated as RED. |
 | `source` | string | no | `"mcp"` | Source reference string |
 | `evolve` | boolean | no | `true` | Enable memory evolution (LLM-based dedup) |
 
@@ -113,6 +114,7 @@ Store threat intelligence in memory. Extracts entities (actors, CVEs, tools, cam
 
 | Field | Type | Description |
 |---|---|---|
+| `tlp` | string or null | Stored marking when a note is returned |
 | `note_id` | string or null | ID of the created/updated note, or null on error |
 | `status` | string | `"created"`, `"updated"`, `"corrected"`, `"noop"` |
 | `entities` | string[] | Up to 10 extracted entity values |
@@ -222,7 +224,7 @@ Generate a synthesized answer from ZettelForge memories using RAG (Retrieval-Aug
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"synthesis\": {\n    \"answer\": \"Based on stored intelligence, APT28 and Lazarus Group are distinct North Korean and Russian state-sponsored threat actors respectively...\",\n    \"format\": \"relationship_map\"\n  },\n  \"sources_count\": 4,\n  \"tlp\": \"TLP:AMBER\"\n}"
+        "text": "{\n  \"synthesis\": {\n    \"answer\": \"Based on stored intelligence, the retrieved reports concern two different groups...\",\n    \"format\": \"relationship_map\"\n  },\n  \"sources_count\": 4,\n  \"tlp\": \"TLP:AMBER\"\n}"
       }
     ]
   }
@@ -242,8 +244,10 @@ Generate a synthesized answer from ZettelForge memories using RAG (Retrieval-Aug
 | Field | Type | Description |
 |---|---|---|
 | `synthesis` | object | The generated answer (shape varies by format) |
+| `sources` | object[] | Retrieved evidence including `note_id`, `source_ref`, `created_at` and `tlp` |
+| `citation_verification` | object | Contains `cited_ids`, `unknown_ids` and a status of `verified`, `invalid` or `uncited`. Verification checks ID membership only. Claims still require source review. |
 | `sources_count` | integer | Number of memory notes used as sources |
-| `tlp` | string | High-water-mark canonical TLP marking across all source notes |
+| `tlp` | string | Highest TLP marking across the query and all source notes |
 
 ---
 
@@ -357,6 +361,7 @@ Traverse the STIX 2.1 knowledge graph starting from a given entity. Shows relati
 | `type` | string | yes | — | Starting entity type |
 | `value` | string | yes | — | Starting entity value |
 | `max_depth` | integer | no | `2` | Maximum traversal depth |
+| `at_time` | string | no | — | ISO 8601 time for edge validity |
 | `max_tlp` | string | no | — | Optional maximum TLP sensitivity for traversed graph edges |
 
 **Response fields**:
@@ -367,6 +372,9 @@ Traverse the STIX 2.1 knowledge graph starting from a given entity. Shows relati
 | `paths[][].from` | string | Source entity value |
 | `paths[][].rel` | string | Relationship type |
 | `paths[][].to` | string | Target entity value |
+| `paths[][].note_id` | string | Source note ID when known |
+| `paths[][].edge_type` | string | Edge classification |
+| `paths[][].edge_properties` | object | Stored provenance, markings and temporal fields when supplied |
 | `count` | integer | Number of paths found |
 
 ---
@@ -399,7 +407,7 @@ Return memory system statistics including version, total note count, retrieval c
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"version\": \"2.9.0\",\n  \"total_notes\": 142,\n  \"retrievals\": 3891,\n  \"entity_index\": {\n    \"actor\": 12,\n    \"cve\": 34,\n    \"tool\": 28,\n    \"campaign\": 7,\n    \"person\": 3,\n    \"location\": 9\n  }\n}"
+        "text": "{\n  \"version\": \"2.10.0\",\n  \"total_notes\": 142,\n  \"retrievals\": 3891,\n  \"entity_index\": {\n    \"actor\": 12,\n    \"cve\": 34,\n    \"tool\": 28,\n    \"campaign\": 7,\n    \"person\": 3,\n    \"location\": 9\n  }\n}"
       }
     ]
   }

@@ -6,6 +6,7 @@ reachable within max_depth hops, and scores them by proximity.
 Score formula: 1 / (1 + hop_distance)
 """
 
+from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
@@ -111,10 +112,10 @@ class GraphRetriever:
 
         start_node_id = start_node["node_id"]
         visited: set[str] = set()
-        queue = [(start_node_id, 0, [f"{start_type}:{start_value}"])]
+        queue = deque([(start_node_id, 0, [f"{start_type}:{start_value}"])])
 
         while queue:
-            current_id, depth, path = queue.pop(0)
+            current_id, depth, path = queue.popleft()
 
             if current_id in visited:
                 continue

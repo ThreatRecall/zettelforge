@@ -6,6 +6,10 @@
 
 **Status**: Complete — Phases 1–3 Implemented
 
+**Follow-up for v2.10.0.** [Spec 003](../003-cti-memory-integrity/spec.md)
+extends FR-009 and FR-012 through FR-021 with end-to-end acceptance cases.
+Use both specifications when evaluating ingestion, recovery and agent output.
+
 **Input**: Multi-phase engineering & CTI reliability specification covering Priority 1 (core reliability & security bugfixes), Priority 2 (CTI security governance, alias coverage & IOC extraction), and Priority 3 (hybrid lexical retrieval, durable enrichment recovery & synthesis grounding), delivered as three independent, reviewable PRs (one per phase).
 
 ---

@@ -1,8 +1,8 @@
 """Tests for MemoryUpdater - Phase 2 of Mem0-style pipeline."""
 
-import pytest
 import tempfile
-from unittest.mock import patch, MagicMock
+from contextlib import contextmanager
+from unittest.mock import patch
 from datetime import datetime
 
 from zettelforge.memory_updater import MemoryUpdater, UpdateOperation
@@ -22,6 +22,17 @@ def _make_note(note_id: str, raw: str, importance: int = 5) -> MemoryNote:
         embedding=Embedding(vector=[0.1] * 768),
         metadata=Metadata(importance=importance),
     )
+
+
+@contextmanager
+def _temporary_manager():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
+        try:
+            yield mm
+        finally:
+            mm.flush()
+            mm.store.close()
 
 
 class TestUpdateOperation:
@@ -70,11 +81,7 @@ class TestMemoryUpdaterParsing:
 
 class TestMemoryUpdaterDecision:
     def test_add_when_no_similar_notes(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(
-                jsonl_path=f"{tmpdir}/notes.jsonl",
-                lance_path=f"{tmpdir}/vectordb",
-            )
+        with _temporary_manager() as mm:
             updater = MemoryUpdater(mm)
             op = updater.decide("APT28 shifted to edge devices", similar_notes=[])
             assert op == UpdateOperation.ADD
@@ -82,11 +89,7 @@ class TestMemoryUpdaterDecision:
     @patch("zettelforge.llm_client.generate")
     def test_update_when_similar_exists(self, mock_generate):
         mock_generate.return_value = '{"operation": "UPDATE", "reason": "refines existing"}'
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(
-                jsonl_path=f"{tmpdir}/notes.jsonl",
-                lance_path=f"{tmpdir}/vectordb",
-            )
+        with _temporary_manager() as mm:
             updater = MemoryUpdater(mm)
             existing = _make_note("old_001", "APT28 uses DROPBEAR malware")
             op = updater.decide("APT28 no longer uses DROPBEAR", similar_notes=[existing])
@@ -95,11 +98,7 @@ class TestMemoryUpdaterDecision:
     @patch("zettelforge.llm_client.generate")
     def test_delete_on_contradiction(self, mock_generate):
         mock_generate.return_value = '{"operation": "DELETE", "reason": "contradicts existing"}'
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(
-                jsonl_path=f"{tmpdir}/notes.jsonl",
-                lance_path=f"{tmpdir}/vectordb",
-            )
+        with _temporary_manager() as mm:
             updater = MemoryUpdater(mm)
             existing = _make_note("old_002", "Server ALPHA is compromised")
             op = updater.decide("Server ALPHA has been fully remediated", similar_notes=[existing])
@@ -108,11 +107,7 @@ class TestMemoryUpdaterDecision:
 
 class TestMemoryUpdaterApply:
     def test_apply_add_creates_note(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(
-                jsonl_path=f"{tmpdir}/notes.jsonl",
-                lance_path=f"{tmpdir}/vectordb",
-            )
+        with _temporary_manager() as mm:
             updater = MemoryUpdater(mm)
             note, status = updater.apply(
                 UpdateOperation.ADD,
@@ -127,11 +122,7 @@ class TestMemoryUpdaterApply:
             assert mm.store.count_notes() == 1
 
     def test_apply_update_supersedes_old(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(
-                jsonl_path=f"{tmpdir}/notes.jsonl",
-                lance_path=f"{tmpdir}/vectordb",
-            )
+        with _temporary_manager() as mm:
             old_note, _ = mm.remember("APT28 uses DROPBEAR", domain="cti")
             updater = MemoryUpdater(mm)
             new_note, status = updater.apply(
@@ -147,11 +138,7 @@ class TestMemoryUpdaterApply:
             assert refreshed_old.links.superseded_by == new_note.id
 
     def test_apply_delete_marks_superseded(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(
-                jsonl_path=f"{tmpdir}/notes.jsonl",
-                lance_path=f"{tmpdir}/vectordb",
-            )
+        with _temporary_manager() as mm:
             old_note, _ = mm.remember("Server ALPHA is compromised", domain="incident")
             updater = MemoryUpdater(mm)
             new_note, status = updater.apply(
@@ -166,11 +153,7 @@ class TestMemoryUpdaterApply:
             assert refreshed_old.links.superseded_by is not None
 
     def test_apply_noop_creates_nothing(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mm = MemoryManager(
-                jsonl_path=f"{tmpdir}/notes.jsonl",
-                lance_path=f"{tmpdir}/vectordb",
-            )
+        with _temporary_manager() as mm:
             updater = MemoryUpdater(mm)
             note, status = updater.apply(
                 UpdateOperation.NOOP,

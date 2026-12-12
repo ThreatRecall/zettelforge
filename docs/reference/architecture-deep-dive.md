@@ -377,4 +377,4 @@ zettelforge version   # Show version
 - [Architecture Overview](../explanation/architecture.md) — Design rationale
 - [Configuration Reference](../reference/configuration.md) — All config options
 - [MemoryManager API](../reference/memory-manager-api.md) — Python API details
-- [Benchmark Report](../../benchmarks/BENCHMARK_REPORT.md) — Performance data
+- [Benchmark Report](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/BENCHMARK_REPORT.md) — Performance data

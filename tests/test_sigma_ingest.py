@@ -284,7 +284,12 @@ def test_ingest_rules_dir_skips_symlinks(tmp_path: Path, mm: MemoryManager) -> N
     victim = tmp_path.parent / "victim.yml"
     victim.write_text((FIXTURES / "cloud_example.yml").read_text())
     link = tmp_path / "evil.yml"
-    link.symlink_to(victim)
+    try:
+        link.symlink_to(victim)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows account lacks permission to create a test symlink")
+        raise
 
     ingested, skipped = ingest_rules_dir(tmp_path, mm)
     assert ingested == 1  # only the real file

@@ -13,7 +13,7 @@ audience: Backend / AI engineers
 tags: [rfc, enrichment, dataflow, llm, outbox, lifecycle, evaluation]
 ---
 
-> **Revision note:** v1.1 integrates findings from two parallel critique passes. Critique audit trail and per-finding response in [`tasks/rfc-009-critique-2026-04-24.md`](../../tasks/rfc-009-critique-2026-04-24.md). Changes from v1.0 are flagged with `[v1.1]` markers in-section.
+> **Revision note:** v1.1 integrates findings from two parallel critique passes. Critique audit trail and per-finding response in `tasks/rfc-009-critique-2026-04-24.md` (internal audit). Changes from v1.0 are flagged with `[v1.1]` markers in-section.
 
 # RFC-009: Enrichment Pipeline Dataflow v2
 
@@ -29,7 +29,7 @@ ZettelForge v2.4.1 shipped with RFC-007 telemetry that immediately revealed a pr
 
 RFC-009 redesigns the enrichment pipeline end-to-end so this class of failure cannot silently persist: durable outbox, prioritized single queue, lifecycle state machine, LLM provider hardening with circuit breaker, and a three-tier evaluation loop with a release-blocking SLO gate.
 
-Full operational context: [`tasks/vigil-telemetry-audit-2026-04-24.md`](../../tasks/vigil-telemetry-audit-2026-04-24.md).
+Full operational context: `tasks/vigil-telemetry-audit-2026-04-24.md` (internal audit).
 
 ## Problem statement
 

@@ -94,6 +94,17 @@ class SynthesisValidator:
 
         return len(fabricated) == 0, fabricated
 
+    def citation_report(self, response: dict) -> dict:
+        """Distinguish absent citations from IDs verified against retrieved sources."""
+        synthesis = response.get("synthesis", {})
+        cited = self._extract_cited_ids(synthesis) if isinstance(synthesis, dict) else []
+        valid, unknown = self.verify_citations(response)
+        return {
+            "status": ("verified" if valid else "invalid") if cited else "uncited",
+            "cited_ids": cited,
+            "unknown_ids": unknown,
+        }
+
     def validate_response(
         self,
         response: dict,

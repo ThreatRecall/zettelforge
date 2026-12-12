@@ -31,7 +31,12 @@ from zettelforge.enrichment_ledger import EnrichmentJobRecord
 from zettelforge.entity_indexer import EntityIndexer
 from zettelforge.extensions import has_extension
 from zettelforge.fact_extractor import FactExtractor
-from zettelforge.governance_validator import GovernanceValidator, GovernanceViolationError
+from zettelforge.governance_validator import (
+    GovernanceValidator,
+    GovernanceViolationError,
+    assert_tlp_cloud_egress_allowed,
+    source_tlp,
+)
 from zettelforge.log import get_logger
 from zettelforge.memory_defense import MemoryAnomalyError, MemoryAnomalyGate
 from zettelforge.memory_store import MemoryStore, get_default_data_dir
@@ -156,6 +161,7 @@ class MemoryManager:
         self.constructor = NoteConstructor()
         self.retriever = VectorRetriever(
             memory_store=self._lance_store,
+            note_iterator=self.store.iterate_notes,
             note_lookup=lambda nid: self.store.get_note_by_id(nid),
         )
         self.governance = GovernanceValidator(
@@ -222,12 +228,14 @@ class MemoryManager:
         evolve: bool = False,
         sync: bool = False,
         metadata: Metadata | None = None,
+        *,
+        tlp: str | None = None,
     ) -> tuple[MemoryNote, str]:
         """
         Create a new memory note from content.
 
         Uses a dual-stream write path (MAGMA-inspired):
-        - Fast path: embedding, JSONL, LanceDB, entity index, supersession,
+        - Fast path: embedding, SQLite, LanceDB, entity index,
           heuristic KG edges. Returns in ~45ms (fastembed).
         - Slow path: LLM causal triple extraction deferred to background worker.
 
@@ -241,10 +249,14 @@ class MemoryManager:
             domain: Memory domain (cti, general, etc.).
             evolve: If True, run LLM fact extraction and update pipeline.
             sync: If True, run causal extraction inline (blocking).
+            tlp: Source marking. The highest header or metadata marking wins.
 
         Returns: (note, status) where status is one of:
             "created", "updated", "corrected", or "noop"
         """
+        marking = source_tlp(content, tlp, metadata.tlp if metadata else None)
+        if marking:
+            metadata = (metadata or Metadata()).model_copy(update={"tlp": marking})
         request_id = uuid.uuid4().hex
         start = time.perf_counter()
 
@@ -309,7 +321,7 @@ class MemoryManager:
 
         # Evolution path: LLM extracts facts and decides ADD/UPDATE/DELETE/NOOP
         if evolve:
-            if metadata is not None:
+            if metadata is not None and metadata.model_fields_set - {"tlp"}:
                 raise ValueError(
                     "remember(metadata=...) is not supported with evolve=True: "
                     "the extraction pipeline produces multiple fact notes and "
@@ -321,6 +333,7 @@ class MemoryManager:
                 source_type=source_type,
                 source_ref=source_ref,
                 domain=domain,
+                tlp=metadata.tlp if metadata else None,
             )
             duration_ms = (time.perf_counter() - start) * 1000
 
@@ -470,35 +483,37 @@ class MemoryManager:
             except Exception:
                 self._logger.warning("salience_compute_failed", note_id=note.id, exc_info=True)
 
-        _p = time.perf_counter()
-        self.store.write_note(note)
-        phase_timings_ms["write_note"] = (time.perf_counter() - _p) * 1000
-        self.stats["notes_created"] += 1
-
-        # Keep LanceDB in sync for vector retrieval
-        if self._lance_store.lancedb is not None:
-            _p = time.perf_counter()
-            try:
-                self._lance_store._index_in_lance(note)
-            except Exception:
-                self._logger.warning("lance_index_sync_failed", note_id=note.id, exc_info=True)
-            phase_timings_ms["lance_index"] = (time.perf_counter() - _p) * 1000
-
-        # Alias resolution and indexing (regex-only for speed; LLM NER runs on recall)
+        # Resolve aliases before acquiring SQLite's writer lock.
         _p = time.perf_counter()
         raw_entities = self.indexer.extractor.extract_all(note.content.raw, use_llm=False)
 
         resolved_entities = {}
         for etype, elist in raw_entities.items():
-            resolved_entities[etype] = [self.resolver.resolve(etype, e) for e in elist]
+            resolved_entities[etype] = list(
+                dict.fromkeys(self.resolver.resolve_for_index(etype, e) for e in elist)
+            )
 
+        phase_timings_ms["entity_resolution"] = (time.perf_counter() - _p) * 1000
+        with self.store.write_transaction():
+            _p = time.perf_counter()
+            self.store.write_note(note)
+            phase_timings_ms["write_note"] = (time.perf_counter() - _p) * 1000
+
+            _p = time.perf_counter()
+            for etype, elist in resolved_entities.items():
+                for evalue in elist:
+                    self.store.add_entity_mapping(etype, evalue, note.id)
+            phase_timings_ms["entity_index"] = (time.perf_counter() - _p) * 1000
+
+            _p = time.perf_counter()
+            self._update_knowledge_graph(note, resolved_entities)
+            phase_timings_ms["kg_update"] = (time.perf_counter() - _p) * 1000
+
+        self.stats["notes_created"] += 1
+        _p = time.perf_counter()
+        self._refresh_vector(note)
+        phase_timings_ms["lance_index"] = (time.perf_counter() - _p) * 1000
         self.indexer.add_note(note.id, resolved_entities)
-
-        # Write entity mappings to SQLite backend
-        for etype, elist in resolved_entities.items():
-            for evalue in elist:
-                self.store.add_entity_mapping(etype, evalue, note.id)
-        phase_timings_ms["entity_index"] = (time.perf_counter() - _p) * 1000
 
         # GAM consolidation: observe note for semantic shift detection
         _p = time.perf_counter()
@@ -518,16 +533,6 @@ class MemoryManager:
         except Exception as e:
             self._logger.warning("consolidation_observe_failed", error=str(e))
         phase_timings_ms["consolidation_observe"] = (time.perf_counter() - _p) * 1000
-
-        # Phase 3: Check supersession
-        _p = time.perf_counter()
-        self._check_supersession(note, resolved_entities)
-        phase_timings_ms["supersession"] = (time.perf_counter() - _p) * 1000
-
-        # Phase 6: Knowledge Graph Update (heuristic edges — fast path)
-        _p = time.perf_counter()
-        self._update_knowledge_graph(note, resolved_entities)
-        phase_timings_ms["kg_update"] = (time.perf_counter() - _p) * 1000
 
         # Phase 6b/6c/6d: dispatch background enrichment jobs (causal + NER + evolution).
         # The dispatch bucket measures job construction + put_nowait() + count_notes()
@@ -604,6 +609,8 @@ class MemoryManager:
         domain: str = "general",
         chunk_size: int = 800,
         sync: bool = False,
+        *,
+        tlp: str | None = None,
     ) -> list[MemoryNote]:
         """
         Split long content on sentence boundaries and store each chunk as its
@@ -623,13 +630,20 @@ class MemoryManager:
             chunk_size: Greedy sentence-packing target in characters. A single
                 sentence longer than chunk_size becomes its own chunk.
             sync: Passed through to remember().
+            tlp: Source marking inherited by every chunk.
 
         Returns: list of stored MemoryNote, in document order.
         """
+        tlp = source_tlp(content, tlp)
         text = content.strip()
         if len(text) <= chunk_size:
             note, _ = self.remember(
-                text, source_type=source_type, source_ref=source_ref, domain=domain, sync=sync
+                text,
+                source_type=source_type,
+                source_ref=source_ref,
+                domain=domain,
+                sync=sync,
+                tlp=tlp,
             )
             return [note]
 
@@ -655,6 +669,7 @@ class MemoryManager:
                 source_ref=f"{source_ref}#c{i}",
                 domain=domain,
                 sync=sync,
+                tlp=tlp,
             )
             notes.append(note)
         return notes
@@ -668,6 +683,8 @@ class MemoryManager:
         context: str = "",
         min_importance: int = 3,
         max_facts: int = 5,
+        *,
+        tlp: str | None = None,
     ) -> list[tuple[MemoryNote | None, str]]:
         """
         Mem0-style two-phase pipeline: extract salient facts, then decide ADD/UPDATE/DELETE/NOOP.
@@ -683,6 +700,7 @@ class MemoryManager:
             context: Optional rolling summary for disambiguation.
             min_importance: Facts below this threshold are skipped.
             max_facts: Maximum facts to extract per call.
+            tlp: Source marking inherited by every extracted fact.
 
         Returns:
             List of (MemoryNote or None, status) tuples.
@@ -692,9 +710,11 @@ class MemoryManager:
         if context:
             assert_no_prompt_injection(context, field="remember_with_extraction.context")
 
+        tlp = source_tlp(content, tlp, source_tlp(context))
+
         # Phase 1: Extraction
         extractor = FactExtractor(max_facts=max_facts)
-        facts = extractor.extract(content, context=context)
+        facts = extractor.extract(content, context=context, tlp=tlp)
 
         # Filter by importance
         facts = [f for f in facts if f.importance >= min_importance]
@@ -707,15 +727,16 @@ class MemoryManager:
         results = []
 
         for i, fact in enumerate(facts):
-            similar = updater.find_similar(fact.text, domain=domain)
-            operation = updater.decide(fact.text, similar)
+            similar = updater.find_similar(fact.text, domain=domain, tlp=tlp)
+            operation, target = updater.decide_with_target(fact.text, similar, tlp=tlp)
             note, status = updater.apply(
                 operation,
                 fact_text=fact.text,
                 importance=fact.importance,
                 source_ref=f"{source_ref}:extraction:{i}" if source_ref else f"extraction:{i}",
-                similar_notes=similar,
+                similar_notes=[target] if target else [],
                 domain=domain,
+                tlp=tlp,
             )
             results.append((note, status))
 
@@ -730,12 +751,14 @@ class MemoryManager:
         min_importance: int = 3,
         max_facts: int = 10,
         chunk_size: int = 3000,
+        *,
+        tlp: str | None = None,
     ) -> list[tuple[MemoryNote | None, str]]:
         """
         Ingest a news report or threat report.
 
         Chunks long content, runs two-phase extraction on each chunk,
-        and stores published_date as temporal metadata.
+        and provides published_date as context for extraction.
 
         Args:
             content: Full report text (can be >4000 chars, will be chunked).
@@ -745,10 +768,12 @@ class MemoryManager:
             min_importance: Filter threshold for extracted facts.
             max_facts: Max facts per chunk.
             chunk_size: Max chars per chunk before splitting.
+            tlp: Source marking combined with report headers before chunking.
 
         Returns:
             List of (MemoryNote or None, status) tuples across all chunks.
         """
+        tlp = source_tlp(content, tlp)
         source_ref = source_url or "report"
 
         # Chunk long content on sentence boundaries
@@ -781,6 +806,7 @@ class MemoryManager:
                 context=context,
                 min_importance=min_importance,
                 max_facts=max_facts,
+                tlp=tlp,
             )
             all_results.extend(results)
 
@@ -804,7 +830,13 @@ class MemoryManager:
             return []
         try:
             fetch_k = max(k * 5, 50) if max_tlp else max(k * 2, k + 5)
-            scored = search_lex(query, domain=domain, k=fetch_k)
+            scored = search_lex(
+                query,
+                domain=domain,
+                k=fetch_k,
+                exclude_superseded=exclude_superseded,
+                max_tlp=max_tlp,
+            )
         except Exception:
             self._logger.debug("lexical_fallback_failed", exc_info=True)
             return []
@@ -954,7 +986,9 @@ class MemoryManager:
         query_entities = self.indexer.extractor.extract_all(query)
         resolved = {}
         for etype, elist in query_entities.items():
-            resolved[etype] = [self.resolver.resolve(etype, e) for e in elist]
+            resolved[etype] = list(
+                dict.fromkeys(self.resolver.resolve_for_index(etype, e) for e in elist)
+            )
         # High-fanout entities (speaker names in every session) flood the
         # graph and entity-augmentation stages with undiscriminative notes.
         resolved = self._filter_low_signal_entities(resolved)
@@ -1051,7 +1085,13 @@ class MemoryManager:
         search_lex = getattr(self.store, "search_lexical", None)
         if callable(search_lex):
             try:
-                lexical_scored = search_lex(query, domain=domain, k=vector_k)
+                lexical_scored = search_lex(
+                    query,
+                    domain=domain,
+                    k=vector_k,
+                    exclude_superseded=exclude_superseded,
+                    max_tlp=max_tlp,
+                )
             except Exception:
                 self._logger.debug("lexical_search_failed", exc_info=True)
                 lexical_scored = []
@@ -1182,6 +1222,15 @@ class MemoryManager:
                             results.append(en)
                             result_ids.add(en.id)
 
+        # Apply policy before exposing any augmented candidates to the reranker.
+        results = [
+            note
+            for note in results
+            if (not domain or note.metadata.domain == domain)
+            and (not exclude_superseded or not note.links.superseded_by)
+            and tlp_allowed(note.metadata.tlp, max_tlp)
+        ]
+
         # ── Cross-encoder reranking (policy-bounded) ────────────────────────
         # The reranker is the dominant read-path cost. Only the head of the
         # blended ranking is reranked; the tail keeps its blended order.
@@ -1207,14 +1256,6 @@ class MemoryManager:
             except Exception:
                 self._logger.warning("reranking_failed_using_original_order", exc_info=True)
 
-        # Filter superseded notes
-        if exclude_superseded:
-            results = [n for n in results if not n.links.superseded_by]
-
-        # Filter by maximum TLP sensitivity (Spec 002 FR-012)
-        if max_tlp:
-            results = [n for n in results if tlp_allowed(n.metadata.tlp, max_tlp)]
-
         # Filter expired notes (persistence semantics)
         if not include_expired:
             pre_filter_count = len(results)
@@ -1226,57 +1267,28 @@ class MemoryManager:
         # Cap at k after entity augmentation and reranking
         results = results[:k]
 
-        # Track access + RFC-008 spacing reinforcement when interval is due
-        spacing_cfg = get_config().spacing
-        decay_cfg = get_config().decay
-        for note in results:
-            reinforced = False
-            if spacing_cfg.enabled:
-                from zettelforge.memory_spacing import (
-                    SpacingConfig as _SpacingCfg,
-                )
-                from zettelforge.memory_spacing import (
-                    reinforce as _reinforce,
-                )
-                from zettelforge.memory_spacing import (
-                    should_reinforce as _should_reinforce,
-                )
+        # Batch access writes. A result may have changed during ranking, so
+        # never persist its stale content, markings or supersession links.
+        if results:
+            if cfg.spacing.enabled:
+                from zettelforge.memory_spacing import should_reinforce
 
-                mod_spacing = _SpacingCfg(
-                    enabled=spacing_cfg.enabled,
-                    half_life_days=spacing_cfg.half_life_days,
-                    reinforcement_factor=spacing_cfg.reinforcement_factor,
-                    decay_rate=spacing_cfg.decay_rate,
-                    implicit_confirm_window_hours=spacing_cfg.implicit_confirm_window_hours,
-                    reinforcement_threshold=spacing_cfg.reinforcement_threshold,
-                    max_strength=spacing_cfg.max_strength,
-                )
-                if _should_reinforce(note, mod_spacing):
-                    _reinforce(note)
-                    reinforced = True
-                    if decay_cfg.enabled:
-                        from zettelforge.tiered_decay import (
-                            DecayConfig as _DecayCfg,
-                        )
-                        from zettelforge.tiered_decay import (
-                            compute_tier as _compute_tier,
-                        )
-
-                        mod_decay = _DecayCfg(
-                            enabled=decay_cfg.enabled,
-                            hot_threshold=decay_cfg.hot_threshold,
-                            hot_max_age_days=decay_cfg.hot_max_age_days,
-                            warm_threshold_days=decay_cfg.warm_threshold_days,
-                            frozen_threshold_days=decay_cfg.frozen_threshold_days,
-                            relevance_freeze_threshold=decay_cfg.relevance_freeze_threshold,
-                            tier_update_batch_size=decay_cfg.tier_update_batch_size,
-                        )
-                        note.metadata.memory_tier = _compute_tier(note, mod_decay).value
-            note.increment_access()
-            if reinforced:
-                self.store.rewrite_note(note)
-            else:
-                self.store.mark_access_dirty(note.id)
+            with self.store.write_transaction():
+                for note in results:
+                    if cfg.spacing.enabled and should_reinforce(note, mod_spacing):
+                        fresh = self.store.get_note_by_id(note.id)
+                        if fresh is not None and should_reinforce(fresh, mod_spacing):
+                            self._reinforce(fresh)
+                            fresh.increment_access()
+                            self.store.rewrite_note(fresh)
+                            note.metadata.reinforcement_counter = (
+                                fresh.metadata.reinforcement_counter
+                            )
+                            note.metadata.memory_tier = fresh.metadata.memory_tier
+                            note.increment_access()
+                            continue
+                    note.increment_access()
+                    self.store.mark_access_dirty(note.id)
 
         # ── RFC-007 US-002: telemetry correlation slot ──────────────
         self._telemetry_query_id = query_id
@@ -1406,6 +1418,21 @@ class MemoryManager:
                 candidates.append(form)
         return candidates
 
+    def _entity_lookup_keys(self, entity_type: str, value: str) -> list[tuple[str, str]]:
+        """Search canonical keys first, then legacy spellings and actor buckets."""
+        actor_types = ("actor", "threat_actor", "intrusion_set")
+        types = actor_types if entity_type in actor_types else (entity_type,)
+        canonical = self.resolver.resolve_for_index(entity_type, value)
+        values = self._entity_lookup_candidates(entity_type, canonical)
+        if canonical != value.lower():
+            values.extend(self._entity_lookup_candidates(entity_type, value))
+        if entity_type in actor_types:
+            numbered = re.fullmatch(r"(apt|unc|ta|fin|temp)(\d+)", canonical)
+            if numbered:
+                # Older extractors kept spaces and hyphens in numbered group IDs.
+                values.extend(sep.join(numbered.groups()) for sep in ("-", " "))
+        return [(bucket, name) for name in dict.fromkeys(values) for bucket in types]
+
     def recall_entity(
         self,
         entity_type: str,
@@ -1422,28 +1449,27 @@ class MemoryManager:
         from zettelforge.governance_validator import tlp_allowed
 
         self.stats["entity_index_hits"] += 1
-        lookup_values = self._entity_lookup_candidates(entity_type, entity_value)
+        lookup_keys = self._entity_lookup_keys(entity_type, entity_value)
 
         note_ids: list[str] = []
         seen_ids: set[str] = set()
-        for val in lookup_values:
-            for nid in self.store.get_note_ids_for_entity(entity_type, val):
+        for bucket, val in lookup_keys:
+            for nid in self.store.get_note_ids_for_entity(bucket, val):
                 if nid not in seen_ids:
                     note_ids.append(nid)
                     seen_ids.add(nid)
 
-        # Fall back to legacy JSON indexer only when scoped store has no hits;
-        # cap scan length so stale global index entries never flood get_note_by_id.
+        # Bound lookups of potentially stale IDs in the global legacy fallback.
         if not note_ids:
-            for val in lookup_values:
-                for nid in self.indexer.get_note_ids(entity_type, val):
+            for bucket, val in lookup_keys:
+                for nid in self.indexer.get_note_ids(bucket, val):
                     if nid not in seen_ids:
                         note_ids.append(nid)
                         seen_ids.add(nid)
+            note_ids = note_ids[: max(k * 4, 20) if max_tlp else k]
 
-        scan_limit = max(k * 4, 20) if max_tlp else k
         notes: list[MemoryNote] = []
-        for nid in note_ids[:scan_limit]:
+        for nid in note_ids:
             if len(notes) >= k:
                 break
             note = self.store.get_note_by_id(nid)
@@ -1467,24 +1493,7 @@ class MemoryManager:
         'intrusion_set' entity types using both the resolved canonical name
         and the lowercased raw name (including space/hyphen variants).
         """
-        canonical = self.resolver.resolve("actor", actor_name).lower()
-        raw_lower = actor_name.lower()
-        lookup_names = [canonical] if canonical == raw_lower else [canonical, raw_lower]
-
-        results: list[MemoryNote] = []
-        seen: set[str] = set()
-        for name in lookup_names:
-            for entity_type in ("actor", "threat_actor", "intrusion_set"):
-                if len(results) >= k:
-                    break
-                entity_results = self.recall_entity(
-                    entity_type, name, k - len(results), max_tlp=max_tlp
-                )
-                for note in entity_results:
-                    if note.id not in seen:
-                        results.append(note)
-                        seen.add(note.id)
-        return results
+        return self.recall_entity("actor", actor_name, k, max_tlp=max_tlp)
 
     def recall_technique(self, technique_id: str, k: int = 25) -> list[MemoryNote]:
         """Fast lookup by MITRE ATT&CK technique ID (e.g., T1059)."""
@@ -1661,124 +1670,43 @@ class MemoryManager:
         )
 
         # 2. Add Entity Nodes and MENTIONED_IN edges (suppress non-routable IP/CIDR hubs)
-        all_entities = []
         for etype, elist in resolved_entities.items():
             for evalue in elist:
                 if etype in ("ipv4", "ipv6", "cidr") and EntityExtractor.is_non_routable_ip(evalue):
                     continue
-                all_entities.append((etype, evalue))
                 self.store.add_kg_edge(
                     etype, evalue, "note", note.id, "MENTIONED_IN", properties=edge_props
                 )
 
-        # 3. Inferred Entity-to-Entity Relationships (Heuristic)
-
-        # --- CTI relationships ---
-        actors = []
-        for actor_type in ("actor", "threat_actor", "intrusion_set"):
-            actors.extend((actor_type, value) for value in resolved_entities.get(actor_type, []))
-        tools = resolved_entities.get("tool", [])
-        cves = resolved_entities.get("cve", [])
-        assets = resolved_entities.get("asset", [])
-        campaigns = resolved_entities.get("campaign", [])
-
-        for actor_type, actor_value in actors:
-            for t in tools:
-                self.store.add_kg_edge(
-                    actor_type, actor_value, "tool", t, "USES_TOOL", properties=edge_props
-                )
-            for c in cves:
-                self.store.add_kg_edge(
-                    actor_type, actor_value, "cve", c, "EXPLOITS_CVE", properties=edge_props
-                )
-            for asset in assets:
-                self.store.add_kg_edge(
-                    actor_type,
-                    actor_value,
-                    "asset",
-                    asset,
-                    "TARGETS_ASSET",
-                    properties=edge_props,
-                )
-            for camp in campaigns:
-                self.store.add_kg_edge(
-                    actor_type,
-                    actor_value,
-                    "campaign",
-                    camp,
-                    "CONDUCTS_CAMPAIGN",
-                    properties=edge_props,
-                )
-
-        for t in tools:
-            for asset in assets:
-                self.store.add_kg_edge(
-                    "tool", t, "asset", asset, "TARGETS_ASSET", properties=edge_props
-                )
-            for c in cves:
-                self.store.add_kg_edge("tool", t, "cve", c, "EXPLOITS_CVE", properties=edge_props)
-
-        attack_patterns = resolved_entities.get("attack_pattern", [])
-        for actor_type, actor_value in actors:
-            for ap in attack_patterns:
-                self.store.add_kg_edge(
-                    actor_type,
-                    actor_value,
-                    "attack_pattern",
-                    ap,
-                    "USES_TECHNIQUE",
-                    properties=edge_props,
-                )
-        malwares = resolved_entities.get("malware", [])
-        for m in malwares:
-            for ap in attack_patterns:
-                self.store.add_kg_edge(
-                    "malware", m, "attack_pattern", ap, "IMPLEMENTS", properties=edge_props
-                )
-
-        # --- Conversational relationships (RFC-001) ---
-        persons = resolved_entities.get("person", [])
-        locations = resolved_entities.get("location", [])
-        organizations = resolved_entities.get("organization", [])
-        events = resolved_entities.get("event", [])
-        activities = resolved_entities.get("activity", [])
-        temporals = resolved_entities.get("temporal", [])
-
-        for p in persons:
-            for org in organizations:
-                self.store.add_kg_edge(
-                    "person", p, "organization", org, "AFFILIATED_WITH", properties=edge_props
-                )
-            for ev in events:
-                self.store.add_kg_edge("person", p, "event", ev, "ATTENDED", properties=edge_props)
-            for loc in locations:
-                self.store.add_kg_edge(
-                    "person", p, "location", loc, "LOCATED_AT", properties=edge_props
-                )
-            for act in activities:
-                self.store.add_kg_edge(
-                    "person", p, "activity", act, "PARTICIPATES_IN", properties=edge_props
-                )
-
-        for ev in events:
-            for loc in locations:
-                self.store.add_kg_edge(
-                    "event", ev, "location", loc, "HELD_AT", properties=edge_props
-                )
-            for org in organizations:
-                self.store.add_kg_edge(
-                    "event", ev, "organization", org, "ORGANIZED_BY", properties=edge_props
-                )
-            for tmp in temporals:
-                self.store.add_kg_edge(
-                    "event", ev, "temporal", tmp, "OCCURRED_ON", properties=edge_props
-                )
-
-        for org in organizations:
-            for loc in locations:
-                self.store.add_kg_edge(
-                    "organization", org, "location", loc, "BASED_IN", properties=edge_props
-                )
+        # Co-mentions support discovery, never attribution. For multiple possible
+        # subjects the note itself records the evidence without a Cartesian join.
+        for subjects, targets in (
+            (
+                ("actor", "threat_actor", "intrusion_set"),
+                ("tool", "cve", "asset", "campaign", "attack_pattern"),
+            ),
+            (("tool",), ("asset", "cve")),
+            (("malware",), ("attack_pattern",)),
+            (("person",), ("organization", "event", "location", "activity")),
+            (("event",), ("location", "organization", "temporal")),
+            (("organization",), ("location",)),
+        ):
+            candidates = [
+                (kind, name) for kind in subjects for name in resolved_entities.get(kind, [])
+            ]
+            if len(candidates) != 1:
+                continue
+            source_type, source_value = candidates[0]
+            for target_type in targets:
+                for target in resolved_entities.get(target_type, []):
+                    self.store.add_kg_edge(
+                        source_type,
+                        source_value,
+                        target_type,
+                        target,
+                        "CO_MENTIONED_WITH",
+                        properties=edge_props,
+                    )
 
         # NOTE: LLM causal triple extraction moved to _run_enrichment() (slow path)
 
@@ -1924,9 +1852,12 @@ class MemoryManager:
             return
 
         try:
+            assert_tlp_cloud_egress_allowed([note])
             triples = self.constructor.extract_causal_triples(note.content.raw, note.id)
             if triples:
-                edges = self.constructor.store_causal_edges(triples, note.id, backend=self.store)
+                edges = self.constructor.store_causal_edges(
+                    triples, note.id, backend=self.store, tlp=note.metadata.tlp
+                )
                 self._logger.info(
                     "causal_triples_stored", note_id=note.id, triples=len(triples), edges=edges
                 )
@@ -1952,6 +1883,7 @@ class MemoryManager:
         try:
             from zettelforge.entity_indexer import EntityExtractor
 
+            assert_tlp_cloud_egress_allowed([note])
             extractor = EntityExtractor()
             llm_entities = extractor.extract_llm(note.content.raw)
 
@@ -2099,108 +2031,53 @@ class MemoryManager:
         self._enqueue_enrichment_job(job, queue_full_event="evolution_queue_full")
         return None
 
-    def mark_note_superseded(self, note_id: str, superseded_by_id: str) -> bool:
-        old_note = self.store.get_note_by_id(note_id)
-        new_note = self.store.get_note_by_id(superseded_by_id)
-        if not old_note or not new_note:
-            return False
-
-        old_note.links.superseded_by = superseded_by_id
-        if note_id not in new_note.links.supersedes:
-            new_note.links.supersedes.append(note_id)
-
-        self.store.rewrite_note(old_note)
-        self.store.rewrite_note(new_note)
-
-        # Remove superseded note from entity index so recall_entity() won't return it
-        self.indexer.remove_note(note_id)
-        self.store.remove_entity_mappings_for_note(note_id)
-
-        # Add temporal edge to knowledge graph (Task 2)
-        self.store.add_temporal_edge(
-            from_type="note",
-            from_value=superseded_by_id,
-            to_type="note",
-            to_value=note_id,
-            relationship="SUPERSEDES",
-            timestamp=datetime.now().isoformat(),
-            properties={"supersedes": note_id},
-        )
-
-        return True
-
-    def _check_supersession(
-        self, new_note: MemoryNote, resolved_entities: dict[str, list[str]]
-    ) -> MemoryNote | None:
-        from datetime import datetime
-
-        _entity_keys = [
-            "cve",
-            "actor",
-            "tool",
-            "campaign",
-            "asset",
-            "person",
-            "location",
-            "organization",
-            "event",
-            "activity",
-            "temporal",
-        ]
-
-        # Build the new note's normalised entity sets once.
-        new_entities: dict[str, set] = {
-            k: set(e.lower() for e in resolved_entities.get(k, [])) for k in _entity_keys
-        }
-
-        # Use the entity index to collect only candidate note IDs that share at
-        # least one entity value with the new note — O(E) instead of O(N).
-        # Also pre-compute per-candidate overlap counts while traversing the index
-        # so we never need to re-extract entities from raw content.
-        candidate_overlap: dict[str, int] = {}
-        for key in _entity_keys:
-            for evalue in new_entities[key]:
-                nids = self.store.get_note_ids_for_entity(key, evalue)
-                if not nids:
-                    nids = self.indexer.get_note_ids(key, evalue)
-                for nid in nids:
-                    if nid == new_note.id:
-                        continue
-                    candidate_overlap[nid] = candidate_overlap.get(nid, 0) + 1
-
-        if not candidate_overlap:
-            return None
-
-        best_match = None
-        best_score = 0.0
-
-        for nid, overlap in candidate_overlap.items():
-            candidate = self.store.get_note_by_id(nid)
-            if candidate is None:
-                continue
-            if candidate.links.superseded_by:
-                continue
-
-            score = float(overlap)
+    def _refresh_vector(self, note: MemoryNote) -> None:
+        """Refresh the derived vector after evolution or rollback."""
+        if self._lance_store.lancedb is not None:
             try:
-                new_ts = datetime.fromisoformat(new_note.created_at)
-                cand_ts = datetime.fromisoformat(candidate.created_at)
-                age_diff_hours = (new_ts - cand_ts).total_seconds() / 3600
-                if age_diff_hours > 0:
-                    score += min(age_diff_hours / 24, 1.0)
+                self._lance_store._index_in_lance(note)
             except Exception:
-                self._logger.debug("supersession_timestamp_parse_failed", exc_info=True)
+                self._logger.warning("vector_refresh_failed", note_id=note.id, exc_info=True)
 
-            if score > best_score:
-                best_score = score
-                best_match = candidate
+    def mark_note_superseded(self, note_id: str, superseded_by_id: str) -> bool:
+        """Record a specific replacement, preserving independently observed facts."""
+        from zettelforge.governance_validator import tlp_allowed
 
-        # Lowered threshold slightly for benchmark tracking context
-        if best_match and best_score >= 1.0:
-            self.mark_note_superseded(best_match.id, new_note.id)
-            return best_match
+        if note_id == superseded_by_id:
+            return False
+        with self.store.write_transaction():
+            old_note = self.store.get_note_by_id(note_id)
+            new_note = self.store.get_note_by_id(superseded_by_id)
+            if not old_note or not new_note or old_note.metadata.domain != new_note.metadata.domain:
+                return False
+            if old_note.links.superseded_by:
+                return old_note.links.superseded_by == superseded_by_id
+            if new_note.links.superseded_by or not tlp_allowed(
+                old_note.metadata.tlp, new_note.metadata.tlp or "TLP:CLEAR"
+            ):
+                return False
 
-        return None
+            old_note.links.superseded_by = superseded_by_id
+            if note_id not in new_note.links.supersedes:
+                new_note.links.supersedes.append(note_id)
+            self.store.rewrite_note(old_note)
+            self.store.rewrite_note(new_note)
+            self.store.remove_entity_mappings_for_note(note_id)
+            self.store.add_temporal_edge(
+                from_type="note",
+                from_value=superseded_by_id,
+                to_type="note",
+                to_value=note_id,
+                relationship="SUPERSEDES",
+                timestamp=datetime.now().isoformat(),
+                properties={
+                    "supersedes": note_id,
+                    "note_id": superseded_by_id,
+                    "tlp": new_note.metadata.tlp,
+                },
+            )
+        self.indexer.remove_note(note_id)
+        return True
 
     def snapshot(self) -> str:
         """Export memory snapshot"""
@@ -2228,9 +2105,8 @@ class MemoryManager:
         """Ingest a STIX relationship into the knowledge graph.
 
         Intended for use by sync clients (e.g. OpenCTI) to write relationships
-        directly into the graph without creating memory notes.  The edge is
-        deduplicated by (from_type, from_value, to_type, to_value, relationship)
-        — add_edge() is idempotent for existing triples.
+        directly into the graph without creating memory notes. SQLite retains
+        distinct source note IDs for otherwise identical assertions.
 
         Args:
             from_type: Entity type of the source node (e.g. "actor", "malware").
@@ -2240,19 +2116,36 @@ class MemoryManager:
             relationship: Relationship label (e.g. "USES_TOOL", "TARGETS_ASSET").
             properties: Optional dict of edge properties (confidence, timestamps, …).
         """
+        properties = {"edge_type": "asserted", **(properties or {})}
+        from_value = self.resolver.resolve_for_index(from_type, from_value)
+        to_value = self.resolver.resolve_for_index(to_type, to_value)
         self.store.add_kg_edge(
             from_type,
             from_value,
             to_type,
             to_value,
             relationship,
-            properties=properties or {},
+            properties=properties,
         )
         # Also write to legacy JSONL KG for backward compatibility
         from zettelforge.knowledge_graph import get_knowledge_graph
 
         kg = get_knowledge_graph()
-        kg.add_edge(from_type, from_value, to_type, to_value, relationship, properties or {})
+        kg.add_edge(from_type, from_value, to_type, to_value, relationship, properties)
+
+    @staticmethod
+    def _graph_filters(
+        include_expired: bool, max_tlp: str | None, at_time: datetime | str | None
+    ) -> dict[str, Any]:
+        """Omit unused options for legacy backends without dropping requested constraints."""
+        filters: dict[str, Any] = {}
+        if include_expired:
+            filters["include_expired"] = True
+        if max_tlp is not None:
+            filters["max_tlp"] = max_tlp
+        if at_time is not None:
+            filters["at_time"] = at_time
+        return filters
 
     def provenance_chain(
         self,
@@ -2263,6 +2156,7 @@ class MemoryManager:
         *,
         include_expired: bool = False,
         max_tlp: str | None = None,
+        at_time: datetime | str | None = None,
     ) -> list[dict]:
         """Trace causal provenance chain from an entity.
 
@@ -2273,40 +2167,29 @@ class MemoryManager:
         Returns list of steps:
             [{from_entity, relationship, to_entity, edge_type, note_id}]
         """
-        canonical = self.resolver.resolve(entity_type, entity_value)
-
         if direction not in ("forward", "backward"):
             raise ValueError(f"direction must be 'forward' or 'backward', got '{direction}'")
 
-        if direction == "backward":
-            try:
-                causal_edges = self.store.get_incoming_causal(
-                    entity_type,
-                    canonical,
-                    max_depth=max_depth,
-                    include_expired=include_expired,
-                    max_tlp=max_tlp,
-                )
-            except TypeError:
-                causal_edges = self.store.get_incoming_causal(
-                    entity_type, canonical, max_depth=max_depth
-                )
-        else:
-            try:
-                causal_edges = self.store.get_causal_edges(
-                    entity_type,
-                    canonical,
-                    max_depth=max_depth,
-                    include_expired=include_expired,
-                    max_tlp=max_tlp,
-                )
-            except TypeError:
-                causal_edges = self.store.get_causal_edges(
-                    entity_type, canonical, max_depth=max_depth
-                )
+        fetch = (
+            self.store.get_incoming_causal
+            if direction == "backward"
+            else self.store.get_causal_edges
+        )
+        filters = self._graph_filters(include_expired, max_tlp, at_time)
+        causal_edges = (
+            edge
+            for bucket, name in self._entity_lookup_keys(entity_type, entity_value)
+            for edge in fetch(bucket, name, max_depth=max_depth, **filters)
+        )
 
         chain = []
+        seen: set[str] = set()
         for edge in causal_edges:
+            edge_id = edge.get("edge_id")
+            if edge_id:
+                if edge_id in seen:
+                    continue
+                seen.add(edge_id)
             from_node = self.store.get_kg_node_by_id(edge.get("from_node_id", "")) or {}
             to_node = self.store.get_kg_node_by_id(edge.get("to_node_id", "")) or {}
             chain.append(
@@ -2317,7 +2200,8 @@ class MemoryManager:
                     "relationship": edge.get("relationship"),
                     "to_entity": (f"{to_node.get('entity_type')}:{to_node.get('entity_value')}"),
                     "edge_type": edge.get("edge_type", "unknown"),
-                    "note_id": edge.get("properties", {}).get("note_id", ""),
+                    "note_id": edge.get("note_id") or edge.get("properties", {}).get("note_id", ""),
+                    "edge_properties": edge.get("properties", {}),
                 }
             )
         return chain
@@ -2329,20 +2213,15 @@ class MemoryManager:
         *,
         include_expired: bool = False,
         max_tlp: str | None = None,
+        at_time: datetime | str | None = None,
     ) -> list[dict]:
         """Get direct relationships for an entity from the knowledge graph."""
-        # Resolve alias if necessary
-        canonical = self.resolver.resolve(entity_type, entity_value)
-
-        try:
-            return self.store.get_kg_neighbors(
-                entity_type,
-                canonical,
-                include_expired=include_expired,
-                max_tlp=max_tlp,
-            )
-        except TypeError:
-            return self.store.get_kg_neighbors(entity_type, canonical)
+        filters = self._graph_filters(include_expired, max_tlp, at_time)
+        return [
+            edge
+            for bucket, name in self._entity_lookup_keys(entity_type, entity_value)
+            for edge in self.store.get_kg_neighbors(bucket, name, **filters)
+        ]
 
     def traverse_graph(
         self,
@@ -2352,7 +2231,8 @@ class MemoryManager:
         *,
         include_expired: bool = False,
         max_tlp: str | None = None,
-    ) -> list[dict]:
+        at_time: datetime | str | None = None,
+    ) -> list[list[dict]]:
         """Traverse relationships from a starting entity.
 
         Depth is capped at 2 without the enterprise extension.
@@ -2365,18 +2245,12 @@ class MemoryManager:
                 max_depth=2,
                 reason="Install zettelforge-enterprise for deeper TypeDB traversal",
             )
-        canonical = self.resolver.resolve(start_type, start_value)
-
-        try:
-            return self.store.traverse_kg(
-                start_type,
-                canonical,
-                max_depth,
-                include_expired=include_expired,
-                max_tlp=max_tlp,
-            )
-        except TypeError:
-            return self.store.traverse_kg(start_type, canonical, max_depth)
+        filters = self._graph_filters(include_expired, max_tlp, at_time)
+        return [
+            path
+            for bucket, name in self._entity_lookup_keys(start_type, start_value)
+            for path in self.store.traverse_kg(bucket, name, max_depth, **filters)
+        ]
 
     # === Phase 7: Synthesis Layer ===
 
@@ -2490,9 +2364,16 @@ class MemoryManager:
         recomputes ``memory_tier`` when decay is enabled, and persists the
         updated note to storage.
         """
-        note = self.store.get_note_by_id(note_id)
-        if note is None:
-            return None
+        with self.store.write_transaction():
+            note = self.store.get_note_by_id(note_id)
+            if note is None:
+                return None
+            self._reinforce(note)
+            self.store.rewrite_note(note)
+            return note
+
+    @staticmethod
+    def _reinforce(note: MemoryNote) -> None:
         from zettelforge.memory_spacing import reinforce as _reinforce
 
         _reinforce(note)
@@ -2511,8 +2392,6 @@ class MemoryManager:
                 tier_update_batch_size=decay_cfg.tier_update_batch_size,
             )
             note.metadata.memory_tier = _compute_tier(note, mod_decay).value
-        self.store.rewrite_note(note)
-        return note
 
     def refresh_memory_tiers(self) -> dict[str, int]:
         """Recompute and persist RFC-008 memory tiers across stored notes.
@@ -2545,7 +2424,7 @@ class MemoryManager:
             new_tier = _compute_tier(note, mod_decay).value
             if new_tier != old_tier:
                 note.metadata.memory_tier = new_tier
-                self.store.rewrite_note(note)
+                self.store.update_memory_tier(note.id, new_tier)
         return _tier_distribution(notes)
 
 

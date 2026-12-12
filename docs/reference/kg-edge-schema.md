@@ -11,8 +11,8 @@ tags:
   - temporal
   - causal
   - tlp
-last_updated: "2026-12-02"
-version: "2.9.0"
+last_updated: "2026-12-11"
+version: "2.10.0"
 ---
 
 # Knowledge Graph Edge Schema Reference
@@ -97,7 +97,8 @@ Each edge is a directed relationship between two nodes with a semantic type.
     "from_node_id": str,          # Source node ID
     "to_node_id": str,            # Target node ID
     "relationship": str,          # Semantic relationship type
-    "edge_type": str,             # "heuristic" | "causal" | "detection"
+    "edge_type": str,             # "heuristic" | "asserted" | "causal" | "detection"
+    "note_id": str,               # SQLite source ID, when supplied
     "properties": dict,           # Edge-specific metadata (valid_from, valid_until, revoked, tlp, note_id, ...)
     "created_at": str,            # ISO 8601
     "updated_at": str,            # ISO 8601
@@ -123,6 +124,7 @@ The `edge_type` field classifies how the edge was created:
 | Edge Type | Description | Source |
 |:----------|:------------|:-------|
 | `heuristic` | Default — simple co-occurrence or heuristic extraction | Entity co-occurrence, basic extraction |
+| `asserted` | Relationship supplied explicitly by the caller | `MemoryManager.ingest_relationship()` unless a more specific type is passed |
 | `causal` | LLM-generated causal triple (MAGMA-style) | Causal triple extraction in enrichment pipeline |
 | `detection` | Detection rule relationship | Sigma/YARA ingest |
 
@@ -130,12 +132,23 @@ The `edge_type` field classifies how the edge was created:
 
 ## Relationship Types
 
-### CTI Entity Relationships (auto-extracted)
+### CTI Entity Relationships
 
-Created during `remember()` with `domain="cti"`:
+From v2.10.0, ordinary `remember()` writes `MENTIONED_IN` edges and
+`CO_MENTIONED_WITH` discovery links. A shared report can discuss or reject a
+possible connection. Analysts should inspect the source before attributing
+activity. When multiple subjects occur in the same category, the graph retains
+their individual links to the source and skips ambiguous pairwise links.
+
+Use `ingest_relationship()` for explicit claims such as `USES_TOOL`. Pre-2.10
+stores may contain heuristic edges with these older, stronger labels. Check
+`edge_type` and source provenance before treating them as assertions. Existing
+stores keep their prior edges. Newly recognized alias-only mentions require
+reprocessing the original source to populate previously missing graph links.
 
 | Relationship | From | To | Description |
 |:-------------|:-----|:---|:------------|
+| `CO_MENTIONED_WITH` | Entity | Entity | Both entities appear in a single source |
 | `USES_TOOL` | Actor | Tool | Threat actor uses a specific tool |
 | `EXPLOITS_CVE` | Actor, Tool | CVE | Entity exploits a vulnerability |
 | `TARGETS_ASSET` | Actor, Tool | Asset | Entity targets a specific asset or sector |
@@ -397,6 +410,26 @@ graph methods (`ingest_relationship()`, `traverse_graph()`,
 `get_entity_relationships()`, `provenance_chain()`) when writing/reading graph
 data that must stay in sync with SQLite-backed `MemoryManager` recall.
 Enterprise edition tries TypeDB first and falls back to JSONL on failure.
+
+### Alias and time-aware reads in MemoryManager
+
+The local extractor recognizes bundled actor and tool aliases in standalone
+text. Actor reads search the `actor`, `threat_actor` and `intrusion_set` buckets
+and handle spaced or hyphenated names. For example, a note containing only
+“Fancy Bear” is reachable through `recall_actor("APT28")`.
+
+SQLite-backed `traverse_graph()`, `get_entity_relationships()` and
+`provenance_chain()` accept `at_time` for evaluating supplied edge validity
+windows. Results include `note_id`, `edge_type` and `edge_properties`.
+An empty source ID means the caller supplied no supporting note. The graph
+uses explicit validity windows when supplied.
+
+```python
+paths = mm.traverse_graph("actor", "Fancy Bear", at_time="2026-09-15T00:00:00Z")
+for path in paths:
+    for step in path:
+        print(step["relationship"], step["edge_type"], step["note_id"])
+```
 
 ---
 

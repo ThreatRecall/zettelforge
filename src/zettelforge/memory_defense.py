@@ -8,7 +8,6 @@ site has a clean calibration corpus.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import math
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from filelock import FileLock
 
 from zettelforge.config import MemoryDefenseConfig, get_config
 from zettelforge.log import get_logger
@@ -265,10 +265,8 @@ class MemoryAnomalyGate:
         if cfg.quarantine_raw_content:
             record["raw_content"] = _note_text(note)
 
-        with open(path, "a", encoding="utf-8") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        with FileLock(f"{path}.lock"), open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(record, default=str) + "\n")
-            fcntl.flock(f, fcntl.LOCK_UN)
 
     def _log_decision(
         self,

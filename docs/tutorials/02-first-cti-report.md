@@ -5,7 +5,7 @@ diataxis_type: "tutorial"
 audience: "L1/L2 SOC Analyst"
 tags: [tutorial, stix, cti, ingestion]
 last_updated: "2026-12-02"
-version: "2.9.0"
+version: "2.10.0"
 ---
 
 # Ingest Your First CTI Report

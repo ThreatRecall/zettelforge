@@ -50,7 +50,7 @@ class TestNoPrintInProduction:
 
     def _find_print_calls(self, filepath: Path) -> list[int]:
         """Return line numbers of print() calls not inside if __name__ blocks."""
-        source = filepath.read_text()
+        source = filepath.read_text(encoding="utf-8")
         try:
             tree = ast.parse(source)
         except SyntaxError:
@@ -220,7 +220,8 @@ class TestEmbeddingPreload:
         monkeypatch.setattr(mm_mod, "preload_embedding_model", lambda: calls.append(1))
 
         with tempfile.TemporaryDirectory() as tmp:
-            mm_mod.MemoryManager(jsonl_path=f"{tmp}/n.jsonl", lance_path=f"{tmp}/v")
+            mm = mm_mod.MemoryManager(jsonl_path=f"{tmp}/n.jsonl", lance_path=f"{tmp}/v")
+            mm.store.close()
 
         assert len(calls) == 1, (
             "MemoryManager.__init__ must invoke preload_embedding_model() exactly once"
@@ -239,6 +240,8 @@ class TestPhaseTimingsInstrumentation:
             mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
             with structlog.testing.capture_logs() as logs:
                 mm.remember("APT28 deploys Cobalt Strike beacons", domain="cti")
+            mm.flush()
+            mm.store.close()
 
         remember_events = [
             e
@@ -260,7 +263,7 @@ class TestPhaseTimingsInstrumentation:
             "write_note",
             "entity_index",
             "consolidation_observe",
-            "supersession",
+            "entity_resolution",
             "kg_update",
             "enrichment_dispatch",
         }
@@ -282,6 +285,8 @@ class TestPhaseTimingsInstrumentation:
             mm = MemoryManager(jsonl_path=f"{tmpdir}/notes.jsonl", lance_path=f"{tmpdir}/vectordb")
             with structlog.testing.capture_logs() as logs:
                 mm.remember("APT29 phishing campaign observed", domain="cti", sync=True)
+            mm.flush()
+            mm.store.close()
 
         remember_events = [
             e

@@ -5,15 +5,17 @@ A-MEM Agentic Memory Architecture V1.0
 Retrieves relevant notes based on embedding similarity with domain filtering.
 """
 
+from collections.abc import Callable, Iterator
+
 import numpy as np
 
 from zettelforge.alias_resolver import AliasResolver
 from zettelforge.entity_indexer import EntityExtractor
 from zettelforge.log import get_logger
-from zettelforge.memory_store import MemoryStore
+from zettelforge.memory_store import MemoryStore, lance_table_names
 from zettelforge.note_schema import MemoryNote
 from zettelforge.prompt_injection_guard import inspect_prompt_injection
-from zettelforge.vector_memory import get_embedding
+from zettelforge.vector_memory import get_embedding, is_valid_embedding
 
 _logger = get_logger("zettelforge.retriever")
 
@@ -41,6 +43,7 @@ class VectorRetriever:
         regenerate_invalid_embeddings: bool = True,  # NEW: Regenerate if missing/invalid
         memory_store: MemoryStore | None = None,
         note_lookup=None,  # Callable(note_id) -> MemoryNote, for cross-backend lookup
+        note_iterator: Callable[[], Iterator[MemoryNote]] | None = None,
     ):
         self.similarity_threshold = similarity_threshold
         self.entity_boost = entity_boost
@@ -48,30 +51,19 @@ class VectorRetriever:
         self.regenerate_invalid_embeddings = regenerate_invalid_embeddings
         self.store = memory_store or MemoryStore()
         self._note_lookup = note_lookup
+        self._note_iterator = note_iterator or self.store.iterate_notes
         self.extractor = EntityExtractor()
         self.resolver = AliasResolver()
 
     def _get_note(self, note_id: str) -> MemoryNote | None:
         """Look up a note, preferring the cross-backend lookup if available."""
         if self._note_lookup:
-            result = self._note_lookup(note_id)
-            if result is not None:
-                return result
+            return self._note_lookup(note_id)
         return self.store.get_note_by_id(note_id)
 
     def _is_valid_embedding(self, vector: list[float] | None) -> bool:
         """Check if embedding vector is valid (non-None, correct dims, non-zero)."""
-        if vector is None:
-            return False
-        if len(vector) != 768:
-            return False
-        # Check if all zeros or all identical (deterministic mock)
-        if all(v == 0.0 for v in vector):
-            return False
-        # Check variance — real embeddings have variance.
-        # Suspiciously low variance ⇒ likely zero/mock vector.
-        var = np.var(vector)
-        return var >= 0.001
+        return is_valid_embedding(vector)
 
     def _ensure_note_embedding(self, note: MemoryNote) -> list[float] | None:
         """Ensure note has valid embedding, regenerating if necessary."""
@@ -79,25 +71,24 @@ class VectorRetriever:
             return note.embedding.vector
 
         if not self.regenerate_invalid_embeddings:
-            return note.embedding.vector  # Return as-is even if invalid
+            return None
 
         # Regenerate embedding from content
         try:
+            from zettelforge.governance_validator import assert_embedding_egress_allowed, source_tlp
+
+            assert_embedding_egress_allowed(source_tlp(note.content.raw, note.metadata.tlp))
             new_vector = get_embedding(note.content.raw[:1000])
             if self._is_valid_embedding(new_vector):
-                note.embedding.vector = new_vector
                 return new_vector
         except Exception as e:
             _logger.warning("embedding_regeneration_failed", note_id=note.id, error=str(e))
 
-        return note.embedding.vector
+        return None
 
-    def _get_candidates(self, domain: str | None = None) -> list[MemoryNote]:
+    def _get_candidates(self, domain: str | None = None) -> Iterator[MemoryNote]:
         """Get candidate notes, optionally filtered by domain."""
-        all_notes = list(self.store.iterate_notes())
-        if domain:
-            return [n for n in all_notes if n.metadata.domain == domain]
-        return all_notes
+        return (n for n in self._note_iterator() if not domain or n.metadata.domain == domain)
 
     def retrieve(
         self,
@@ -117,10 +108,13 @@ class VectorRetriever:
                 similarity scores. Enables proper score fusion in BlendedRetriever
                 instead of broken position-rank scoring.
         """
-        # Try LanceDB first (IVF_FLAT index, no double-quantization)
+        query_vector = get_embedding(query)
+        if not self._is_valid_embedding(query_vector):
+            return []
+
         if use_lancedb and self.store.lancedb is not None:
             try:
-                results = self._retrieve_via_lancedb(query, domain, k, include_links)
+                results = self._retrieve_via_lancedb(query, domain, k, include_links, query_vector)
                 if results:
                     if return_scores:
                         return results  # Already (note, score) tuples
@@ -129,37 +123,23 @@ class VectorRetriever:
                 _logger.warning("lancedb_retrieval_failed_fallback_memory", exc_info=True)
 
         # Fallback: In-memory cosine similarity (always works)
-        results = self._retrieve_via_memory(query, domain, k, include_links)
+        results = self._retrieve_via_memory(query, domain, k, include_links, query_vector)
         if return_scores:
             return results  # Already (note, score) tuples
         return [note for note, _ in results]
 
     def _retrieve_via_lancedb(
-        self, query: str, domain: str | None, k: int, include_links: bool
-    ) -> list[MemoryNote]:
+        self, query: str, domain: str | None, k: int, include_links: bool, query_vector: list[float]
+    ) -> list[tuple]:
         """Retrieve using LanceDB vector similarity search."""
-
-        query_vector = get_embedding(query)
 
         # Get all domain tables to search
         if domain:
             table_names = [f"notes_{domain}"]
         else:
-            # Search all domain tables - handle lancedb API variations
-            result = self.store.lancedb.list_tables()
-            if hasattr(result, "tables"):
-                all_tables = result.tables
-            elif isinstance(result, dict):
-                all_tables = result.get("tables", [])
-            elif hasattr(result, "__iter__"):
-                all_tables = []
-                for item in result:
-                    if isinstance(item, tuple) and item[0] == "tables":
-                        all_tables = item[1]
-                        break
-            else:
-                all_tables = []
-            table_names = [t for t in all_tables if t.startswith("notes_")]
+            table_names = [
+                t for t in lance_table_names(self.store.lancedb) if t.startswith("notes_")
+            ]
 
         all_results = []
 
@@ -168,14 +148,24 @@ class VectorRetriever:
                 table = self.store.lancedb.open_table(table_name)
 
                 # Perform vector search using correct LanceDB API
-                search_results = table.search(query_vector).limit(k * 2).to_list()
+                search_results = (
+                    table.search(query_vector)
+                    .distance_type("cosine")
+                    .select(["id", "content"])
+                    .limit(k * 2)
+                    .to_list()
+                )
 
                 # Convert to MemoryNote objects
                 for row in search_results:
                     note_id = row.get("id")
-                    # Get full note from JSONL for complete data
+                    # Hydrate only from the authoritative store.
                     note = self._get_note(note_id)
-                    if note:
+                    if (
+                        note
+                        and row.get("content") == note.content.raw[:500]
+                        and (not domain or note.metadata.domain == domain)
+                    ):
                         score = row.get("_distance", 0)
                         # Convert distance to similarity (LanceDB returns distance, lower is better)
                         # For cosine: similarity = 1 - distance
@@ -277,14 +267,10 @@ class VectorRetriever:
         return [note for note, _ in boosted]
 
     def _retrieve_via_memory(
-        self, query: str, domain: str | None, k: int, include_links: bool
+        self, query: str, domain: str | None, k: int, include_links: bool, query_vector: list[float]
     ) -> list[tuple]:
         """Fallback: In-memory cosine similarity. Returns List[Tuple[MemoryNote, float]]."""
-        query_vector = get_embedding(query)
         candidates = self._get_candidates(domain)
-
-        if not candidates:
-            return []
 
         # Extract query entities
         raw_query_entities = self.extractor.extract_all(query)

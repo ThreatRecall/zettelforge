@@ -4,6 +4,33 @@ All notable changes to ZettelForge are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [2.10.0] - 2026-12-11
+
+### Fixed
+
+- Preserve independent observations sharing an entity. Store explicit replacements
+  and their provenance transactionally in SQLite. Protect concurrent edits during
+  evolution, rollback and reinforcement.
+- Carry TLP markings through chunks, report extraction, corrections and MCP.
+  Apply ceilings to remote model calls, retrieval adapters and graph traversal.
+- Resolve standalone aliases in either direction. Label new co-mentions separately
+  from asserted relationships. Return graph source IDs and validity data over MCP.
+- Keep lexical and graph retrieval available during embedding failures. Retry the
+  provider without caching synthetic production vectors. Support native Windows
+  file locking and MCP startup.
+
+### Added
+
+- MCP synthesis now includes retrieved evidence and citation ID verification.
+  The npm launcher requests the matching Python release when using uvx.
+- Offline vector rebuild from SQLite or explicit JSONL, with validation before
+  replacement and optional cosine IVF_FLAT. Exact cosine remains the default.
+- Ordered recent-note index, batched access updates and reproducible
+  [retrieval and index measurements](benchmarks/cti-2.10.md).
+
+See [Spec 003](specs/003-cti-memory-integrity/spec.md) and the
+[upgrade checklist](docs/how-to/upgrade.md) for historical data limitations.
+
 ## [2.9.0] - 2026-12-02
 
 ### Added

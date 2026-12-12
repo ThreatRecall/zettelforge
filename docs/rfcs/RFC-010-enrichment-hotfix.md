@@ -26,7 +26,7 @@ The v2.4.1 release (today, 2026-04-24) surfaced two unrelated defects via RFC-00
 1. **OllamaProvider ignores the configured `timeout` kwarg**, causing `remember()` to hang up to 66 seconds when Ollama is slow or unresponsive.
 2. **`ConsolidationMiddleware.consolidate()` at `consolidation.py:224` iterates the store with no shutdown guard**, producing a `BackendClosedError` when consolidation races `atexit`.
 
-Both are small, well-understood, and do not depend on the larger RFC-009 dataflow redesign. They are called out in the Vigil audit [`tasks/vigil-telemetry-audit-2026-04-24.md`](../../tasks/vigil-telemetry-audit-2026-04-24.md) and in the RFC-009 Reality Checker critique (F08, C1-C3 blocker path).
+Both are small, well-understood, and do not depend on the larger RFC-009 dataflow redesign. They are called out in the Vigil audit `tasks/vigil-telemetry-audit-2026-04-24.md` (internal audit) and in the RFC-009 Reality Checker critique (F08, C1-C3 blocker path).
 
 The v1.0 draft of RFC-009 bundled these as "Phase 0." That was a mistake: RFC-009 will correctly take 1-2 weeks to land, and waiting that long for a 15-line patch is indefensible while production is visibly degraded.
 

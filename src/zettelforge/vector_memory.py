@@ -15,7 +15,9 @@ Usage:
 
 import hashlib
 import json
+import math
 import os
+import random
 import re
 import threading
 import uuid
@@ -23,9 +25,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from zettelforge.config import get_config
 from zettelforge.log import get_logger
 
 if TYPE_CHECKING:
+    from fastembed import TextEmbedding
+
     from zettelforge.cache import SmartCache
 
 _logger = get_logger("zettelforge.vector_memory")
@@ -42,45 +47,39 @@ def _sanitize_filter_value(value: str) -> str:
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-DEFAULT_EMBEDDING_MODEL = "nomic-ai/nomic-embed-text-v1.5-Q"
-DEFAULT_EMBEDDING_PROVIDER = "fastembed"  # "fastembed" or "ollama"
-DEFAULT_EMBEDDING_URL = "http://127.0.0.1:11434"
-
 
 def get_embedding_provider() -> str:
-    """Get embedding provider from environment or default."""
-    return os.environ.get("ZETTELFORGE_EMBEDDING_PROVIDER", DEFAULT_EMBEDDING_PROVIDER)
+    """Get embedding provider from environment or configuration."""
+    return os.environ.get("ZETTELFORGE_EMBEDDING_PROVIDER", get_config().embedding.provider)
 
 
 def get_embedding_model() -> str:
     """Get embedding model from environment or default."""
-    return os.environ.get("AMEM_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
+    return os.environ.get("AMEM_EMBEDDING_MODEL", get_config().embedding.model)
 
 
 def get_embedding_url() -> str:
     """Get embedding server URL (only used when provider=ollama)."""
-    return os.environ.get("AMEM_EMBEDDING_URL", DEFAULT_EMBEDDING_URL)
+    return os.environ.get("AMEM_EMBEDDING_URL", get_config().embedding.url)
 
 
 # ── fastembed singleton ──────────────────────────────────────────────────────
 
-_embed_model = None
+_embed_model: "tuple[str, TextEmbedding] | None" = None
 _embed_lock = threading.Lock()
 
 
-def _get_embed_model():
+def _get_embed_model(model: str | None = None) -> "TextEmbedding":
     """Get or create the fastembed TextEmbedding model (singleton)."""
     global _embed_model
-    if _embed_model is None:
-        with _embed_lock:
-            if _embed_model is None:
-                from fastembed import TextEmbedding
+    name = model or get_embedding_model()
+    with _embed_lock:
+        if _embed_model is None or _embed_model[0] != name:
+            from fastembed import TextEmbedding
 
-                from zettelforge.config import get_config
-
-                threads = get_config().embedding.threads or None
-                _embed_model = TextEmbedding(get_embedding_model(), threads=threads)
-    return _embed_model
+            threads = get_config().embedding.threads or None
+            _embed_model = (name, TextEmbedding(name, threads=threads))
+        return _embed_model[1]
 
 
 def preload_embedding_model() -> None:
@@ -116,7 +115,6 @@ def _get_embedding_cache() -> "SmartCache":
         with _embedding_cache_lock:
             if _embedding_cache is None:
                 from zettelforge.cache import SmartCache
-                from zettelforge.config import get_config
 
                 cache_cfg = get_config().cache
                 _embedding_cache = SmartCache(
@@ -134,16 +132,27 @@ def reset_embedding_cache_for_tests() -> None:
 
 
 def get_embedding(text: str, model: str | None = None) -> list[float]:
-    """Generate embedding, cached by (model, text). Compute is delegated to
-    _compute_embedding (fastembed in-process by default, ollama/HTTP fallback)."""
+    """Return a valid vector, or an uncached empty list during an outage."""
     cache = _get_embedding_cache()
-    key_model = model or get_embedding_model()
-    key = f"{key_model}:{hashlib.sha256(text.encode()).hexdigest()}"
+    provider = get_embedding_provider()
+    endpoint = get_embedding_url() if provider == "ollama" else ""
+    key = json.dumps(
+        [
+            provider,
+            endpoint,
+            model or get_embedding_model(),
+            get_config().embedding.dimensions,
+            hashlib.sha256(text.encode()).hexdigest(),
+        ]
+    )
     with _embedding_cache_lock:
         cached: list[float] | None = cache.get(key)
     if cached is not None:
         return cached
     embedding = _compute_embedding(text, model)
+    if not is_valid_embedding(embedding):
+        _logger.warning("embedding_unavailable", provider=provider, fallback="graph_and_lexical")
+        return []
     with _embedding_cache_lock:
         cached = cache.get(key)
         if cached is not None:
@@ -152,19 +161,40 @@ def get_embedding(text: str, model: str | None = None) -> list[float]:
     return embedding
 
 
+def is_valid_embedding(vector: list[float] | None) -> bool:
+    """Check dimensions and reject invalid provider output before caching or indexing."""
+    return bool(
+        vector
+        and len(vector) == get_config().embedding.dimensions
+        and any(vector)
+        and all(isinstance(v, (float, int)) and math.isfinite(v) for v in vector)
+    )
+
+
 def _compute_embedding(text: str, model: str | None = None) -> list[float]:
-    """Compute an embedding. Uses fastembed (in-process) by default, ollama/HTTP as fallback."""
+    """Only the explicitly selected provider may receive the text."""
     provider = get_embedding_provider()
+
+    if provider == "mock":
+        rng = random.Random(hashlib.sha256(text.encode()).digest())  # noqa: S311
+        return [rng.random() for _ in range(get_config().embedding.dimensions)]
 
     if provider == "fastembed":
         try:
-            m = _get_embed_model()
+            m = _get_embed_model(model) if model else _get_embed_model()
             results = list(m.embed([text]))
             return results[0].tolist()
         except Exception:
             _logger.warning("fastembed_embedding_failed", exc_info=True)
+            return []
 
-    # HTTP fallback (Ollama or llama.cpp)
+    if provider != "ollama":
+        _logger.error("unsupported_embedding_provider", provider=provider)
+        return []
+    # Explicit HTTP provider (Ollama or compatible server).
+    from zettelforge.governance_validator import assert_embedding_egress_allowed, source_tlp
+
+    assert_embedding_egress_allowed(source_tlp(text))
     try:
         import requests
 
@@ -174,24 +204,17 @@ def _compute_embedding(text: str, model: str | None = None) -> list[float]:
             f"{url}/v1/embeddings",
             json={"input": text, "model": model},
             timeout=30,
+            allow_redirects=False,
         )
         resp.raise_for_status()
         data = resp.json()
         embedding = data["data"][0]["embedding"]
-        if embedding and len(embedding) > 0:
+        if isinstance(embedding, list):
             return embedding
     except Exception:
         _logger.warning("http_embedding_failed", exc_info=True)
 
-    # Last resort: deterministic mock embedding (non-cryptographic).
-    h = int(hashlib.md5(text.encode(), usedforsecurity=False).hexdigest(), 16)
-    import random
-
-    random.seed(h)
-    from zettelforge.config import get_config
-
-    dim = get_config().embedding.dimensions
-    return [random.random() for _ in range(dim)]  # noqa: S311
+    return []
 
 
 def get_embedding_batch(texts: list[str], model: str | None = None) -> list[list[float]]:
@@ -200,9 +223,11 @@ def get_embedding_batch(texts: list[str], model: str | None = None) -> list[list
 
     if provider == "fastembed":
         try:
-            m = _get_embed_model()
+            m = _get_embed_model(model) if model else _get_embed_model()
             results = list(m.embed(texts))
-            return [r.tolist() for r in results]
+            vectors = [r.tolist() for r in results]
+            if len(vectors) == len(texts) and all(is_valid_embedding(v) for v in vectors):
+                return vectors
         except Exception:
             _logger.error("embedding_init_failed", exc_info=True)
 
@@ -214,8 +239,6 @@ def get_embedding_batch(texts: list[str], model: str | None = None) -> list[list
 
 def _build_schema():
     import pyarrow as pa
-
-    from zettelforge.config import get_config
 
     return pa.schema(
         [
@@ -250,7 +273,6 @@ class VectorMemory:
         self.db = None
         self.table = None
         self.embedding_model = get_embedding_model()
-        self._embedding_cache: dict[str, list[float]] = {}
 
     def init(self):
         """Connect to or create the LanceDB database."""
@@ -309,6 +331,9 @@ class VectorMemory:
         if self.table is None:
             self.init()
 
+        from zettelforge.governance_validator import assert_embedding_egress_allowed, source_tlp
+
+        assert_embedding_egress_allowed(source_tlp(text, (metadata or {}).get("tlp")))
         tags = tags or []
         content_hash = self._content_hash(text)
         timestamp = datetime.now().isoformat()
@@ -326,10 +351,9 @@ class VectorMemory:
             chunk_hash = self._content_hash(chunk_text)
             chunk_id = str(uuid.uuid4())
 
-            # Embed (with simple cache)
-            if chunk_hash not in self._embedding_cache:
-                self._embedding_cache[chunk_hash] = get_embedding(chunk_text)
-            embedding = self._embedding_cache[chunk_hash]
+            embedding = get_embedding(chunk_text)
+            if not embedding:
+                continue
 
             row = {
                 "id": chunk_id,
@@ -361,6 +385,8 @@ class VectorMemory:
             self.init()
 
         query_emb = get_embedding(query)
+        if not query_emb:
+            return []
 
         # Build where clause filters
         where_clauses = []

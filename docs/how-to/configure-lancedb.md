@@ -1,11 +1,11 @@
 ---
 title: "Tune LanceDB Vector Search"
-description: "Configure embedding models, IVF_PQ index parameters, similarity thresholds, and entity boost for optimal CTI retrieval."
+description: "Configure embedding models, recover the local vector index and evaluate optional IVF_FLAT search."
 diataxis_type: "how-to"
 audience: "Platform engineers optimizing retrieval performance, CTI analysts tuning search quality"
 tags: [lancedb, vector-search, embeddings, configuration, tuning, retrieval]
-last_updated: "2026-04-09"
-version: "2.0.0"
+last_updated: "2026-12-11"
+version: "2.10.0"
 ---
 
 # Tune LanceDB Vector Search
@@ -26,7 +26,7 @@ Edit `config.yaml`:
 ```yaml
 embedding:
   provider: fastembed
-  model: nomic-embed-text-v1.5-Q
+  model: nomic-ai/nomic-embed-text-v1.5-Q
   dimensions: 768
 ```
 
@@ -34,14 +34,14 @@ Or set via environment variables:
 
 ```bash
 export ZETTELFORGE_EMBEDDING_PROVIDER=fastembed
-export AMEM_EMBEDDING_MODEL=nomic-embed-text-v1.5-Q
+export AMEM_EMBEDDING_MODEL=nomic-ai/nomic-embed-text-v1.5-Q
 ```
 
 Supported configurations:
 
 | Provider | Config value | Model | Dimensions | Notes |
 |----------|-------------|-------|------------|-------|
-| fastembed (default) | `fastembed` | `nomic-embed-text-v1.5-Q` | 768 | In-process ONNX, ~130 MB, ~7ms/embed |
+| fastembed (default) | `fastembed` | `nomic-ai/nomic-embed-text-v1.5-Q` | 768 | In-process ONNX, cache the model before offline use |
 | Ollama (optional) | `ollama` | `nomic-embed-text-v2-moe:latest` | 768 | Requires Ollama running on `embedding.url` |
 | llama.cpp server | `ollama` | `nomic-embed-text-v2-moe.gguf` | 768 | Any Ollama-compatible API endpoint |
 
@@ -60,117 +60,68 @@ print(f"First 5 values: {vector[:5]}")
 
 Expected: `Embedding dimensions: 768`
 
-### 3. Configure retrieval parameters
+If the selected provider fails or returns invalid vectors, the client logs
+`embedding_unavailable` and returns an empty list. SQLite retains the note
+and graph and lexical retrieval stay available. A subsequent call retries
+the provider. Rebuild the index after recovery to include missed notes.
+Use `ZETTELFORGE_EMBEDDING_PROVIDER=mock` only with disposable test data.
+The mock produces deterministic vectors without contacting an HTTP service.
+An explicit `ollama` configuration enables HTTP embeddings.
 
-Edit the `retrieval` section of `config.yaml`:
+### 3. Compare retrieval settings
 
-```yaml
-retrieval:
-  default_k: 10
-  similarity_threshold: 0.25
-  entity_boost: 2.5
-  max_graph_depth: 2
-```
+Use `mm.recall(query, domain="cti", k=5)` and repeat with a larger `k`.
+Compare source IDs with a labeled set and measure latency after model warmup.
+The [retrieval reference](../reference/retrieval-policies.md) explains
+the in-memory fallback threshold and entity boost. These are constructor
+options on `VectorRetriever`. Setting them in YAML alone does not change
+the manager's vector search.
 
-Parameter reference:
+### 4. Choose exact or approximate search
 
-| Parameter | Default | Range | Effect |
-|-----------|---------|-------|--------|
-| `default_k` | `10` | 1-100 | Max results returned per query |
-| `similarity_threshold` | `0.25` | 0.0-1.0 | Minimum cosine similarity to include a result |
-| `entity_boost` | `2.5` | 0.0-10.0 | Multiplicative boost per overlapping entity between query and note |
-| `max_graph_depth` | `2` | 1-5 | Hops to traverse in knowledge graph during blended retrieval |
+Exact cosine search is the default. For larger domains, an offline rebuild
+can create a cosine IVF_FLAT index on tables meeting a caller-selected row
+threshold. It partitions vectors into roughly the square root of the row
+count and keeps full precision within each partition. With approximate
+search, relevant neighbors can fall outside the probed partitions.
+Compare recall at your chosen result count and median and p95 latency on
+the same labeled queries before choosing a threshold. A table crossing
+the threshold during ingestion needs a new rebuild to opt in.
 
-### 4. Tune for high precision (fewer, more relevant results)
-
-```yaml
-retrieval:
-  default_k: 5
-  similarity_threshold: 0.50
-  entity_boost: 3.0
-  max_graph_depth: 1
-```
-
-```python
-from zettelforge.memory_manager import MemoryManager
-
-mm = MemoryManager()
-notes = mm.recall("APT28 Cobalt Strike C2", domain="cti", k=5)
-print(f"High-precision results: {len(notes)}")
-```
-
-### 5. Tune for high recall (cast a wide net)
-
-```yaml
-retrieval:
-  default_k: 25
-  similarity_threshold: 0.10
-  entity_boost: 1.5
-  max_graph_depth: 3
-```
-
-```python
-notes = mm.recall("APT28 Cobalt Strike C2", domain="cti", k=25)
-print(f"High-recall results: {len(notes)}")
-```
-
-> [!TIP]
-> Start with the defaults (`similarity_threshold: 0.25`, `entity_boost: 2.5`). Lower the threshold only if relevant notes are being filtered out. Raise entity_boost if entity-specific queries return too much noise from semantically similar but entity-unrelated notes.
-
-### 6. Understand IVF_PQ index settings
-
-These defaults are optimal for collections up to ~1M notes. No manual tuning is needed below 10,000 notes.
-
-> [!NOTE]
-> IVF_PQ index creation happens automatically when the LanceDB table exceeds a size threshold. You do not need to trigger index builds manually.
-
-### 7. Configure the data directory
-
-```yaml
-storage:
-  data_dir: ~/.amem
-```
-
-Or:
+### 5. Configure the data directory
 
 ```bash
 export AMEM_DATA_DIR=/data/zettelforge
 ```
 
-LanceDB stores its data at `{data_dir}/lance/`. The directory structure:
+With no environment override, the default directory contains these files.
 
 ```
 ~/.amem/
-  notes.jsonl          # Note metadata
-  lance/               # LanceDB vector index
-  kg_nodes.jsonl       # Knowledge graph nodes
-  kg_edges.jsonl       # Knowledge graph edges
+  zettelforge.db       # Canonical notes, markings, graph and FTS5
+  vectordb/            # Derived LanceDB vector tables
   entity_aliases.json  # Local alias mappings
 ```
 
-### 8. Rebuild the index after configuration changes
+### 6. Rebuild the index after configuration changes
+
+Stop active readers, writes and maintenance jobs. Use the repository
+checkout with a working embedding provider. Reserve space for a second
+copy of the vector tables and the SQLite write transaction.
 
 ```bash
 python scripts/rebuild_index.py
+# Example threshold, chosen by the operator. Requires LanceDB's IvfFlat API.
+python scripts/rebuild_index.py --ann-min-rows 50000
+# Explicit legacy input in a separate output directory.
+python scripts/rebuild_index.py --jsonl archive/notes.jsonl --lance archive/vectors
 ```
 
-> [!WARNING]
-> Rebuilding the index re-embeds all notes. With the default fastembed provider this takes approximately 0.7 seconds per 100 notes.
-
-## LLM Quick Reference
-
-**Task**: Configure and tune LanceDB vector search for CTI retrieval workloads.
-
-**Embedding config**: `embedding.provider` (default `fastembed`, alternative `ollama`), `embedding.model` (default `nomic-embed-text-v1.5-Q`), `embedding.dimensions` (default 768). Env overrides: `ZETTELFORGE_EMBEDDING_PROVIDER`, `AMEM_EMBEDDING_MODEL`. The default fastembed provider runs in-process via ONNX with no external service required.
-
-**Retrieval config**: `retrieval.default_k` (10), `retrieval.similarity_threshold` (0.25, range 0.0-1.0), `retrieval.entity_boost` (2.5, multiplicative per overlapping entity), `retrieval.max_graph_depth` (2, hops in KG traversal).
-
-**High precision preset**: `default_k: 5`, `similarity_threshold: 0.50`, `entity_boost: 3.0`, `max_graph_depth: 1`.
-
-**High recall preset**: `default_k: 25`, `similarity_threshold: 0.10`, `entity_boost: 1.5`, `max_graph_depth: 3`.
-
-**IVF_PQ defaults**: 256 partitions, 16 sub-vectors (768 dims / 16 = 48 dims per sub-vector). Auto-created when table exceeds threshold. No manual trigger needed.
-
-**Storage**: `storage.data_dir` (default `~/.amem`). Env override: `AMEM_DATA_DIR`. LanceDB data at `{data_dir}/lance/`.
-
-**Re-index**: `python scripts/rebuild_index.py` after changing embedding model. Required because vector dimensions/space change with model.
+The default input is `zettelforge.db`. Use `--sqlite FILE` for another
+SQLite store. The default output is `vectordb` beside the source. The
+rebuild re-embeds notes in batches, validates each domain, and replaces
+the `notes_*` tables. SQLite updates its saved vectors in the same run.
+Publication errors roll back table renames and the SQLite transaction.
+After an abrupt process or machine stop, keep clients offline and rerun
+the rebuild from SQLite. Rebuild without `--ann-min-rows` to return to
+exact search. Recheck recall periodically as the data distribution changes.

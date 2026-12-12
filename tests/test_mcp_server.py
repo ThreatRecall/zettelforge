@@ -348,3 +348,61 @@ def test_mcp_phase2_max_tlp_and_expanded_ioc_enum(monkeypatch):
     )
     assert calls[-1] == ("synthesize", {"format": "direct_answer", "k": 10, "max_tlp": "TLP:GREEN"})
     assert synth_out["tlp"] == "TLP:GREEN"
+
+
+@pytest.mark.parametrize(
+    ("citations", "status", "unknown"),
+    [(["note_real"], "verified", []), (["note_missing"], "invalid", ["note_missing"]), ([], "uncited", [])],
+)
+def test_mcp_synthesis_evidence(monkeypatch, citations, status, unknown):
+    from zettelforge.mcp import server
+
+    sources = [{"note_id": "note_real", "source_ref": "meeting-minutes", "tlp": "TLP:GREEN"}]
+
+    class FakeManager:
+        def synthesize(self, query, **kwargs):
+            return {
+                "synthesis": {"answer": "Summary", "sources": citations},
+                "metadata": {"tlp": "TLP:GREEN"},
+                "sources": sources,
+            }
+
+    monkeypatch.setattr(server, "get_mm", FakeManager)
+    result = server.handle_tool_call("zettelforge_synthesize", {"query": "summary"})
+    assert result["sources"] == sources and result["sources_count"] == 1
+    assert result["citation_verification"] == {
+        "status": status, "unknown_ids": unknown, "cited_ids": citations,
+    }
+
+
+def test_mcp_stdio_marked_round_trip(tmp_path, monkeypatch, reset_mcp_singleton):
+    from zettelforge import MemoryManager
+    from zettelforge.mcp import server
+
+    monkeypatch.setenv("ZETTELFORGE_EMBEDDING_PROVIDER", "mock")
+    from zettelforge.config import get_config
+
+    monkeypatch.setattr(get_config().enrichment, "enabled", False)
+    mm = MemoryManager(jsonl_path=str(tmp_path / "notes.jsonl"), lance_path=str(tmp_path / "vectors"))
+    monkeypatch.setattr(server, "get_mm", lambda: mm)
+
+    def call(name, **arguments):
+        response, = _exchange([{
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "zettelforge_" + name, "arguments": arguments},
+        }])
+        assert not response["result"].get("isError"), response
+        return json.loads(response["result"]["content"][0]["text"])
+
+    try:
+        saved = call("remember", content="Blue Heron audit minutes", source="minutes",
+                     tlp="TLP:GREEN", evolve=False)
+        assert saved["tlp"] == "TLP:GREEN"
+        result = call("recall", query="Blue Heron", max_tlp="TLP:GREEN")
+        note = result["results"][0]
+        assert note["id"] == saved["note_id"]
+        assert note["source_ref"] == "minutes" and note["tlp"] == "TLP:GREEN"
+        assert call("recall", query="Blue Heron", max_tlp="TLP:CLEAR")["count"] == 0
+    finally:
+        mm.flush()
+        mm.store.close()

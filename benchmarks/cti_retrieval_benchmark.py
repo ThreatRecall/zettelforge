@@ -21,7 +21,7 @@ import statistics
 from datetime import datetime
 from typing import List, Dict, Tuple
 
-os.environ["ZETTELFORGE_BACKEND"] = "jsonl"
+os.environ.setdefault("ZETTELFORGE_BACKEND", "sqlite")
 # Deterministic ingestion: no background LLM enrichment during benchmarks.
 os.environ.setdefault("ZETTELFORGE_ENRICHMENT_ENABLED", "false")
 

@@ -11,9 +11,11 @@ no new core dependencies. Requires ``pip install zettelforge[pii]`` and
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from zettelforge.log import get_logger
 from zettelforge.prompt_injection_guard import (
@@ -225,7 +227,6 @@ _RANK_TO_CANONICAL_TLP: dict[int, str] = {
     4: "TLP:RED",
 }
 
-_CLOUD_LLM_PROVIDERS: frozenset[str] = frozenset({"litellm"})
 _DEFAULT_CLOUD_MAX_TLP: str = "TLP:AMBER"
 
 
@@ -283,6 +284,36 @@ def max_tlp_marking(markings: Iterable[str | None]) -> str:
     return _RANK_TO_CANONICAL_TLP[highest]
 
 
+def source_tlp(content: str, *markings: str | None) -> str:
+    """Apply the strictest explicit or line-leading TLP marking before splitting text."""
+    labels = [normalize_tlp(m) or "TLP:RED" for m in markings if m and m.strip()]
+    for match in re.finditer(r"(?im)^[ \t\ufeff]*TLP[ \t]*:[ \t]*([^\s]*)", content):
+        labels.append(match.group(1).rstrip(".,;") or "RED")
+    return max_tlp_marking(labels) if labels else ""
+
+
+def _is_remote_url(url: str) -> bool:
+    """Only explicit loopback endpoints count as in-host HTTP inference."""
+    return urlsplit(url).hostname not in {"127.0.0.1", "::1", "localhost"}
+
+
+def assert_embedding_egress_allowed(tlp: str | None) -> None:
+    """Apply the cloud ceiling when embedding marked text off-host."""
+    from zettelforge.vector_memory import get_embedding_provider, get_embedding_url
+
+    if tlp and get_embedding_provider() == "ollama" and _is_remote_url(get_embedding_url()):
+        assert_tlp_cloud_egress_allowed([], tlp=tlp, provider="remote_embedding")
+
+
+def _sends_off_host(provider: str) -> bool:
+    from zettelforge.llm_client import get_ollama_url
+
+    name = provider.strip().lower()
+    if name == "ollama":
+        return _is_remote_url(get_ollama_url())
+    return name not in {"local", "mock"}
+
+
 def get_cloud_max_tlp() -> str:
     """Return the configured maximum TLP permitted for cloud LLM egress."""
     import os
@@ -306,17 +337,18 @@ def assert_tlp_cloud_egress_allowed(
     *,
     provider: str | None = None,
     max_cloud_tlp: str | None = None,
+    tlp: str | None = None,
 ) -> None:
     """Fail closed if restricted TLP notes would be sent to a cloud LLM provider.
 
-    Local providers (``local``, ``ollama``, ``mock``) are self-hosted and always
-    permitted unless their configured fallback provider is a cloud provider
-    (``litellm``). Cloud providers block notes exceeding ``max_cloud_tlp``
+    In-process and loopback providers may handle restricted material unless
+    a fallback sends text off-host. Include ``tlp`` for unpersisted source
+    content. Remote providers block notes exceeding ``max_cloud_tlp``
     (default ``TLP:AMBER``, so ``TLP:AMBER+STRICT`` and ``TLP:RED`` are refused
     unless explicitly overridden). Unrecognized ceilings fail closed to
     ``TLP:CLEAR``.
     """
-    if not notes:
+    if not notes and not tlp:
         return
 
     candidate_providers: list[str] = []
@@ -331,10 +363,7 @@ def assert_tlp_cloud_egress_allowed(
         if fallback:
             candidate_providers.append(fallback)
 
-    cloud_provider = next(
-        (p for p in candidate_providers if (p or "").strip().lower() in _CLOUD_LLM_PROVIDERS),
-        None,
-    )
+    cloud_provider = next((p for p in candidate_providers if _sends_off_host(p)), None)
     if cloud_provider is None:
         return
 
@@ -344,7 +373,7 @@ def assert_tlp_cloud_egress_allowed(
     ceiling_rank = tlp_rank(ceiling, unknown_rank=0)
 
     blocked_ids: list[str] = []
-    highest_rank = 0
+    highest_rank = tlp_rank(tlp)
     for note in notes:
         meta = getattr(note, "metadata", None)
         note_tlp = getattr(meta, "tlp", "") if meta is not None else ""
@@ -353,18 +382,19 @@ def assert_tlp_cloud_egress_allowed(
             blocked_ids.append(str(getattr(note, "id", "")))
             highest_rank = max(highest_rank, rank)
 
-    if blocked_ids:
+    if highest_rank > ceiling_rank:
+        blocked_count = len(blocked_ids) + int(tlp_rank(tlp) > ceiling_rank)
         highest_str = _RANK_TO_CANONICAL_TLP[highest_rank]
         _logger.warning(
             "tlp_cloud_egress_blocked",
             provider=cloud_provider,
             highest_tlp=highest_str,
             max_cloud_tlp=ceiling,
-            blocked_count=len(blocked_ids),
+            blocked_count=blocked_count,
         )
         raise TLPEgressViolationError(
             f"Blocked cloud LLM egress via '{cloud_provider}': "
-            f"{len(blocked_ids)} note(s) marked up to {highest_str} exceed "
+            f"{blocked_count} source(s) marked up to {highest_str} exceed "
             f"cloud limit {ceiling}. Use a local LLM provider or explicitly "
             f"set ZETTELFORGE_CLOUD_MAX_TLP.",
             note_ids=blocked_ids,

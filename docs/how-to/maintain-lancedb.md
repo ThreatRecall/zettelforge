@@ -4,79 +4,99 @@ description: "Periodically compact LanceDB tables, clean up old version chains, 
 diataxis_type: "how-to"
 audience: "Platform engineers maintaining ZettelForge deployments with high write volumes"
 tags: [lancedb, maintenance, compaction, version-cleanup, performance]
-last_updated: "2026-04-27"
-version: "2.6.2"
+last_updated: "2026-12-11"
+version: "2.10.0"
 ---
 
 # Maintain LanceDB Indexes
 
-On write-heavy shards, the dominant cost of `MemoryStore._index_in_lance()` is LanceDB walking an unbounded version chain on each insert. `cleanup_old_versions()` collapses this chain to restore insert performance.
+Use the local `vectordb/` directory for vector search. SQLite holds the
+authoritative notes. Compact fragmented tables to improve write performance.
+Rebuild from SQLite after an embedding model change or missed vector writes.
 
-## Prerequisites
+## Check table health
 
-- ZettelForge installed (`pip install zettelforge`)
-- LanceDB backend configured (see [Configure LanceDB](configure-lancedb.md))
-- Write-heavy usage patterns (high volume of `remember()` calls)
-
-## How Version Chains Grow
-
-Each write to a LanceDB table creates a new version. Over time, the version chain grows linearly with write volume. LanceDB must walk this chain to resolve the latest state on each write. On tables with tens of thousands of versions, insert latency degrades significantly.
-
-## Steps
-
-### 1. Run maintenance via the CLI
-
-```python
-from zettelforge.lance_maintenance import cleanup_old_versions
-from zettelforge.config import load_config
-
-config = load_config()
-uri = config["storage"]["lancedb"]["uri"]
-table_names = ["notes", "embeddings", "entities"]
-
-for table in table_names:
-    removed = cleanup_old_versions(uri, table)
-    print(f"{table}: removed {removed} old versions")
-```
-
-### 2. Schedule periodic maintenance
-
-Add to your cron or systemd timer:
+Run the maintenance CLI with the data directory that contains `vectordb/`.
+The example uses the default location. Substitute your `AMEM_DATA_DIR`
+if you have set one.
 
 ```bash
-# Run daily at 03:00
-0 3 * * * cd /path/to/your/project && python3 -c "
-from zettelforge.lance_maintenance import cleanup_old_versions
-from zettelforge.config import load_config
-config = load_config()
-uri = config['storage']['lancedb']['uri']
-for t in ['notes', 'embeddings', 'entities']:
-    cleanup_old_versions(uri, t)
-"
+python -m zettelforge.scripts.compact_lance --data-dir ~/.amem --all --dry-run
 ```
 
-### 3. Verify maintenance worked
-
-Check the LanceDB table statistics before and after:
+The JSON report lists each table's row count, fragment count and disk use.
+Compare these figures and write latency over time. To check version counts
+and see which tables have vector indexes, run the following in the same
+environment as ZettelForge.
 
 ```python
 import lancedb
-db = lancedb.connect(uri)
-table = db.open_table("notes")
-print(f"Version count: {len(table.list_versions())}")
+from zettelforge.memory_store import get_default_data_dir, lance_table_names
+
+db = lancedb.connect(str(get_default_data_dir() / "vectordb"))
+for name in lance_table_names(db):
+    table = db.open_table(name)
+    print(name, table.count_rows(), len(table.list_versions()), table.list_indices())
 ```
 
-## When to Run Maintenance
+## Control version retention and compaction
 
-| Condition | Action |
-|-----------|--------|
-| Write latency increases 2x+ over baseline | Run `cleanup_old_versions` immediately |
-| Over 10,000 versions in any table | Schedule daily maintenance |
-| Under 1,000 versions | Monthly maintenance is sufficient |
+`MemoryStore` starts background version cleanup lazily when indexing.
+By default, each registered table is checked every 60 minutes for versions
+older than 3,600 seconds. Set `lance.cleanup_interval_minutes` to `0` to
+disable this cleanup. Set `lance.cleanup_older_than_seconds` to match the
+history your deployment needs to retain.
+
+If fragments accumulate and write latency rises, pause writers and
+background maintenance. Select a table from the dry run and compact it.
+
+```bash
+python -m zettelforge.scripts.compact_lance --data-dir ~/.amem --table notes_cti --mode compact --force
+```
+
+The CLI requires `--force` for changes. Use `--mode optimize` when you
+also want LanceDB to prune versions and maintain existing indexes. Review
+`totals.errors` and compare before and after fragment counts. Repeat the
+dry run to verify the row count before resuming writes.
+
+## Rebuild offline and choose a search mode
+
+Stop readers, writers and maintenance jobs. Back up SQLite, verify the
+configured embedding provider is available and reserve disk space for a
+second copy of the vector tables and the SQLite write transaction. Run
+one of these commands from the repository checkout.
+
+```bash
+# Exact cosine search in every domain.
+python scripts/rebuild_index.py
+
+# Example policy for approximate search in larger domains.
+python scripts/rebuild_index.py --ann-min-rows 50000
+```
+
+The threshold applies independently to each domain at rebuild time. The
+second command creates a cosine IVF_FLAT index with `round(sqrt(rows))`
+partitions for each table with at least 50,000 rows. Smaller tables use
+exact search. Ingestion never enables IVF_FLAT automatically. Compare
+recall@k and median and p95 latency against exact search on representative
+queries before adopting a threshold. Omit `--ann-min-rows` on a subsequent
+rebuild to restore exact search.
+
+The script reads `zettelforge.db` in the data directory by default.
+`--sqlite FILE` selects a different database. `--lance DIR` overrides the
+default `vectordb/` beside the source. Use a separate output directory for
+legacy `--jsonl FILE` imports. A rebuild replaces **all** `notes_*` tables
+in the destination, including removal of domains absent from the input.
+
+The SQLite rebuild holds a writer lock while re-embedding notes, validating
+staged tables and updating saved vectors. Empty input or an invalid embedding
+aborts publication. The script rolls back table renames on handled errors.
+A process or machine failure can interrupt the sequence of renames.
+Keep clients offline and rerun from SQLite after an interruption. Check
+the reported per-domain counts and sample queries before restarting clients.
 
 ## Related
 
-- [Configure LanceDB](configure-lancedb.md) — Initial setup and tuning
-- [Reference: Configuration](../reference/configuration.md) — All config options
-- `src/zettelforge/lance_maintenance.py` — Source implementation
-- `tests/test_lance_maintenance.py` — Test coverage
+- [Configure LanceDB](configure-lancedb.md)
+- [Configuration reference](../reference/configuration.md)
+- [Retrieval policies](../reference/retrieval-policies.md)

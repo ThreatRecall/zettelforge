@@ -5,7 +5,6 @@ A-MEM Agentic Memory Architecture V1.0
 
 import atexit
 import contextlib
-import fcntl
 import glob
 import hashlib
 import json
@@ -16,6 +15,9 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from filelock import FileLock
 
 from zettelforge.log import get_logger
 from zettelforge.note_schema import MemoryNote
@@ -26,6 +28,10 @@ from zettelforge.ocsf import (
     log_file_activity,
 )
 
+if TYPE_CHECKING:
+    from lancedb.db import DBConnection
+    from pyarrow import Schema
+
 _logger = get_logger("zettelforge.store")
 
 
@@ -35,6 +41,47 @@ def get_default_data_dir() -> Path:
     if env_path:
         return Path(env_path)
     return Path.home() / ".amem"
+
+
+def lance_note_row(note: MemoryNote) -> dict:
+    """The shared projection for individual updates and offline rebuilds."""
+    return {
+        "id": note.id,
+        "vector": note.embedding.vector,
+        "content": note.content.raw[:500],
+        "context": note.semantic.context,
+        "keywords": ",".join(note.semantic.keywords),
+        "tags": ",".join(note.semantic.tags),
+        "created_at": note.created_at,
+    }
+
+
+def lance_note_schema(dimensions: int) -> "Schema":
+    import pyarrow as pa
+
+    return pa.schema(
+        [
+            ("id", pa.string()),
+            ("vector", pa.list_(pa.float32(), dimensions)),
+            ("content", pa.string()),
+            ("context", pa.string()),
+            ("keywords", pa.string()),
+            ("tags", pa.string()),
+            ("created_at", pa.string()),
+        ]
+    )
+
+
+def lance_table_names(db: "DBConnection") -> list[str]:
+    """Read all pages on current LanceDB and accept legacy list responses."""
+    if not hasattr(db, "list_tables"):
+        return list(db.table_names())
+    listing = db.list_tables()
+    if isinstance(listing, dict):
+        return listing.get("tables", [])
+    if hasattr(listing, "tables") and not getattr(listing, "page_token", None):
+        return listing.tables
+    return list(listing)
 
 
 class MemoryStore:
@@ -177,10 +224,8 @@ class MemoryStore:
         note.embedding.input_hash = self.compute_input_hash(note)
 
         # Write to JSONL
-        with open(self.jsonl_path, "a") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        with FileLock(f"{self.jsonl_path}.lock"), open(self.jsonl_path, "a") as f:
             f.write(note.model_dump_json() + "\n")
-            fcntl.flock(f, fcntl.LOCK_UN)
 
         # Update in-memory cache and source_ref index
         if self._note_cache is not None:
@@ -202,8 +247,6 @@ class MemoryStore:
         self._ensure_lance_maintenance_started()
         self._lance_maintenance.register_table(table_name)
         try:
-            import pyarrow as pa
-
             # Validate embedding dimensions match config
             vec = note.embedding.vector
             if vec and len(vec) != self.embedding_dim:
@@ -216,46 +259,30 @@ class MemoryStore:
                 )
                 return
 
-            note_data = {
-                "id": note.id,
-                "vector": note.embedding.vector
-                if note.embedding.vector
-                else [0.0] * self.embedding_dim,
-                "content": note.content.raw[:500],
-                "context": note.semantic.context,
-                "keywords": ",".join(note.semantic.keywords),
-                "tags": ",".join(note.semantic.tags),
-                "created_at": note.created_at,
-            }
-
-            result = self.lancedb.list_tables()
-            tables = (
-                result.tables
-                if hasattr(result, "tables")
-                else (result if isinstance(result, list) else [])
+            exists = (
+                self.lancedb.table_exists([table_name])
+                if hasattr(self.lancedb, "table_exists")
+                else table_name in lance_table_names(self.lancedb)
             )
 
-            if table_name not in tables:
-                schema = pa.schema(
-                    [
-                        ("id", pa.string()),
-                        ("vector", pa.list_(pa.float32(), self.embedding_dim)),
-                        ("content", pa.string()),
-                        ("context", pa.string()),
-                        ("keywords", pa.string()),
-                        ("tags", pa.string()),
-                        ("created_at", pa.string()),
-                    ]
+            if not vec:
+                # An edit during an outage invalidates any previous vector.
+                if exists:
+                    escaped_id = note.id.replace("'", "''")
+                    self.lancedb.open_table(table_name).delete(f"id = '{escaped_id}'")
+                return
+            note_data = lance_note_row(note)
+            if not exists:
+                self.lancedb.create_table(
+                    table_name, data=[note_data], schema=lance_note_schema(self.embedding_dim)
                 )
-                self.lancedb.create_table(table_name, data=[note_data], schema=schema)
                 activity = "Create"
             else:
                 tbl = self.lancedb.open_table(table_name)
-                # Remove existing row if present (prevents ghost duplicates).
-                # Table may be empty or ID may not exist — both are fine.
-                with contextlib.suppress(Exception):
-                    tbl.delete(f"id = '{note.id}'")
-                tbl.add([note_data])
+                # One Lance transaction, so readers never observe a delete/add gap.
+                tbl.merge_insert(
+                    "id"
+                ).when_matched_update_all().when_not_matched_insert_all().execute([note_data])
                 activity = "Update"
 
             duration_ms = (time.perf_counter() - start) * 1000
@@ -354,10 +381,9 @@ class MemoryStore:
         if not self.jsonl_path.exists():
             return
 
-        # Hold an exclusive lock on the canonical file for the entire read-write-replace cycle
-        with open(self.jsonl_path) as lock_fh:
-            fcntl.flock(lock_fh, fcntl.LOCK_EX)
-            try:
+        # A stable sidecar also protects appenders when the data file is replaced.
+        with FileLock(f"{self.jsonl_path}.lock"):
+            with open(self.jsonl_path) as lock_fh:
                 # Read all notes under the lock
                 notes = []
                 updated = False
@@ -376,26 +402,18 @@ class MemoryStore:
                 if not updated:
                     notes.append(note.model_dump())
 
-                # Write to temp file in same directory, then atomically replace
-                dir_path = self.jsonl_path.parent
-                fd, tmp_path = tempfile.mkstemp(suffix=".jsonl", dir=str(dir_path))
-                try:
-                    with os.fdopen(fd, "w") as f:
-                        for n in notes:
-                            f.write(json.dumps(n) + "\n")
-                    os.replace(tmp_path, self.jsonl_path)  # atomic on POSIX
-                    # Update cache
-                    if self._note_cache is not None:
-                        self._note_cache[note.id] = note
-                except Exception:
-                    # GOV-003: never bare-except. Catches all real write
-                    # failures while letting KeyboardInterrupt / SystemExit
-                    # propagate normally.
-                    if os.path.exists(tmp_path):
-                        os.unlink(tmp_path)
-                    raise
+            # Close the source before replacing it on Windows.
+            fd, tmp_path = tempfile.mkstemp(suffix=".jsonl", dir=str(self.jsonl_path.parent))
+            try:
+                with os.fdopen(fd, "w") as f:
+                    for n in notes:
+                        f.write(json.dumps(n) + "\n")
+                os.replace(tmp_path, self.jsonl_path)
+                if self._note_cache is not None:
+                    self._note_cache[note.id] = note
             finally:
-                fcntl.flock(lock_fh, fcntl.LOCK_UN)
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(tmp_path)
 
     def _ensure_lance_maintenance_started(self) -> None:
         """Bind the maintenance daemon to the live lancedb connection.

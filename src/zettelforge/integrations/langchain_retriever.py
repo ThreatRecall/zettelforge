@@ -49,6 +49,7 @@ class ZettelForgeRetriever(BaseRetriever):
     domain: str | None = None
     include_links: bool = True
     exclude_superseded: bool = True
+    max_tlp: str | None = None
 
     def _get_relevant_documents(
         self, query: str, *, run_manager: CallbackManagerForRetrieverRun
@@ -64,6 +65,7 @@ class ZettelForgeRetriever(BaseRetriever):
             k=self.k,
             include_links=self.include_links,
             exclude_superseded=self.exclude_superseded,
+            max_tlp=self.max_tlp,
         )
 
         documents: list[Document] = []
@@ -78,6 +80,7 @@ class ZettelForgeRetriever(BaseRetriever):
                 "entities": note.semantic.entities,
                 "domain": note.metadata.domain,
                 "tier": note.metadata.tier,
+                "tlp": note.metadata.tlp,
                 "confidence": note.metadata.confidence,
                 "importance": note.metadata.importance,
                 "created_at": note.created_at,

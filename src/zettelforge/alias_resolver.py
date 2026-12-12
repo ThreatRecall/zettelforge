@@ -1,4 +1,6 @@
 import json
+import re
+from functools import cache
 from pathlib import Path
 
 from zettelforge.log import get_logger
@@ -21,6 +23,56 @@ _LOCAL_BUCKET_MAP = {
 }
 
 _BUNDLED_ALIASES_PATH = Path(__file__).resolve().parent / "data" / "cti_aliases.json"
+_NUMBERED_GROUP = re.compile(r"(apt|unc|ta|fin|temp)[\s-]*(\d+)", re.IGNORECASE)
+
+
+def _read_aliases(path: Path) -> dict[str, dict[str, str]]:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        _logger.debug("alias_file_load_failed", path=str(path), exc_info=True)
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        bucket: {
+            name.lower(): value.lower()
+            for name, value in entries.items()
+            if isinstance(value, str) and name.strip() and value.strip()
+        }
+        for bucket, entries in data.items()
+        if isinstance(entries, dict)
+    }
+
+
+@cache
+def _bundled_aliases() -> dict[str, dict[str, str]]:
+    return _read_aliases(_BUNDLED_ALIASES_PATH)
+
+
+def bundled_mention_patterns() -> dict[str, re.Pattern[str]]:
+    """Compile literal alias and canonical names into the CTI extraction buckets."""
+    names: dict[str, set[str]] = {"actor": set(), "intrusion_set": set(), "tool": set()}
+    for bucket in ("actor", "tool"):
+        for alias, canonical in _bundled_aliases().get(bucket, {}).items():
+            target = bucket
+            if bucket == "actor" and _NUMBERED_GROUP.fullmatch(canonical):
+                target = "intrusion_set"
+            for name in (alias, canonical):
+                if _NUMBERED_GROUP.fullmatch(name):
+                    # Numeric groups already have a dedicated extractor.
+                    continue
+                names[target].add(r"[\s-]+".join(map(re.escape, re.split(r"[\s-]+", name))))
+    return {
+        bucket: re.compile(
+            r"(?<!\w)(?:" + "|".join(sorted(values, key=len, reverse=True)) + r")(?!\w)",
+            re.IGNORECASE,
+        )
+        for bucket, values in names.items()
+        if values
+    }
 
 
 def _escape_typeql_string(value: str) -> str:
@@ -62,28 +114,22 @@ class AliasResolver:
         self._typedb_available: bool | None = None
         self.load()
 
-    def _merge_alias_file(self, path: Path) -> None:
-        if not path.exists():
-            return
-        try:
-            with open(path) as f:
-                data = json.load(f)
-            if not isinstance(data, dict):
-                return
-            for k, v in data.items():
-                if not isinstance(v, dict):
-                    continue
-                bucket = self.aliases.setdefault(k, {})
-                for alias_key, canonical_val in v.items():
-                    if isinstance(alias_key, str) and isinstance(canonical_val, str):
-                        bucket[alias_key.lower()] = canonical_val.lower()
-        except Exception:
-            _logger.debug("alias_file_load_failed", path=str(path), exc_info=True)
-
     def load(self) -> None:
         """Load bundled CTI aliases first, then overlay user-defined overrides."""
-        self._merge_alias_file(_BUNDLED_ALIASES_PATH)
-        self._merge_alias_file(self.alias_file)
+        for data in (_bundled_aliases(), _read_aliases(self.alias_file)):
+            for bucket, entries in data.items():
+                self.aliases.setdefault(bucket, {}).update(entries)
+
+    def resolve_for_index(self, entity_type: str, entity: str) -> str:
+        """Use the extractor's hyphenated spelling for indexed multiword names."""
+        if entity_type in ("actor", "threat_actor", "intrusion_set"):
+            numbered = _NUMBERED_GROUP.fullmatch(entity.strip())
+            if numbered:
+                entity = "".join(numbered.groups())
+        canonical = self.resolve(entity_type, entity)
+        if entity_type in _TYPEDB_TYPE_MAP:
+            return canonical.lower().replace(" ", "-")
+        return canonical
 
     def _try_typedb_resolve(self, entity_type: str, entity_lower: str) -> str | None:
         """Query TypeDB for alias-of relation. Returns canonical name or None."""
