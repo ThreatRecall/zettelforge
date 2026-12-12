@@ -10,12 +10,22 @@ tags:
   - schema
   - python
 last_updated: "2026-12-11"
-version: "2.11.0"
+version: "2.12.0"
 ---
 
 # MemoryManager API Reference
 
-This page covers **v2.11.0 source**. The published package is **v2.10.0**. New keyword arguments and citation checks require the source version. See [qualification results and limitations](qualification.md).
+This page covers **v2.12.0 source**. The published package is **v2.10.0**.
+See the [qualification results and limitations](qualification.md).
+
+## Reviewed decisions
+
+Use `manager.decision_memory(tenant_id="example-team")` to open a
+[DecisionMemory](decision-memory.md) journal next to the manager's notes.
+`record_note_fact` uses the fact's source ID to look up a managed note and
+store a reviewed excerpt. Keep that manager open for the lifetime of the
+binding. Journal reads recheck the current note and access scope. The
+[standalone example](../how-to/replay-a-decision.md) uses an external report.
 
 Module: `zettelforge.memory_manager`
 

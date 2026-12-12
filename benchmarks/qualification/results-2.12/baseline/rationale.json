@@ -1,0 +1,28 @@
+{
+  "command": "python -m benchmarks.qualification.rationale --data ../spec004-data/rationale --output ../results/rationale.json",
+  "counts": {
+    "reports_evaluated": 0,
+    "verified_files": 0
+  },
+  "dataset": "CTI-Rationale v2",
+  "git_blob_ids": {
+    "cti_rationale_chunks_v2.jsonl": "219f083404a0ba0ddd64fe34341ddc60f0f6de09",
+    "cti_rationale_gold_v2.jsonl": "d411dced5ae77a8a4a677f061247c01cb226dee0",
+    "report_split.csv": "4da2d573738db5d974ac3743d594d98b8781b2e1"
+  },
+  "limitations": [
+    "Unlabeled chunks are unjudged and remain in the candidate set.",
+    "Quote recall requires the verbatim evidence span from the annotated chunk. Independent citation support review remains necessary."
+  ],
+  "missing": [
+    "cti_rationale_chunks_v2.jsonl",
+    "cti_rationale_gold_v2.jsonl",
+    "report_split.csv"
+  ],
+  "reason": "Authorized v2 input files unavailable locally. The upstream repository is gated. This adapter never accepts terms or downloads restricted content.",
+  "scope": "Conditional retrieval within each frozen test report. Technique names are queries. No label or rationale fields are indexed.",
+  "sha256": {},
+  "source": "https://huggingface.co/datasets/EbruResul/CTI-Rationale/tree/1fdb3cb68e4dc5189522ef206afdf859fefce852",
+  "status": "unverified",
+  "supplement": "https://www.mdpi.com/article/10.3390/jcp6060190/s1"
+}

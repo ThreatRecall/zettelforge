@@ -18,6 +18,7 @@ the full list of changes per release see
 
 | From -> To | Required action | Data migration? |
 |-----------|-----------------|-----------------|
+| 2.11.0 source -> 2.12.0 source | Choose a private directory and tenant ID for decision memory | Optional new journal on first use |
 | 2.10.0 -> 2.11.0 source | Evaluate on a copy and revisit citation clients | No automatic historical repair |
 | 2.9.x -> 2.10.0 | Upgrade and review the historical evidence below | SQLite adds an index on open |
 | 2.8.x -> 2.9.0 | **Python 3.11+** + fresh venv (`pip install -U zettelforge`); see [Security Update 2.9.0](../security-update-2.9.0.md) | No (auto-backfill on open) |
@@ -30,7 +31,36 @@ the full list of changes per release see
 | 2.0.x -> 2.2.x | Upgrade in two hops via 2.1.x is recommended but not required | **Yes** |
 | < 2.0 | Not supported -- export notes manually, fresh-install 2.2.x | **Yes** |
 
-## Evaluate the 2.11.0 source candidate
+## Evaluate v2.12.0 decision memory
+
+Use a fresh environment and a disposable copy of each tenant's data. Install
+the reviewed source checkout with `python -m pip install -e .`. If coming from
+v2.10.0, follow the evidence checks below as well.
+
+1. Choose a stable tenant ID and a private directory. Keep all notes, vector
+   indexes, configuration, clock, logs and backups separate per tenant. The
+   journal checks its tenant binding. The host enforces authorization.
+2. Run the [decision replay example](replay-a-decision.md) before connecting a
+   real feed. Verify both an allowed and a denied read after reopening the
+   store. Existing mutable edges have no trustworthy knowledge timestamps.
+   Start recording reviews now and preserve earlier source archives separately.
+3. The first call to `DecisionMemory` or `manager.decision_memory` creates
+   `decisions.sqlite3`. Stop writers before copying or restoring the whole
+   data directory. Include the journal and any SQLite companion files.
+   Verify the original tenant binding and evidence access after restoration.
+4. For rollback, stop clients and restore the matching environment and data
+   snapshot. Older versions cannot read new decision history. Preserve it
+   separately under the same access restrictions before restoring a backup.
+   A vector rebuild cannot recover the journal.
+
+**Concurrent edits.** A delayed consolidation in earlier source versions could
+restore a stale snapshot. The SQLite path now changes only the tier after
+checking the evidence and its lifecycle. Check earlier records against your
+source archive if an edit or restriction appears to have disappeared. External
+storage adapters must implement an atomic `promote_consolidated` operation.
+The default skips promotion when this capability is absent.
+
+## Evaluate the 2.11.0 evidence and retrieval changes
 
 The published package remains 2.10.0. Review the [qualification results](../reference/qualification.md) before deciding whether to switch.
 

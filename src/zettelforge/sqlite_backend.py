@@ -792,6 +792,36 @@ class SQLiteBackend(StorageBackend):
         )
         return True
 
+    def promote_consolidated(self, candidate: MemoryNote) -> bool:
+        """Set only the epistemic tier if the evidence and its eligibility still match.
+
+        An explicit-ID edit can retain both the version and the update timestamp.
+        Compare the actual eligibility fields in the same statement as the write.
+        """
+        meta = candidate.metadata
+        with self.write_transaction():
+            changed = self._conn.execute(
+                """UPDATE notes SET tier = 'A'
+                   WHERE id = ? AND version = ? AND created_at = ? AND updated_at IS ?
+                   AND content_raw = ? AND domain = ? AND tlp IS ? AND tier = ?
+                   AND persistence_semantics IS ? AND ttl_anchor IS ? AND ttl IS ?
+                   AND COALESCE(superseded_by, '') = ''""",
+                (
+                    candidate.id,
+                    candidate.version,
+                    candidate.created_at,
+                    candidate.updated_at,
+                    candidate.content.raw,
+                    meta.domain,
+                    meta.tlp,
+                    meta.tier,
+                    meta.persistence_semantics,
+                    meta.ttl_anchor,
+                    meta.ttl,
+                ),
+            )
+            return changed.rowcount == 1
+
     def update_memory_tier(self, note_id: str, tier: str) -> None:
         with self.write_transaction():
             self._conn.execute("UPDATE notes SET memory_tier = ? WHERE id = ?", (tier, note_id))

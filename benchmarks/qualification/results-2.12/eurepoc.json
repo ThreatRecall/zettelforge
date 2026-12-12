@@ -1,0 +1,63 @@
+{
+  "as_of_precision": 1.0,
+  "as_of_recall": 1.0,
+  "command": "python -m benchmarks.qualification.eurepoc --data ../spec004-data/eurepoc --output ../results/eurepoc.json",
+  "config": {
+    "backend": "sqlite",
+    "baseline": "826ff366694351e7e64e74659ba2f5bbbed1dc78",
+    "embedding": "nomic-ai/nomic-embed-text-v1.5-Q",
+    "embedding_provider": "fastembed",
+    "embedding_threads": 2,
+    "enrichment": false,
+    "fastembed": "0.9.1",
+    "generative_llm": false,
+    "lancedb": "0.42.1",
+    "llm": "mock",
+    "logical_cpus": 16,
+    "platform": "Windows",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "product": "2.12.0",
+    "python": "3.12.13",
+    "rerank_threads": null,
+    "reranker": null,
+    "source_sha256": "591861cd251e831dc1a0fa934a21e3e3301d76f703ad9dda7d0c16d9c0a6e61c",
+    "sqlite": "3.50.4"
+  },
+  "counts": {
+    "correct_claim_cutoff_pairs": 1730,
+    "cutoffs": 1838,
+    "exact_cutoffs": 1838,
+    "excluded_missing_or_invalid_day": 2565,
+    "excluded_unnamed_claimant": 64,
+    "excluded_unnamed_initiator": 962,
+    "expected_claim_cutoff_pairs": 1730,
+    "final_matched": 1562,
+    "future_claims_returned": 0,
+    "incidents": 866,
+    "legacy_final_matched": 1562,
+    "legacy_reopened_exact_cutoffs": 1838,
+    "legacy_reopened_unexpected": 0,
+    "multiple_claim_dates": 88,
+    "multiple_initiators_all_retained": 83,
+    "multiple_named_initiators": 83,
+    "raw_rows": 5217,
+    "repeated_projections": 64,
+    "returned_claim_cutoff_pairs": 1730,
+    "sqlite_reopened_exact_cutoffs": 1838,
+    "sqlite_reopened_unexpected": 0,
+    "unique_claims": 1562
+  },
+  "dataset": "EuRepoC attribution v1.3",
+  "license": "CC BY-NC 4.0, noncommercial research",
+  "limitations": [
+    "The input supplies assertions. This tests retention, provenance and temporal filtering, not extraction, resolution or attribution accuracy.",
+    "Incident, named initiator and claimant (actor, company, country) are opaque keys. Source is keyed by attribution ID and claimant.",
+    "Valid from midnight UTC on attribution day with no inferred retraction. Multiple names can reflect joint activity or competing claims.",
+    "Each cutoff weights each known claim once. The legacy count inspects the live JSONL compatibility graph separately from SQLite."
+  ],
+  "scope": "Structured graph replay via ingest_relationship and get_entity_relationships at each claim day and one day before the first.",
+  "sha256": {
+    "https://zenodo.org/records/14965395/files/eurepoc_attribution_dataset_1.3.csv?download=1": "a39030626d7b2187dc7831d765f16a42391406038c0939b0d529d4ca44e32b23"
+  },
+  "status": "measured"
+}

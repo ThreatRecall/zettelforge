@@ -1,9 +1,11 @@
-# Reproducing Specs 004 and 005
+# Reproducing Specs 004 through 006
 
 The [runner](run.py) supports the tagged [v2.10.0 release](https://github.com/ThreatRecall/zettelforge/tree/v2.10.0)
-and the v2.11.0 source candidate. [Spec 004](../../specs/004-independent-benchmarks/spec.md)
+and the v2.11.0 and v2.12.0 source trees. [Spec 004](../../specs/004-independent-benchmarks/spec.md)
 defines the [baseline](README.md). [Spec 005](../../specs/005-evidence-integrity/spec.md)
-defines the [candidate comparison](results-2.11/README.md). Only aggregate data belongs in Git.
+defines the [candidate comparison](results-2.11/README.md). [Spec 006](../../specs/006-decision-memory/spec.md) adds a
+[paired v2.11.0 and v2.12.0 run](results-2.12/README.md) and a separate
+controlled replay benchmark. Only aggregate data belongs in Git.
 
 ## Run
 
@@ -16,12 +18,18 @@ for noncommercial research with permission to use all selected datasets.
 
 ```sh
 python -m pip install -e ".[dev]" fastembed==0.9.1 lancedb==0.42.1 pyarrow==26.0.1
-python -m pytest tests -q -k "spec004 or spec005"
+python -m pytest tests -q -k "spec004 or spec005 or spec006 or decision or consolidation"
 python -m benchmarks.qualification.run --data ../zf-data --output ../zf-candidate --noncommercial-research
-python -m benchmarks.qualification.compare benchmarks/qualification/results ../zf-candidate --output ../zf-deltas.json
+python -m benchmarks.qualification.compare benchmarks/qualification/results-2.12/baseline ../zf-candidate --output ../zf-deltas.json
+python -m benchmarks.qualification.decisions --expect-version 2.12.0 --output ../zf-decisions.json
 ```
 
-To remeasure the baseline, use a separate clean clone at tag `v2.10.0` and a separate
+For a fresh v2.11.0 baseline use the [paired instructions](results-2.12/README.md).
+The runner requires the full Git history containing `826ff36` and the `v2.10.0` tag.
+To repeat the earlier v2.10.0 to v2.11.0 comparison use
+`python -m benchmarks.qualification.compare benchmarks/qualification/results benchmarks/qualification/results-2.11 --output ../zf-previous.json`.
+
+To remeasure the original baseline, use a separate clean clone at tag `v2.10.0` and a separate
 virtual environment. Copy only this branch's `benchmarks/qualification` directory
 into that clone, install the released checkout in editable mode with the same
 dependencies, then run the suite with a new output directory. The product guard

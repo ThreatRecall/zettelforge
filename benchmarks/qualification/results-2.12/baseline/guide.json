@@ -1,0 +1,113 @@
+{
+  "command": "python -m benchmarks.qualification.guide --data ../spec004-data/guide --output ../results/guide.json",
+  "limitations": [
+    "Third-party grade/organization-stratified GUIDE_Train aggregation, not the official test partition. Upstream grouping used IncidentId alone. Raw evidence parity not verified.",
+    "Anonymized timestamps are perturbed. Aggregate alert features span each incident. This is an offline proxy, not live triage or a reconstruction of decisions at alert time.",
+    "Eligibility favors organizations with diverse history. Incident outcomes are not relevance judgments. The small cohort and single host do not establish production performance."
+  ],
+  "metrics": {
+    "corrected": 6,
+    "delta_macro_f1": 0.006383573577828261,
+    "new_errors": 1,
+    "no_memory": {
+      "f1": {
+        "BenignPositive": 0.9223300970873787,
+        "FalsePositive": 0.8780487804878049,
+        "TruePositive": 0.7906976744186046
+      },
+      "macro_f1": 0.8636921839979294,
+      "n": 330,
+      "support": {
+        "BenignPositive": 207,
+        "FalsePositive": 99,
+        "TruePositive": 24
+      },
+      "tp_recall": 0.7083333333333334
+    },
+    "paired_organization_bootstrap_95pct_delta_macro_f1": [
+      -0.008010345161061139,
+      0.029766597858026156
+    ],
+    "prediction_changes": 8,
+    "with_memory": {
+      "f1": {
+        "BenignPositive": 0.9375,
+        "FalsePositive": 0.9,
+        "TruePositive": 0.7727272727272727
+      },
+      "macro_f1": 0.8700757575757576,
+      "n": 330,
+      "support": {
+        "BenignPositive": 207,
+        "FalsePositive": 99,
+        "TruePositive": 24
+      },
+      "tp_recall": 0.7083333333333334
+    }
+  },
+  "run": {
+    "backend": "SQLite and LanceDB",
+    "calls": 330,
+    "enrichment": false,
+    "ingest_seconds": 48.44259430000238,
+    "ingested": 704,
+    "k": 5,
+    "neighbors": 1650,
+    "p50_ms": 35.348,
+    "p95_ms": 69.851,
+    "queries": 330,
+    "rejections": 0,
+    "rerank": false,
+    "timing_scope": "One manager recall per query including access tracking, after ingestion. Excludes model initialization, voting and bootstrap."
+  },
+  "runtime": {
+    "baseline": "cce4044c401f87b063c0c51462ce54c51c8e9ac5",
+    "embedding": "nomic-ai/nomic-embed-text-v1.5-Q",
+    "embedding_threads": 8,
+    "enrichment": false,
+    "fastembed": "0.9.1",
+    "generative_llm": false,
+    "lancedb": "0.42.1",
+    "logical_cpus": 16,
+    "platform": "Windows",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "product": "2.11.0",
+    "python": "3.12.13",
+    "rerank_threads": null,
+    "reranker": null,
+    "source_sha256": "e021215e3e077608b332e357347153a46ffcdea8a157afc4f5a4a30183fcda7b",
+    "sqlite": "3.50.4"
+  },
+  "scope": {
+    "bootstrap": "1000 paired organization resamples, seed 42. Zero F1 for absent classes.",
+    "classifier": "Category grade counts plus one vote distributed by organization history. The retrieval arm adds one grade vote per returned neighbor. Ties follow listed class order.",
+    "excluded_incidents": 28966,
+    "excluded_organizations": 3368,
+    "features": [
+      "top_category",
+      "top_detector",
+      "top_alert_title",
+      "mitre_techniques"
+    ],
+    "history_per_organization": 32,
+    "included_organizations": 22,
+    "split": "Earliest distinct histories by last_seen, then first distinct queries by first_seen strictly after all history. No repeated projected texts within an organization.",
+    "test_per_organization": 15,
+    "tie_order": [
+      "BenignPositive",
+      "FalsePositive",
+      "TruePositive"
+    ]
+  },
+  "source": {
+    "incident_count": 30000,
+    "license": "CDLA-Permissive-2.0 (GUIDE)",
+    "organization_count": 3390,
+    "original": "https://www.kaggle.com/datasets/Microsoft/microsoft-security-incident-prediction",
+    "projection": "https://github.com/salma-1212/poc-soc-triage/blob/f7eb79f0543ab4a5de33aa3b9bee5573ee153b0b/01_extract_and_simulate.py",
+    "sha256": "19b76c84ac663b98e6866c46cc4e22e92c81f0df7c09f6344427bd04e9cc184b",
+    "subset": "https://raw.githubusercontent.com/salma-1212/poc-soc-triage/f7eb79f0543ab4a5de33aa3b9bee5573ee153b0b/data/incidents_dataset.csv"
+  },
+  "status": "measured",
+  "track": "Microsoft GUIDE incident outcome proxy"
+}

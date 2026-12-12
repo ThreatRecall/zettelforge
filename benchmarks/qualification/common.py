@@ -18,14 +18,32 @@ from pathlib import Path
 from urllib.request import urlopen
 
 BASELINE = "cce4044c401f87b063c0c51462ce54c51c8e9ac5"
+PREVIOUS = "2.11.0"
+PREVIOUS_COMMIT = "826ff366694351e7e64e74659ba2f5bbbed1dc78"
+PREVIOUS_SHA256 = "e021215e3e077608b332e357347153a46ffcdea8a157afc4f5a4a30183fcda7b"
+CANDIDATE = "2.12.0"
+# Each receipt names the baseline in force when it was measured.
+BASELINES = {"2.10.0": BASELINE, PREVIOUS: BASELINE, CANDIDATE: PREVIOUS_COMMIT}
 
 
-CANDIDATE = "2.11.0"
+def verify_identity(name, row, release, fingerprint):
+    """Bind each measurement to exactly one release and source revision."""
+    meta = row.get("runtime", row.get("config", {}))
+    if (
+        ("runtime" in row and "config" in row)
+        or row.get("version", release) != release
+        or meta.get("baseline") != BASELINES[release]
+        or meta.get("product") != release
+    ):
+        raise ValueError(f"Missing or inconsistent release identity for {name}")
+    if release != "2.10.0" and meta.get("source_sha256") != fingerprint:
+        raise ValueError(f"Different product source for {name}")
 
 
-def product_digest():
+def product_digest(root: Path | None = None):
     """Identify the measured source tree independent of Git line-ending conversions."""
-    root = Path(__file__).resolve().parents[2]
+    if root is None:
+        root = Path(__file__).resolve().parents[2]
     files = [root / "config.default.yaml", root / "pyproject.toml"]
     files.extend(
         p
@@ -83,7 +101,7 @@ def runtime():
         from zettelforge import __version__
         from zettelforge.config import get_config
 
-        if __version__ not in {"2.10.0", CANDIDATE}:
+        if __version__ not in BASELINES:
             raise RuntimeError("Unexpected product version")
         cfg = get_config()
         cfg.llm.fallback = ""
@@ -92,7 +110,7 @@ def runtime():
         meta = {
             "product": __version__,
             "source_sha256": product_digest(),
-            "baseline": BASELINE,
+            "baseline": BASELINES[__version__],
             "platform": platform.system(),
             "processor": platform.processor(),
             "logical_cpus": os.cpu_count(),

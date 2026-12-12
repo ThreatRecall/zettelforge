@@ -4,7 +4,7 @@
 
 **Local, source-linked memory for cyber threat intelligence.**
 
-Store analyst notes and reports, look up an actor by alias, and trace an answer back to the evidence behind it. ZettelForge exposes the same SQLite-backed memory to Python applications and MCP clients.
+Store analyst notes and reports, look up an actor by alias, and trace an answer back to the evidence behind it. Python applications and MCP clients can share a local note store. Python applications can also record reviewed decisions and replay their evidence.
 
 ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes text and embeddings, and keeps a graph of observations and relationships. Local retrieval requires no API key. Preload models for offline use and review provider settings before handling marked content.
 
@@ -19,7 +19,7 @@ ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes tex
 
 **[Star](https://github.com/ThreatRecall/zettelforge) · [`pip install zettelforge`](https://pypi.org/project/zettelforge/) · [Docs](https://docs.threatrecall.ai/) · [ThreatRecall (hosted)](https://threatrecall.ai) · [Changelog](CHANGELOG.md)**
 
-> **Release status**  Package installs use [v2.10.0](https://github.com/ThreatRecall/zettelforge/releases/tag/v2.10.0). The **v2.11.0 source candidate** fixes a reproducible ID collision and expired evidence in actor lookup and synthesis. It also changes technique search, claim history and citation checks. [See the comparison and remaining qualification gaps](docs/reference/qualification.md).
+> **Release status**  Package installs use [v2.10.0](https://github.com/ThreatRecall/zettelforge/releases/tag/v2.10.0). The **v2.12.0 source candidate** adds [decision memory](docs/how-to/replay-a-decision.md) to the evidence and retrieval changes in v2.11.0. See the [benchmark comparison and qualification limits](docs/reference/qualification.md).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ThreatRecall/zettelforge/master/docs/assets/demo.gif" width="720" alt="ZettelForge demo -- CTI agentic memory in action">
@@ -34,28 +34,36 @@ the recent-note index on open. Review historical supersession and graph
 links before relying on them. See the [upgrade guide](docs/how-to/upgrade.md)
 for TLP review and offline vector recovery.
 
+## Replay an analyst decision
+
+An analyst closes a case on Wednesday under a documented exception. On Friday
+the policy owner reports that the exception ended Tuesday. Which evidence did
+the analyst have, and does the corrected record still support the decision?
+
+The optional **decision memory** journal records the verdict, rationale, policy
+version and exact evidence revisions. Compare the facts known at each review
+time, follow typed relationships and find precedents that are still eligible
+under the same policy. A prior verdict never authorizes a new exception.
+
+Install the source checkout with `python -m pip install -e .` and
+[run the example](docs/how-to/replay-a-decision.md). The journal is local to a
+tenant's directory. It is available through the [Python API](docs/reference/decision-memory.md)
+and stays separate from automatic extraction and MCP tools.
+
 ## The problem
 
-Every SOC loses analysts. When they leave, investigation context, actor attribution, and environment-specific false-positive patterns go with them. Their replacements re-open the same tickets, re-read the same reports, and re-build the same mental models from scratch.
+An analyst taking over an investigation needs to find the reports behind a
+verdict, recognize aliases across sources, check sharing restrictions and
+decide whether a previous exception still applies.
 
-General-purpose AI memory systems don't fix this for security teams. They can't tell APT28 from Fancy Bear, don't know that CVE-2024-3094 is the XZ Utils backdoor, can't parse Sigma or YARA, and have no concept of MITRE ATT&CK technique IDs or TLP sharing boundaries. When a CTI analyst gives them a year of intel reports, they get back fuzzy semantic search over chat history.
-
-ZettelForge was built for analysts who think in threat graphs. It extracts CVEs, threat actors, IOCs (including defanged indicators), and ATT&CK techniques automatically, resolves aliases across naming conventions, records co-mentions and asserted relationships in a temporal knowledge graph, enforces TLP 2.0 boundaries, and retrieves memories using 3-way intent-aware hybrid search -- all in-process, with no external API dependency.
-
-For measured behavior on public reports, passages and incident data, see the [independent benchmark results](benchmarks/qualification/results-2.11/README.md). The [earlier benchmark report](benchmarks/BENCHMARK_REPORT.md) covers different tasks and models.
-
-| Capability | ZettelForge | Mem0 | Graphiti | Cognee |
-|---|---|---|---|---|
-| CTI entity extraction & IOC refanging (24 types) | Yes | No | No | No |
-| STIX 2.1 ontology & temporal edge validity | Yes | No | Partial | No |
-| Threat actor alias resolution | Yes (offline vocabulary and custom aliases) | No | No | No |
-| 3-way hybrid search (Vector + Graph + CTI FTS5 BM25) | Yes | No | No | No |
-| TLP 2.0 read filtering & fail-closed cloud egress guard | Yes | No | No | No |
-| Knowledge graph with causal triples | Yes | No | Yes | Yes |
-| Intent-classified retrieval (5 types) | Yes | No | No | No |
-| In-process / no external API required | Yes | No | No | No |
-| Audit logs in OCSF schema | Yes | No | No | No |
-| MCP server (Claude Code / Desktop) | Yes | No | No | No |
+| Analyst question | Where to start |
+|---|---|
+| Which reports mention an actor under another name? | [Resolve aliases](docs/how-to/resolve-aliases.md) |
+| How are exact technique IDs and passages ranked? | [Retrieval policies](docs/reference/retrieval-policies.md) |
+| Which source supports a generated answer? | [Inspect citations and excerpts](docs/reference/memory-manager-api.md) |
+| What could the original reviewer see? | [Replay a decision](docs/how-to/replay-a-decision.md) |
+| What works through MCP? | [Tools and handling filters](docs/reference/mcp-protocol.md) |
+| How well does it work on public reports? | [Paired results and limits](benchmarks/qualification/results-2.12/README.md) |
 
 ## Data Pipeline
 <p align="center">
@@ -234,7 +242,16 @@ Seven tools are exposed: `zettelforge_remember`, `zettelforge_recall` (excludes 
 
 ## Benchmarks
 
-Across 306 technique-ID queries on 182 CyberThreat-Eval reports, reranked Recall@10 rose from **5.49% to 18.87%**. The corresponding first-run p95 went from **127 to 160 ms**. Known labels are a search proxy. Automatic relationship extraction still recovered **0 of 243** mapped AZERG triples.
+[Spec 006](specs/006-decision-memory/spec.md) tests late corrections, competing
+writers, stale feeds, restricted evidence and policy-scoped precedent search.
+The [v2.12.0 comparison](benchmarks/qualification/results-2.12/README.md)
+found all 49 time pairs exact and all 20 replay checks passing. The 14
+shared tracks matched across 263 non-timing values, including full-report
+technique ID Recall@10 of 18.87% and chunked Recall@10 of 20.80%. A separate
+concurrency test caught a stale note overwrite. The SQLite fix preserves
+edits and deletions that occur during background consolidation.
+
+In the earlier comparison of **v2.10.0 and v2.11.0**, across 306 technique-ID queries on 182 CyberThreat-Eval reports, reranked Recall@10 rose from **5.49% to 18.87%**. The corresponding first-run p95 went from **127 to 160 ms**. Known labels are a search proxy. Automatic relationship extraction still recovered **0 of 243** mapped AZERG triples.
 
 The [Spec 004 baseline](benchmarks/qualification/README.md) found three controlled failures on v2.10.0. The [Spec 005 candidate](specs/005-evidence-integrity/spec.md) passed all 32 controlled checks and the 100 allowed or denied source decisions. **Production qualification remains open.** Blinded analyst judgments, independently reviewed claim support, a later confirmation set and target-host budgets are still missing. See the [results](benchmarks/qualification/results-2.11/README.md) and [reproduction protocol](benchmarks/qualification/PROTOCOL.md).
 

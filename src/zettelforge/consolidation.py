@@ -293,16 +293,15 @@ class ConsolidationEngine:
                 # For now, mark consolidation-eligible notes with a TAN tier
                 for note in candidate_notes:
                     if note.id not in contradictions:
-                        # Promote to TAN by updating tier
-                        if hasattr(note.metadata, "tier"):
-                            note.metadata.tier = "A"  # Tier A = consolidated/stable
+                        # The scan ran outside a write transaction. Never persist
+                        # its snapshot over a concurrent correction or deletion.
                         try:
-                            self._mm.store._rewrite_note(note)
+                            if self._mm.store.promote_consolidated(note):
+                                report["notes_consolidated"] += 1
                         except Exception as e:
                             self._logger.warning(
                                 "tier_persist_failed", note_id=note.id, error=str(e)
                             )
-                        report["notes_consolidated"] += 1
 
             # Reset EPG state after consolidation
             self._detector.reset()

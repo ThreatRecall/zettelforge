@@ -33,8 +33,8 @@ pip install -e .[dev]
 
 ## Independent public benchmarks
 
-The [qualification report](../reference/qualification.md) compares the 2.11.0 source candidate
-with the archived 2.10.0 measurements. Run from a clean checkout with Git tags, the editable
+The [qualification report](../reference/qualification.md) compares the 2.12.0 source candidate
+with a fresh 2.11.0 run. The earlier 2.10.0 comparison remains available. Run from a clean checkout with Git tags, the editable
 package and the dependencies in the [protocol](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/PROTOCOL.md).
 Keep the input directory outside the repository. A minimal controlled run is available without research corpora.
 
@@ -46,11 +46,25 @@ For authorized noncommercial research, run all tracks and compare the two invent
 
 ```bash
 python -m benchmarks.qualification.run --data ../zf-data --output ../zf-candidate --noncommercial-research
-python -m benchmarks.qualification.compare benchmarks/qualification/results ../zf-candidate --output ../zf-deltas.json
+python -m benchmarks.qualification.compare benchmarks/qualification/results-2.12/baseline ../zf-candidate --output ../zf-deltas.json
 ```
 
 The comparison expects the public evidence set. The runner records missing restricted data and analyst judgments as unverified.
 Review `failed_checks`, `omitted`, `partial` and `unverified` before interpreting deltas. A completed run alone cannot certify a deployment.
+
+## Decision replay in v2.12.0 source
+
+Run the controlled scenario with synthetic evidence. It uses temporary stores,
+a simulated clock and no hosted service.
+
+```bash
+python -m benchmarks.qualification.decisions --expect-version 2.12.0 --output ../decisions.json
+```
+
+Check `failed_checks` as well as the grid of effective and knowledge times.
+See the [paired run instructions and results](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.12/README.md)
+to reproduce the v2.11.0 control with the same script. Only the candidate
+has a reviewed decision journal. Blinded analyst judgments remain outstanding.
 
 ## Source retrieval and storage cost in v2.10.0
 

@@ -1,0 +1,122 @@
+{
+  "benchmark": "annoctr",
+  "command": "python -m benchmarks.qualification.annoctr --data ../spec004-data/annoctr --output ../results/annoctr.json",
+  "config": {
+    "backend": "sqlite",
+    "baseline": "826ff366694351e7e64e74659ba2f5bbbed1dc78",
+    "embedded_notes": 445,
+    "embedding": "nomic-ai/nomic-embed-text-v1.5-Q",
+    "embedding_provider": "fastembed",
+    "embedding_threads": 8,
+    "enrichment": false,
+    "fastembed": "0.9.1",
+    "generative_llm": false,
+    "lancedb": "0.42.1",
+    "llm": "mock",
+    "logical_cpus": 16,
+    "platform": "Windows",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "product": "2.12.0",
+    "python": "3.12.13",
+    "rerank_threads": null,
+    "reranker": null,
+    "source_sha256": "591861cd251e831dc1a0fa934a21e3e3301d76f703ad9dda7d0c16d9c0a6e61c",
+    "sqlite": "3.50.4"
+  },
+  "excluded_links": {
+    "MALWARE": 421,
+    "TACTIC": 255,
+    "TECHNIQUE": 977
+  },
+  "ingestion": {
+    "blocked_report_writes": {},
+    "reports": 34,
+    "reports_with_any_notes": 34,
+    "stored_notes": 445
+  },
+  "inputs": {
+    "links": {
+      "sha256": "c49b93f49f87754e6470504fed32c76ff6c2d5a3cb11c6496fe93f13836b6b34",
+      "url": "https://raw.githubusercontent.com/boschresearch/anno-ctr-lrec-coling-2024/d510b6949e1938d47c93a43eedd562dc538439dc/AnnoCTR/linking_mitre_only/test.jsonl"
+    },
+    "ner": {
+      "sha256": "5d776f6cf7b9a3f59427cf9e0027372a52953477501423a67f090016ed04af68",
+      "url": "https://raw.githubusercontent.com/boschresearch/anno-ctr-lrec-coling-2024/d510b6949e1938d47c93a43eedd562dc538439dc/AnnoCTR/ner_json/test.json"
+    }
+  },
+  "license": "CC BY-SA 4.0",
+  "limitations": [
+    "Test reports reconstructed from tokenized sentences. Canonical titles query the stored actor and tool index only after ingestion. Exhaustive source recall can benefit from other mentions in the same report.",
+    "Isolated probes supply the human mention boundary. Score the resolved output against the independent title and separately against both names resolved with the shipped aliases. No external ID is predicted.",
+    "Different surface means unequal after case folding and collapsing spaces and hyphens. Includes spelling variants. Other entity classes are excluded from alias scores.",
+    "Standalone date spans score exact normalized text per sentence in the deterministic temporal field. No inference about normalized time or relationship validity."
+  ],
+  "metrics": {
+    "date_surfaces": {
+      "gold_date_spans": 272,
+      "matched": 114,
+      "orphan_inside_tags_as_starts": 1,
+      "recall": 0.419118,
+      "temporal_outputs": 195
+    },
+    "entity_links": {
+      "GROUP": {
+        "isolated_mentions": {
+          "all": {
+            "detected": 74,
+            "equivalent_recall": 0.253521,
+            "exact_title": 48,
+            "exact_title_recall": 0.225352,
+            "gold": 213,
+            "resolver_equivalent": 54
+          },
+          "different_surface": {
+            "detected": 25,
+            "equivalent_recall": 0.074627,
+            "exact_title": 4,
+            "exact_title_recall": 0.059701,
+            "gold": 67,
+            "resolver_equivalent": 5
+          }
+        },
+        "report_lookup": {
+          "distinct_queries": 26,
+          "found": 14,
+          "gold_title_document_pairs": 30,
+          "k_notes": 446,
+          "recall": 0.466667
+        }
+      },
+      "TOOL": {
+        "isolated_mentions": {
+          "all": {
+            "detected": 17,
+            "equivalent_recall": 0.326923,
+            "exact_title": 17,
+            "exact_title_recall": 0.326923,
+            "gold": 52,
+            "resolver_equivalent": 17
+          },
+          "different_surface": {
+            "detected": 6,
+            "equivalent_recall": 0.545455,
+            "exact_title": 6,
+            "exact_title_recall": 0.545455,
+            "gold": 11,
+            "resolver_equivalent": 6
+          }
+        },
+        "report_lookup": {
+          "distinct_queries": 12,
+          "found": 5,
+          "gold_title_document_pairs": 12,
+          "k_notes": 446,
+          "recall": 0.416667
+        }
+      }
+    }
+  },
+  "sentences": 3059,
+  "split": "test",
+  "version": "2.12.0"
+}

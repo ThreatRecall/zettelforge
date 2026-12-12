@@ -1,0 +1,121 @@
+{
+  "annotated_spans": {
+    "Action": 1468,
+    "Infrastructure_Indicator": 994,
+    "MalwareTool": 576,
+    "ThreatActor": 502
+  },
+  "benchmark": "smah",
+  "command": "python -m benchmarks.qualification.smah --data ../spec004-data/smah --output ../results/smah.json",
+  "config": {
+    "backend": "sqlite",
+    "baseline": "826ff366694351e7e64e74659ba2f5bbbed1dc78",
+    "embedded_notes": 532,
+    "embedding": "nomic-ai/nomic-embed-text-v1.5-Q",
+    "embedding_provider": "fastembed",
+    "embedding_threads": 8,
+    "enrichment": false,
+    "fastembed": "0.9.1",
+    "generative_llm": false,
+    "lancedb": "0.42.1",
+    "llm": "mock",
+    "logical_cpus": 16,
+    "platform": "Windows",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "product": "2.12.0",
+    "python": "3.12.13",
+    "rerank_threads": null,
+    "reranker": null,
+    "source_sha256": "591861cd251e831dc1a0fa934a21e3e3301d76f703ad9dda7d0c16d9c0a6e61c",
+    "sqlite": "3.50.4"
+  },
+  "entity_mapping": {
+    "Infrastructure_Indicator": [
+      "ipv4",
+      "ipv6",
+      "asn",
+      "cidr",
+      "domain",
+      "url",
+      "email",
+      "md5",
+      "sha1",
+      "sha256",
+      "cve"
+    ],
+    "MalwareTool": [
+      "tool"
+    ],
+    "ThreatActor": [
+      "actor",
+      "intrusion_set"
+    ]
+  },
+  "ingestion": {
+    "blocked_report_writes": {},
+    "reports": 20,
+    "reports_with_any_notes": 20,
+    "stored_notes": 532
+  },
+  "inputs": {
+    "data": {
+      "sha256": "c32bd166e893683800121ae9e13197770a345987912dc9dc31f0be19d9693b5a",
+      "url": "https://raw.githubusercontent.com/davidmohaisen/SMAH-CTI/25b9e6e0946b2b47b4a4a43d05de1f2b0960b157/data/SMAH-CTI.json"
+    },
+    "split": {
+      "sha256": "1283015bcc2d3b446c052494677780c9e2e5bb567a1e990d033493803e8526fc",
+      "url": "https://raw.githubusercontent.com/davidmohaisen/SMAH-CTI/25b9e6e0946b2b47b4a4a43d05de1f2b0960b157/splits/test_report_ids.json"
+    }
+  },
+  "license": "CC BY-NC 4.0",
+  "limitations": [
+    "Ordered, whitespace-normalized text in committed notes for the same source. All test sentences count, including blocked reports. Relevance is an evaluation stratum, not a search judgment.",
+    "Standalone deterministic extraction uses all sentences independently, including those absent from storage. Exact case-folded text with spaces and hyphens unified, unique per sentence and label. No span offsets are predicted.",
+    "MalwareTool and Infrastructure_Indicator are broader than the mapped product types. Action has no matching output. Technique IDs test literal detection only, without inference."
+  ],
+  "metrics": {
+    "retention_by_relevance": {
+      "no": {
+        "intact": 1554,
+        "retention": 1.0,
+        "sentences": 1569,
+        "single_chunk_retention": 0.99044,
+        "stored": 1569
+      },
+      "yes": {
+        "intact": 852,
+        "retention": 1.0,
+        "sentences": 862,
+        "single_chunk_retention": 0.988399,
+        "stored": 862
+      }
+    },
+    "standalone_sentence_extraction": {
+      "Infrastructure_Indicator": {
+        "gold": 985,
+        "matched": 12,
+        "recall": 0.012183
+      },
+      "MalwareTool": {
+        "gold": 569,
+        "matched": 45,
+        "recall": 0.079086
+      },
+      "ThreatActor": {
+        "gold": 499,
+        "matched": 94,
+        "recall": 0.188377
+      },
+      "technique_id": {
+        "gold": 922,
+        "matched": 11,
+        "recall": 0.011931
+      }
+    }
+  },
+  "split": "test",
+  "unmapped_spans": {
+    "Action": 1468
+  },
+  "version": "2.12.0"
+}

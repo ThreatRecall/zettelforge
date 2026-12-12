@@ -80,6 +80,12 @@ class StorageBackend(ABC):
         """Delete a note by ID.  Returns True if the note existed."""
         ...
 
+    def promote_consolidated(self, candidate: MemoryNote) -> bool:
+        """Promote only the observed version. Never restore a missing or superseded row."""
+        # A nontransactional backend must opt in with its own atomic update.
+        # The default write_transaction is a no-op and cannot prevent lost writes.
+        return False
+
     def update_memory_tier(self, note_id: str, tier: str) -> None:
         """Update only lifecycle metadata without rewriting a stale snapshot."""
         with self.write_transaction():

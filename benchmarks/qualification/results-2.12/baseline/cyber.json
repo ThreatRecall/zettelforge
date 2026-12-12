@@ -1,0 +1,663 @@
+{
+  "chunk_size": 0,
+  "command": "python -m benchmarks.qualification.cyber --data DATA/cyber --chunk-size 0 --output OUT.json",
+  "ingestion": {
+    "body_chars": 1280057,
+    "failed_writes_by_type": {},
+    "notes": 182,
+    "notes_over_1000_chars": 182,
+    "notes_over_256_chars": 182,
+    "seconds": 128.936,
+    "source_count": 182,
+    "stored_sources": 182
+  },
+  "known_pairs": 1511,
+  "license": "MIT per dataset card",
+  "limits": "Derived queries and known positives only. FTS5 returns notes and cosine returns IDs. Neither component runs the manager policy and access pipeline. One warm ordered pass per arm. Top ten notes collapsed to sources without backfilling.",
+  "metrics": {
+    "id": {
+      "cosine": {
+        "all": {
+          "calls": 306,
+          "hit1": 0.029412,
+          "hit10": 0.189542,
+          "mrr10": 0.064742,
+          "p50_ms": 25.401,
+          "p95_ms": 52.393,
+          "recall10": 0.051127,
+          "recall5": 0.024132
+        },
+        "five_plus": {
+          "calls": 96,
+          "hit1": 0.052083,
+          "hit10": 0.4375,
+          "mrr10": 0.142051,
+          "p50_ms": 25.079,
+          "p95_ms": 52.975,
+          "recall10": 0.058801,
+          "recall5": 0.023969
+        },
+        "one": {
+          "calls": 121,
+          "hit1": 0.024793,
+          "hit10": 0.057851,
+          "mrr10": 0.029841,
+          "p50_ms": 26.333,
+          "p95_ms": 50.306,
+          "recall10": 0.057851,
+          "recall5": 0.033058
+        },
+        "two_to_four": {
+          "calls": 89,
+          "hit1": 0.011236,
+          "hit10": 0.101124,
+          "mrr10": 0.028803,
+          "p50_ms": 24.426,
+          "p95_ms": 55.817,
+          "recall10": 0.033708,
+          "recall5": 0.012172
+        }
+      },
+      "fts": {
+        "all": {
+          "calls": 306,
+          "hit1": 0.029412,
+          "hit10": 0.029412,
+          "mrr10": 0.029412,
+          "p50_ms": 0.062,
+          "p95_ms": 0.164,
+          "recall10": 0.003898,
+          "recall5": 0.003898
+        },
+        "five_plus": {
+          "calls": 96,
+          "hit1": 0.083333,
+          "hit10": 0.083333,
+          "mrr10": 0.083333,
+          "p50_ms": 0.097,
+          "p95_ms": 0.251,
+          "recall10": 0.007217,
+          "recall5": 0.007217
+        },
+        "one": {
+          "calls": 121,
+          "hit1": 0.0,
+          "hit10": 0.0,
+          "mrr10": 0.0,
+          "p50_ms": 0.061,
+          "p95_ms": 0.109,
+          "recall10": 0.0,
+          "recall5": 0.0
+        },
+        "two_to_four": {
+          "calls": 89,
+          "hit1": 0.011236,
+          "hit10": 0.011236,
+          "mrr10": 0.011236,
+          "p50_ms": 0.061,
+          "p95_ms": 0.112,
+          "recall10": 0.005618,
+          "recall5": 0.005618
+        }
+      },
+      "hybrid": {
+        "all": {
+          "calls": 306,
+          "hit1": 0.147059,
+          "hit10": 0.431373,
+          "mrr10": 0.231941,
+          "p50_ms": 50.341,
+          "p95_ms": 85.192,
+          "recall10": 0.188655,
+          "recall5": 0.133946
+        },
+        "five_plus": {
+          "calls": 96,
+          "hit1": 0.291667,
+          "hit10": 0.770833,
+          "mrr10": 0.446553,
+          "p50_ms": 51.086,
+          "p95_ms": 119.509,
+          "recall10": 0.201163,
+          "recall5": 0.131815
+        },
+        "one": {
+          "calls": 121,
+          "hit1": 0.049587,
+          "hit10": 0.190083,
+          "mrr10": 0.089748,
+          "p50_ms": 50.335,
+          "p95_ms": 78.122,
+          "recall10": 0.190083,
+          "recall5": 0.140496
+        },
+        "two_to_four": {
+          "calls": 89,
+          "hit1": 0.123596,
+          "hit10": 0.393258,
+          "mrr10": 0.193767,
+          "p50_ms": 49.978,
+          "p95_ms": 84.553,
+          "recall10": 0.173221,
+          "recall5": 0.127341
+        }
+      },
+      "reranked": {
+        "all": {
+          "calls": 306,
+          "hit1": 0.176471,
+          "hit10": 0.431373,
+          "mrr10": 0.25056,
+          "p50_ms": 95.424,
+          "p95_ms": 161.405,
+          "recall10": 0.188655,
+          "recall5": 0.128402
+        },
+        "five_plus": {
+          "calls": 96,
+          "hit1": 0.333333,
+          "hit10": 0.770833,
+          "mrr10": 0.473624,
+          "p50_ms": 96.622,
+          "p95_ms": 161.0,
+          "recall10": 0.201163,
+          "recall5": 0.121086
+        },
+        "one": {
+          "calls": 121,
+          "hit1": 0.066116,
+          "hit10": 0.190083,
+          "mrr10": 0.09209,
+          "p50_ms": 94.066,
+          "p95_ms": 161.405,
+          "recall10": 0.190083,
+          "recall5": 0.123967
+        },
+        "two_to_four": {
+          "calls": 89,
+          "hit1": 0.157303,
+          "hit10": 0.393258,
+          "mrr10": 0.225401,
+          "p50_ms": 96.021,
+          "p95_ms": 175.185,
+          "recall10": 0.173221,
+          "recall5": 0.142322
+        }
+      }
+    },
+    "name": {
+      "cosine": {
+        "all": {
+          "calls": 306,
+          "hit1": 0.071895,
+          "hit10": 0.320261,
+          "mrr10": 0.140627,
+          "p50_ms": 21.459,
+          "p95_ms": 46.772,
+          "recall10": 0.113083,
+          "recall5": 0.072033
+        },
+        "five_plus": {
+          "calls": 96,
+          "hit1": 0.135417,
+          "hit10": 0.635417,
+          "mrr10": 0.272408,
+          "p50_ms": 22.624,
+          "p95_ms": 50.218,
+          "recall10": 0.103506,
+          "recall5": 0.051654
+        },
+        "one": {
+          "calls": 121,
+          "hit1": 0.024793,
+          "hit10": 0.132231,
+          "mrr10": 0.054017,
+          "p50_ms": 21.253,
+          "p95_ms": 42.282,
+          "recall10": 0.132231,
+          "recall5": 0.090909
+        },
+        "two_to_four": {
+          "calls": 89,
+          "hit1": 0.067416,
+          "hit10": 0.235955,
+          "mrr10": 0.11623,
+          "p50_ms": 21.163,
+          "p95_ms": 44.848,
+          "recall10": 0.097378,
+          "recall5": 0.068352
+        }
+      },
+      "fts": {
+        "all": {
+          "calls": 306,
+          "hit1": 0.140523,
+          "hit10": 0.447712,
+          "mrr10": 0.229576,
+          "p50_ms": 1.878,
+          "p95_ms": 2.311,
+          "recall10": 0.202673,
+          "recall5": 0.136174
+        },
+        "five_plus": {
+          "calls": 96,
+          "hit1": 0.28125,
+          "hit10": 0.770833,
+          "mrr10": 0.437686,
+          "p50_ms": 1.896,
+          "p95_ms": 2.316,
+          "recall10": 0.200706,
+          "recall5": 0.130234
+        },
+        "one": {
+          "calls": 121,
+          "hit1": 0.049587,
+          "hit10": 0.231405,
+          "mrr10": 0.098242,
+          "p50_ms": 1.889,
+          "p95_ms": 2.282,
+          "recall10": 0.231405,
+          "recall5": 0.157025
+        },
+        "two_to_four": {
+          "calls": 89,
+          "hit1": 0.11236,
+          "hit10": 0.393258,
+          "mrr10": 0.183654,
+          "p50_ms": 1.789,
+          "p95_ms": 2.363,
+          "recall10": 0.16573,
+          "recall5": 0.114232
+        }
+      },
+      "hybrid": {
+        "all": {
+          "calls": 306,
+          "hit1": 0.140523,
+          "hit10": 0.434641,
+          "mrr10": 0.227992,
+          "p50_ms": 48.602,
+          "p95_ms": 71.528,
+          "recall10": 0.19192,
+          "recall5": 0.133222
+        },
+        "five_plus": {
+          "calls": 96,
+          "hit1": 0.270833,
+          "hit10": 0.770833,
+          "mrr10": 0.432478,
+          "p50_ms": 45.639,
+          "p95_ms": 69.216,
+          "recall10": 0.201154,
+          "recall5": 0.129506
+        },
+        "one": {
+          "calls": 121,
+          "hit1": 0.049587,
+          "hit10": 0.198347,
+          "mrr10": 0.090929,
+          "p50_ms": 50.313,
+          "p95_ms": 78.191,
+          "recall10": 0.198347,
+          "recall5": 0.140496
+        },
+        "two_to_four": {
+          "calls": 89,
+          "hit1": 0.123596,
+          "hit10": 0.393258,
+          "mrr10": 0.193767,
+          "p50_ms": 48.521,
+          "p95_ms": 73.546,
+          "recall10": 0.173221,
+          "recall5": 0.127341
+        }
+      },
+      "reranked": {
+        "all": {
+          "calls": 306,
+          "hit1": 0.169935,
+          "hit10": 0.434641,
+          "mrr10": 0.24604,
+          "p50_ms": 130.881,
+          "p95_ms": 196.792,
+          "recall10": 0.19192,
+          "recall5": 0.134768
+        },
+        "five_plus": {
+          "calls": 96,
+          "hit1": 0.3125,
+          "hit10": 0.770833,
+          "mrr10": 0.456262,
+          "p50_ms": 134.524,
+          "p95_ms": 218.817,
+          "recall10": 0.201154,
+          "recall5": 0.120546
+        },
+        "one": {
+          "calls": 121,
+          "hit1": 0.066116,
+          "hit10": 0.198347,
+          "mrr10": 0.094431,
+          "p50_ms": 130.783,
+          "p95_ms": 186.92,
+          "recall10": 0.198347,
+          "recall5": 0.140496
+        },
+        "two_to_four": {
+          "calls": 89,
+          "hit1": 0.157303,
+          "hit10": 0.393258,
+          "mrr10": 0.225401,
+          "p50_ms": 124.65,
+          "p95_ms": 199.96,
+          "recall10": 0.173221,
+          "recall5": 0.142322
+        }
+      }
+    }
+  },
+  "paired": {
+    "id": {
+      "cosine_to_hybrid": {
+        "hit1": {
+          "delta": 0.117647,
+          "improved": 43,
+          "tied": 256,
+          "worse": 7
+        },
+        "mrr10": {
+          "delta": 0.167198,
+          "improved": 121,
+          "tied": 159,
+          "worse": 26
+        },
+        "recall10": {
+          "delta": 0.137527,
+          "improved": 119,
+          "tied": 167,
+          "worse": 20
+        },
+        "recall5": {
+          "delta": 0.109814,
+          "improved": 97,
+          "tied": 195,
+          "worse": 14
+        }
+      },
+      "fts_to_hybrid": {
+        "hit1": {
+          "delta": 0.117647,
+          "improved": 36,
+          "tied": 270,
+          "worse": 0
+        },
+        "mrr10": {
+          "delta": 0.202529,
+          "improved": 123,
+          "tied": 183,
+          "worse": 0
+        },
+        "recall10": {
+          "delta": 0.184756,
+          "improved": 130,
+          "tied": 176,
+          "worse": 0
+        },
+        "recall5": {
+          "delta": 0.130048,
+          "improved": 102,
+          "tied": 204,
+          "worse": 0
+        }
+      },
+      "hybrid_to_reranked": {
+        "hit1": {
+          "delta": 0.029412,
+          "improved": 20,
+          "tied": 275,
+          "worse": 11
+        },
+        "mrr10": {
+          "delta": 0.01862,
+          "improved": 44,
+          "tied": 228,
+          "worse": 34
+        },
+        "recall10": {
+          "delta": 0.0,
+          "improved": 0,
+          "tied": 306,
+          "worse": 0
+        },
+        "recall5": {
+          "delta": -0.005545,
+          "improved": 20,
+          "tied": 261,
+          "worse": 25
+        }
+      }
+    },
+    "id_to_name": {
+      "cosine": {
+        "hit1": {
+          "delta": 0.042484,
+          "improved": 22,
+          "tied": 275,
+          "worse": 9
+        },
+        "mrr10": {
+          "delta": 0.075884,
+          "improved": 85,
+          "tied": 182,
+          "worse": 39
+        },
+        "recall10": {
+          "delta": 0.061955,
+          "improved": 81,
+          "tied": 194,
+          "worse": 31
+        },
+        "recall5": {
+          "delta": 0.047901,
+          "improved": 62,
+          "tied": 225,
+          "worse": 19
+        }
+      },
+      "fts": {
+        "hit1": {
+          "delta": 0.111111,
+          "improved": 37,
+          "tied": 266,
+          "worse": 3
+        },
+        "mrr10": {
+          "delta": 0.200165,
+          "improved": 129,
+          "tied": 174,
+          "worse": 3
+        },
+        "recall10": {
+          "delta": 0.198774,
+          "improved": 136,
+          "tied": 169,
+          "worse": 1
+        },
+        "recall5": {
+          "delta": 0.132275,
+          "improved": 102,
+          "tied": 203,
+          "worse": 1
+        }
+      },
+      "hybrid": {
+        "hit1": {
+          "delta": -0.006536,
+          "improved": 1,
+          "tied": 302,
+          "worse": 3
+        },
+        "mrr10": {
+          "delta": -0.003949,
+          "improved": 3,
+          "tied": 299,
+          "worse": 4
+        },
+        "recall10": {
+          "delta": 0.003265,
+          "improved": 3,
+          "tied": 298,
+          "worse": 5
+        },
+        "recall5": {
+          "delta": -0.000725,
+          "improved": 1,
+          "tied": 301,
+          "worse": 4
+        }
+      },
+      "reranked": {
+        "hit1": {
+          "delta": -0.006536,
+          "improved": 1,
+          "tied": 302,
+          "worse": 3
+        },
+        "mrr10": {
+          "delta": -0.004521,
+          "improved": 4,
+          "tied": 298,
+          "worse": 4
+        },
+        "recall10": {
+          "delta": 0.003265,
+          "improved": 3,
+          "tied": 298,
+          "worse": 5
+        },
+        "recall5": {
+          "delta": 0.006367,
+          "improved": 3,
+          "tied": 300,
+          "worse": 3
+        }
+      }
+    },
+    "name": {
+      "cosine_to_hybrid": {
+        "hit1": {
+          "delta": 0.068627,
+          "improved": 34,
+          "tied": 259,
+          "worse": 13
+        },
+        "mrr10": {
+          "delta": 0.087365,
+          "improved": 95,
+          "tied": 166,
+          "worse": 45
+        },
+        "recall10": {
+          "delta": 0.078837,
+          "improved": 91,
+          "tied": 183,
+          "worse": 32
+        },
+        "recall5": {
+          "delta": 0.061189,
+          "improved": 80,
+          "tied": 201,
+          "worse": 25
+        }
+      },
+      "fts_to_hybrid": {
+        "hit1": {
+          "delta": 0.0,
+          "improved": 1,
+          "tied": 304,
+          "worse": 1
+        },
+        "mrr10": {
+          "delta": -0.001585,
+          "improved": 1,
+          "tied": 298,
+          "worse": 7
+        },
+        "recall10": {
+          "delta": -0.010753,
+          "improved": 5,
+          "tied": 295,
+          "worse": 6
+        },
+        "recall5": {
+          "delta": -0.002952,
+          "improved": 4,
+          "tied": 298,
+          "worse": 4
+        }
+      },
+      "hybrid_to_reranked": {
+        "hit1": {
+          "delta": 0.029412,
+          "improved": 20,
+          "tied": 275,
+          "worse": 11
+        },
+        "mrr10": {
+          "delta": 0.018048,
+          "improved": 45,
+          "tied": 226,
+          "worse": 35
+        },
+        "recall10": {
+          "delta": 0.0,
+          "improved": 0,
+          "tied": 306,
+          "worse": 0
+        },
+        "recall5": {
+          "delta": 0.001547,
+          "improved": 22,
+          "tied": 261,
+          "worse": 23
+        }
+      }
+    }
+  },
+  "queries_per_form": 306,
+  "runtime": {
+    "baseline": "cce4044c401f87b063c0c51462ce54c51c8e9ac5",
+    "embedding": "nomic-ai/nomic-embed-text-v1.5-Q",
+    "embedding_threads": 8,
+    "enrichment": false,
+    "fastembed": "0.9.1",
+    "generative_llm": false,
+    "lancedb": "0.42.1",
+    "logical_cpus": 16,
+    "platform": "Windows",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "product": "2.11.0",
+    "python": "3.12.13",
+    "rerank_chars": 256,
+    "rerank_k": 8,
+    "rerank_threads": 8,
+    "reranker": "Xenova/ms-marco-MiniLM-L-6-v2",
+    "source_sha256": "e021215e3e077608b332e357347153a46ffcdea8a157afc4f5a4a30183fcda7b",
+    "sqlite": "3.50.4"
+  },
+  "sha256": {
+    "stage1_triage/priority/data/0314-articles.json": "b600c41da17dc02ebe3cb5fcba0bfed931a184c929ed911aa8dea9b71a6e9e8d",
+    "stage3_ti_drafting/ttp/data/100-days-articles.json": "0233a48378cea698374c590dd947d61facd8c6958c7a0481d01ac01f32bbf3cf"
+  },
+  "source": "https://raw.githubusercontent.com/xschen-beb/CyberThreat-Eval/246ad43caddb33689fef3d8db5093d54b48b5dc5/",
+  "track": "cyber",
+  "triage_audit_only": {
+    "rows": 437,
+    "scores": {
+      "1": 55,
+      "2": 37,
+      "3": 7,
+      "5": 338
+    }
+  }
+}
