@@ -4,7 +4,7 @@
 
 **Local, source-linked memory for cyber threat intelligence.**
 
-Store analyst notes and reports, look up an actor by alias, and trace an answer back to the evidence behind it. Python applications and MCP clients can share a local note store. Python applications can also record reviewed decisions and replay their evidence.
+Store analyst notes and reports, look up an actor by alias, and trace an answer back to the evidence behind it. Python applications and MCP clients can share a local note store. With the v2.13.0 source, a Python application records reviewed decisions and a restricted MCP client can replay their evidence.
 
 ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes text and embeddings, and keeps a graph of observations and relationships. Local retrieval requires no API key. Preload models for offline use and review provider settings before handling marked content.
 
@@ -19,7 +19,7 @@ ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes tex
 
 **[Star](https://github.com/ThreatRecall/zettelforge) · [`pip install zettelforge`](https://pypi.org/project/zettelforge/) · [Docs](https://docs.threatrecall.ai/) · [ThreatRecall (hosted)](https://threatrecall.ai) · [Changelog](CHANGELOG.md)**
 
-> **Release status**  Package installs use [v2.10.0](https://github.com/ThreatRecall/zettelforge/releases/tag/v2.10.0). The **v2.12.0 source candidate** adds [decision memory](docs/how-to/replay-a-decision.md) to the evidence and retrieval changes in v2.11.0. See the [benchmark comparison and qualification limits](docs/reference/qualification.md).
+> **Release status**  Package installs use [v2.10.0](https://github.com/ThreatRecall/zettelforge/releases/tag/v2.10.0). The **v2.13.0 source candidate** adds [read-only decision review over MCP](docs/how-to/review-decisions-over-mcp.md) and [directed relationship suggestions](docs/how-to/review-relationships.md). See the [benchmark comparison and qualification limits](docs/reference/qualification.md).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ThreatRecall/zettelforge/master/docs/assets/demo.gif" width="720" alt="ZettelForge demo -- CTI agentic memory in action">
@@ -47,8 +47,31 @@ under the same policy. A prior verdict never authorizes a new exception.
 
 Install the source checkout with `python -m pip install -e .` and
 [run the example](docs/how-to/replay-a-decision.md). The journal is local to a
-tenant's directory. It is available through the [Python API](docs/reference/decision-memory.md)
-and stays separate from automatic extraction and MCP tools.
+tenant's directory. A trusted writer uses the [Python API](docs/reference/decision-memory.md).
+A [dedicated MCP reader](docs/how-to/review-decisions-over-mcp.md) can replay a case,
+read revision history, follow evidence links and look up precedents under a
+specific policy. Its launcher fixes the tenant, domain, clearance and optional
+source list. Verify the server version and four decision tools before sending
+a case ID. Earlier versions ignore the decision settings.
+
+## Review a suggested relationship
+
+Given a sentence in passive voice, the extractor can put the actor first
+and point back to the exact words that support the suggestion.
+
+```python
+from zettelforge import extract_relationships
+
+text = "Update. AmberMoth is a backdoor that has been used by APT81 in operations."
+edge, = extract_relationships(text)
+print(edge.from_value, edge.relationship, edge.to_value)  # apt81 USES ambermoth
+print(text[edge.start:edge.end])
+```
+
+New `cti` and `threat_intel` notes can carry these suggestions in the
+ordinary graph. [Inspect the evidence](docs/how-to/review-relationships.md)
+before using it. Candidates stay out of ranked graph recall and never enter
+the decision journal automatically.
 
 ## The problem
 
@@ -63,7 +86,7 @@ decide whether a previous exception still applies.
 | Which source supports a generated answer? | [Inspect citations and excerpts](docs/reference/memory-manager-api.md) |
 | What could the original reviewer see? | [Replay a decision](docs/how-to/replay-a-decision.md) |
 | What works through MCP? | [Tools and handling filters](docs/reference/mcp-protocol.md) |
-| How well does it work on public reports? | [Paired results and limits](benchmarks/qualification/results-2.12/README.md) |
+| How well does it work on public reports? | [Paired results and limits](benchmarks/qualification/results-2.13/README.md) |
 
 ## Data Pipeline
 <p align="center">
@@ -238,9 +261,21 @@ claude
 # Inside the session, ask: "What tools do you have available from zettelforge?"
 ```
 
-Seven tools are exposed: `zettelforge_remember`, `zettelforge_recall` (excludes superseded notes by default and returns full provenance metadata), `zettelforge_synthesize` (returns source references, citation ID checks and high-water-mark `tlp`), `zettelforge_entity` (21 entity types with alias-aware actor routing), `zettelforge_graph`, `zettelforge_stats`, and `zettelforge_sync` (requires enterprise package). All read and graph tools (`zettelforge_recall`, `zettelforge_entity`, `zettelforge_synthesize`, `zettelforge_graph`) accept an optional `max_tlp` ceiling. See the [MCP protocol reference](docs/reference/mcp-protocol.md) for full schemas, JSON-RPC request/response examples, error codes, and the lazy-singleton lifecycle. For troubleshooting, virtualenv paths, and manual tool testing, see [set-up-mcp-server](docs/how-to/set-up-mcp-server.md).
+The default profile exposes seven tools. These are `zettelforge_remember`, `zettelforge_recall` (excludes superseded notes by default and returns full provenance metadata), `zettelforge_synthesize` (returns source references, citation ID checks and high-water-mark `tlp`), `zettelforge_entity` (21 entity types with alias-aware actor routing), `zettelforge_graph`, `zettelforge_stats`, and `zettelforge_sync` (requires enterprise package). All read and graph tools (`zettelforge_recall`, `zettelforge_entity`, `zettelforge_synthesize`, `zettelforge_graph`) accept an optional `max_tlp` ceiling. See the [MCP protocol reference](docs/reference/mcp-protocol.md) for full schemas, JSON-RPC request/response examples, error codes, and the lazy-singleton lifecycle. For troubleshooting, virtualenv paths, and manual tool testing, see [set-up-mcp-server](docs/how-to/set-up-mcp-server.md).
 
 ## Benchmarks
+
+[Spec 007](specs/007-decision-mcp-relations/spec.md) compares
+[v2.13.0 with v2.12.0](benchmarks/qualification/results-2.13/README.md).
+The restricted MCP reader passed **19 of 19** controlled checks. On 158
+ATT&CK descriptions with published group-to-software links, matching rose
+from **2 to 84**. The product shares ATT&CK vocabulary. This positive-only
+test cannot measure precision.
+
+**The AZERG requirement remains unmet.** Both versions matched **0 of 243**
+mapped relationships. All 25 new suggestions had valid evidence spans and
+fell outside the judged pairs. Neither version hit any of 73 explicit
+negatives. The split was evaluated repeatedly during development.
 
 [Spec 006](specs/006-decision-memory/spec.md) tests late corrections, competing
 writers, stale feeds, restricted evidence and policy-scoped precedent search.
@@ -251,7 +286,7 @@ technique ID Recall@10 of 18.87% and chunked Recall@10 of 20.80%. A separate
 concurrency test caught a stale note overwrite. The SQLite fix preserves
 edits and deletions that occur during background consolidation.
 
-In the earlier comparison of **v2.10.0 and v2.11.0**, across 306 technique-ID queries on 182 CyberThreat-Eval reports, reranked Recall@10 rose from **5.49% to 18.87%**. The corresponding first-run p95 went from **127 to 160 ms**. Known labels are a search proxy. Automatic relationship extraction still recovered **0 of 243** mapped AZERG triples.
+In the earlier comparison of **v2.10.0 and v2.11.0**, across 306 technique-ID queries on 182 CyberThreat-Eval reports, reranked Recall@10 rose from **5.49% to 18.87%**. The corresponding first-run p95 went from **127 to 160 ms**. Known labels are a search proxy. That comparison recovered **0 of 243** mapped AZERG triples.
 
 The [Spec 004 baseline](benchmarks/qualification/README.md) found three controlled failures on v2.10.0. The [Spec 005 candidate](specs/005-evidence-integrity/spec.md) passed all 32 controlled checks and the 100 allowed or denied source decisions. **Production qualification remains open.** Blinded analyst judgments, independently reviewed claim support, a later confirmation set and target-host budgets are still missing. See the [results](benchmarks/qualification/results-2.11/README.md) and [reproduction protocol](benchmarks/qualification/PROTOCOL.md).
 

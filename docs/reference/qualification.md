@@ -1,11 +1,53 @@
 ---
 title: Evidence and benchmark results
-description: Decision replay, v2.12.0 versus v2.11.0, the earlier package comparison and evidence still needed for deployment.
+description: MCP decision review, directed relationship extraction, comparisons across v2.10.0 through v2.13.0 and outstanding deployment checks.
 diataxis_type: reference
-last_updated: "2026-12-11"
+last_updated: "2026-12-12"
 ---
 
 # Evidence and benchmark results
+
+## Decision review and relationship extraction in v2.13.0 source
+
+**The reader passed the controlled checks. Relationship extraction still
+misses the AZERG target.** The [v2.13.0 comparison](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.13/README.md)
+uses fresh runs of v2.12.0 and v2.13.0 source. Production qualification remains open.
+
+| Measurement | v2.12.0 | v2.13.0 |
+|---|---:|---:|
+| Restricted MCP reader | Unavailable | 19/19 checks passed |
+| Journal behavior in Python | 20/20 | 20/20 |
+| Published ATT&CK group-to-software links recovered | 2/158 (1.27%) | 84/158 (53.16%) |
+| Mapped AZERG triples recovered | 0/243 | 0/243 |
+| Predictions on AZERG explicit negatives | 0/73 | 0/73 |
+| Unjudged AZERG suggestions | 0 | 25 |
+
+### What the tests establish
+
+The [MCP probe](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.13/decision-mcp-2.13.json)
+exercised discovery, replay, corrections, history, traversal, precedents and
+denials, including revocation while the process remained open. For 100 warmed
+local calls with a small synthetic journal, median historical replay took
+2.07 ms and p95 was 5.66 ms. Host authentication and performance on a large
+deployment require separate checks. [Try the reader](../how-to/review-decisions-over-mcp.md).
+
+The [ATT&CK probe](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.13/attack-relations-2.13.json)
+used Enterprise ATT&CK 20.1. Of 1,166 active group-to-software links,
+1,003 had citations alone and five had no description. For the remaining 158,
+the parser recovered two exact source assertions and 82 additional candidates.
+The scoring step allowed unambiguous aliases. Without that expansion 83
+links matched. This measures recall on positive descriptions. The product
+uses ATT&CK vocabulary, some reporting may overlap development material,
+and the two additional predictions are unjudged.
+
+The [AZERG test](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.13/azerg.json)
+exercised actual storage and readback on 108 passages. All 25 suggestions
+had valid source bindings. Six came from directed wording and 19 from
+technique tables, including four capability statements. None landed on a
+judged pair. Precision is unknown. The test split was evaluated repeatedly
+during development, so a fresh blinded evaluation is still necessary.
+The separate ATT&CK result cannot satisfy the AZERG requirement.
+[Review an extracted relationship](../how-to/review-relationships.md).
 
 ## Decision memory in v2.12.0 source
 

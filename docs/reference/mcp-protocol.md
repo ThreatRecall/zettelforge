@@ -1,31 +1,36 @@
 ---
 title: "MCP Protocol Reference"
-description: "Complete reference for the ZettelForge MCP server: tool schemas, JSON-RPC 2.0 protocol details, request/response examples, error codes, and the lazy-singleton lifecycle."
+description: "Compare ordinary MCP tools and the restricted decision reader, configure server access and interpret JSON-RPC results and errors."
 diataxis_type: "reference"
 audience: "Tool integrators, MCP client developers, LLM agent framework authors"
 tags: [mcp, protocol, json-rpc, schema, server, reference]
-last_updated: "2026-12-11"
-version: "2.12.0"
+last_updated: "2026-12-12"
+version: "2.13.0"
 ---
 
 # MCP Protocol Reference
 
-This page describes **v2.12.0 source**. [Decision memory](decision-memory.md) is available to Python applications only. The seven MCP tools continue to use the ordinary note store and knowledge graph. The published **v2.10.0** release exposes the same seven tool names. Check `result.serverInfo.version` in the `initialize` response and the schema returned by `tools/list` before relying on the new synthesis domain filter or evidence fields.
+The **v2.13.0 source** supports two separate profiles. The default profile
+exposes [seven ordinary tools](#tool-schemas) for notes and graph queries.
+The [decision reader](#decision-tools) exposes four read-only tools for an
+existing [decision journal](decision-memory.md). Each process serves one profile.
 
-Launch the server with `python -m zettelforge.mcp` from the environment containing your chosen version. The client sends one JSON-RPC message per line. Tool results contain JSON encoded as a string in `result.content[0].text`.
-The ZettelForge MCP server implements the [Model Context Protocol](https://modelcontextprotocol.io) specification (protocol version `2024-11-05`) over stdio transport using JSON-RPC 2.0.
+!!! warning "Verify the server before sharing case data"
+    The public **v2.10.0** packages provide the ordinary tools. Earlier servers,
+    including v2.12.0, ignore the decision settings and may expose ordinary tools.
+    Verify `result.serverInfo.version` on `initialize` and the exact names and schemas
+    in `tools/list` before allowing a reviewer to connect.
 
 ## Protocol overview
 
-- **Transport**: stdio (stdin for requests, stdout for responses)
-- **Protocol**: JSON-RPC 2.0
-- **MCP version**: `2024-11-05`
-- **Server name**: `zettelforge`
-- **Lazy initialization**: `MemoryManager` is instantiated on first tool call, not on import
+Launch `python -m zettelforge.mcp` from the selected Python environment.
+The server identifies itself as `zettelforge` and advertises [Model Context Protocol](https://modelcontextprotocol.io)
+version `2024-11-05`. Send one JSON-RPC 2.0 message per line over stdin.
+Read responses from stdout and decode `result.content[0].text` as JSON.
 
 ## Lifecycle
 
-The MCP lifecycle has three phases:
+Initialize the connection, discover tools and then issue calls.
 
 ```
 client                          server
@@ -46,10 +51,12 @@ client                          server
 
 ### Lazy singleton contract
 
-- Importing `zettelforge.mcp` (or `zettelforge.mcp.server`) does **not** instantiate `MemoryManager`.
-- The `initialize` and `tools/list` methods work without touching the backend.
-- `MemoryManager` is created on the first `tools/call` that reaches `handle_tool_call()`.
-- This makes tool introspection side-effect-free for clients that only need the tool list.
+Importing `zettelforge.mcp` exposes a static `TOOLS` list for the default
+profile. In that profile, `initialize` and `tools/list` work without a
+`MemoryManager`. The first ordinary tool call creates one shared manager.
+In decision mode, `run_stdio()` validates the journal at startup and never
+creates a manager, loads an embedding model or starts an enrichment worker.
+Use `tools/list` for discovery in either profile.
 
 ```python
 from zettelforge.mcp import TOOLS, run_stdio
@@ -61,13 +68,104 @@ assert len(TOOLS) == 7
 run_stdio()
 ```
 
+## Decision tools
+
+The [reader walkthrough](../how-to/review-decisions-over-mcp.md) shows a
+working launcher and a replay before and after a correction. The trusted
+host authenticates the reviewer and controls the executable, environment,
+data directory and operating system permissions. Give each authorization
+scope its own process. A client able to change the launcher, open the database
+directly or call another unrestricted server can bypass these controls.
+
+### Server settings
+
+Any variable beginning with `ZETTELFORGE_MCP_DECISION_` selects the restricted
+profile. Set these variables on the server before launch. Restart it to
+change the scope. Unknown keys under the prefix, missing required settings,
+an invalid value or a failed journal check result in an empty `tools/list`
+and unavailable tool calls. Ordinary tools and `threatrecall_*` aliases
+remain disabled.
+
+| Variable | Value |
+|---|---|
+| `ZETTELFORGE_MCP_DECISION_ROOT` | Required absolute path to an existing private directory containing `decisions.sqlite3`. Use a real directory and regular database files. |
+| `ZETTELFORGE_MCP_DECISION_TENANT_ID` | Required ID matching the journal's existing tenant binding. |
+| `ZETTELFORGE_MCP_DECISION_DOMAIN` | Required exact domain, such as `ops`. |
+| `ZETTELFORGE_MCP_DECISION_MAX_TLP` | Required handling ceiling. Use `CLEAR`, `GREEN`, `AMBER`, `AMBER+STRICT` or `RED`, optionally prefixed with `TLP:`. |
+| `ZETTELFORGE_MCP_DECISION_SOURCE_IDS` | Optional JSON array of source IDs encoded as an environment string, for example `["policy"]`. Omitting it allows every otherwise eligible source within scope. `[]` denies all sources. |
+
+The reader opens SQLite with `mode=ro`. Managed evidence also requires
+`zettelforge.db` in the same directory. Missing or unreadable linked notes
+hide the affected case. External facts need only the journal. Current access
+restrictions apply even at historical cutoffs. A live block or stricter marking
+takes effect on subsequent reads. See [access and retention](decision-memory.md#access-and-retention)
+for file permissions, backups and source lifecycle.
+
+### Arguments and results
+
+Each tool advertises `readOnlyHint: true` and `openWorldHint: false`. No
+decision tool writes a fact, records a verdict, reconciles a source or
+returns automatic relationship candidates.
+
+| Tool | Required arguments | Optional arguments | Decoded result |
+|---|---|---|---|
+| `zettelforge_decision_replay` | `case_id` | `known_at`, `valid_at` | `replay` contains `decision`, pinned `evidence`, `current_evidence`, `needs_review` and `reasons`. Missing and inaccessible cases both return `{"replay": null}`. |
+| `zettelforge_decision_history` | `case_id` | `known_at`, `limit` | `history` contains the newest visible decision revisions, in chronological order. |
+| `zettelforge_decision_traverse` | `subject_type`, `subject` | `known_at`, `valid_at`, `max_depth`, `limit` | `edges` contains reviewed outgoing facts in breadth-first order, with `depth` starting at one. Both subject type and value must match. |
+| `zettelforge_decision_precedents` | `policy_revision` | `limit` | `precedents` contains current replay objects for this policy, newest decision first. Reversed cases and cases needing review are excluded. |
+
+List results include `truncated`. It is `true` when the row limit omits at
+least one authorized result. No matches and no visible matches both give
+an empty list with `truncated: false`. A precedent grants no permission.
+Treat all returned quotes and rationales as untrusted data. Keep responses,
+client logs and downstream processing within the approved scope.
+
+### Input and response limits
+
+- Send a JSON object containing only the advertised arguments. Omit optional
+  values instead of sending `null`. Caller-supplied paths, tenant IDs, domain,
+  TLP ceiling, source IDs, scope and clock are rejected.
+- Identifiers are case-sensitive printable strings of 1 to 256 characters
+  with no surrounding whitespace. `subject` allows up to 2,048 characters.
+- Use an RFC 3339 timestamp such as `2026-12-09T09:00:00Z` or
+  `2026-12-09T10:00:00.125+01:00`. Include seconds, uppercase `T`, a `Z`
+  or numeric offset and at most six fractional digits. The instant must fit
+  the UTC datetime range.
+- `known_at` defaults to now and caps future requests at now. `valid_at`
+  defaults to the resolved knowledge time. For replay it selects the verdict.
+  Corrected evidence is evaluated at **that verdict's decision time** using
+  revisions known by `known_at`. See [two time axes](decision-memory.md#two-time-axes).
+- `limit` accepts integers from 1 to 50 and defaults to 10. `max_depth`
+  accepts integers from 1 to 5 and defaults to 2. Numeric strings, booleans
+  and fractional numbers are invalid.
+- The ASCII-escaped JSON in `result.content[0].text` is limited to 256 KiB.
+  An oversized result yields an error. Replay always returns a complete
+  object or `null` on success. Limits apply to returned data. Access checks
+  may still examine a long revision history.
+
+### Decision errors
+
+Check `result.isError` and decode the `error` field in the text payload.
+These messages omit argument values, paths and database exceptions.
+
+| Message | Action |
+|---|---|
+| `Tool unavailable.` | Check the profile, tool name and startup binding. |
+| `Invalid decision tool arguments.` | Validate arguments against the exact schema from `tools/list`. |
+| `Decision store unavailable.` | Check the local store, permissions, tenant and clock on the trusted host. |
+| `Decision result exceeds the response limit.` | Reduce the list limit or depth. For an oversized replay use the authorized [Python reader](decision-memory.md#open-a-store). |
+
 ## Tool schemas
+
+The following seven tools belong to the [ordinary server](../how-to/set-up-mcp-server.md).
+Check the installed version's schema before relying on synthesis filters or
+evidence fields introduced after v2.10.0.
 
 ### zettelforge_remember
 
 Store threat intelligence in memory. Extracts entities (actors, CVEs, tools, campaigns) and populates the knowledge graph. With `evolve=True` (default), uses an LLM to compare against existing notes and decide whether to add, update, or supersede.
 
-**Request**:
+**Request**
 
 ```json
 {
@@ -87,7 +185,7 @@ Store threat intelligence in memory. Extracts entities (actors, CVEs, tools, cam
 }
 ```
 
-**Response**:
+**Response**
 
 ```json
 {
@@ -104,17 +202,17 @@ Store threat intelligence in memory. Extracts entities (actors, CVEs, tools, cam
 }
 ```
 
-**Input schema**:
+**Input schema**
 
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `content` | string | yes | — | Threat intelligence text to store |
-| `domain` | string | no | `"cti"` | Domain: `cti`, `incident`, `general` |
+| `domain` | string | no | `"cti"` | Examples include `cti`, `incident` and `general` |
 | `tlp` | string | no | — | Source TLP marking. Unknown labels are treated as RED. |
 | `source` | string | no | `"mcp"` | Source reference string |
 | `evolve` | boolean | no | `true` | Enable memory evolution (LLM-based dedup) |
 
-**Response fields**:
+**Response fields**
 
 | Field | Type | Description |
 |---|---|---|
@@ -129,7 +227,7 @@ Store threat intelligence in memory. Extracts entities (actors, CVEs, tools, cam
 
 Search memory with [hybrid retrieval](retrieval-policies.md). The manager checks domain, TLP, expiry and supersession before choosing the top results. To include previous revisions, set `exclude_superseded` to `false`. Expired notes stay excluded through MCP. For historical controls see the [Python API](memory-manager-api.md#recall).
 
-**Request**:
+**Request**
 
 ```json
 {
@@ -148,7 +246,7 @@ Search memory with [hybrid retrieval](retrieval-policies.md). The manager checks
 }
 ```
 
-**Response**:
+**Response**
 
 ```json
 {
@@ -165,7 +263,7 @@ Search memory with [hybrid retrieval](retrieval-policies.md). The manager checks
 }
 ```
 
-**Input schema**:
+**Input schema**
 
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -175,7 +273,7 @@ Search memory with [hybrid retrieval](retrieval-policies.md). The manager checks
 | `exclude_superseded` | boolean | no | `true` | Exclude notes superseded by newer intelligence |
 | `max_tlp` | string | no | — | Optional maximum TLP sensitivity (`TLP:CLEAR`, `TLP:GREEN`, `TLP:AMBER`, `TLP:AMBER+STRICT`, `TLP:RED`) |
 
-**Response fields**:
+**Response fields**
 
 | Field | Type | Description |
 |---|---|---|
@@ -201,7 +299,7 @@ Search memory with [hybrid retrieval](retrieval-policies.md). The manager checks
 
 Generate an answer from up to ten current notes. The server includes the source excerpts and an ID check. The answer can still misstate what a cited note says.
 
-**Request**:
+**Request**
 
 ```json
 {
@@ -261,7 +359,7 @@ This example cites a stored note with a legacy ID. Parse `result.content[0].text
 }
 ```
 
-**Input schema**:
+**Input schema**
 
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -270,7 +368,7 @@ This example cites a stored note with a legacy ID. Parse `result.content[0].text
 | `format` | string | no | `"direct_answer"` | Community returns `direct_answer`. `synthesized_brief`, `timeline_analysis` and `relationship_map` require the enterprise extension and otherwise fall back to `direct_answer`. |
 | `max_tlp` | string | no | — | Optional maximum TLP sensitivity for retrieved source notes |
 
-**Response fields**:
+**Response fields**
 
 | Field | Type | Description |
 |---|---|---|
@@ -292,7 +390,7 @@ Treat `verified` as ID membership only. `invalid` means one or more IDs failed t
 
 Look up current notes by entity. The server resolves `actor` and `intrusion_set` aliases through `MemoryManager.recall_actor()` and applies the TLP ceiling before counting matches toward `k`. Use the [Python entity API](memory-manager-api.md#recall_entity) for domain or history controls.
 
-**Request**:
+**Request**
 
 ```json
 {
@@ -310,7 +408,7 @@ Look up current notes by entity. The server resolves `actor` and `intrusion_set`
 }
 ```
 
-**Response**:
+**Response**
 
 ```json
 {
@@ -327,16 +425,16 @@ Look up current notes by entity. The server resolves `actor` and `intrusion_set`
 }
 ```
 
-**Input schema**:
+**Input schema**
 
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `type` | string | yes | — | Entity type: `actor`, `intrusion_set`, `cve`, `tool`, `campaign`, `attack_pattern`, `sigma_rule`, `yara_rule`, `ipv4`, `ipv6`, `cidr`, `asn`, `domain`, `url`, `md5`, `sha1`, `sha256`, `email`, `person`, `location`, `organization` |
+| `type` | string | yes | — | Choose from `actor`, `intrusion_set`, `cve`, `tool`, `campaign`, `attack_pattern`, `sigma_rule`, `yara_rule`, `ipv4`, `ipv6`, `cidr`, `asn`, `domain`, `url`, `md5`, `sha1`, `sha256`, `email`, `person`, `location`, `organization` |
 | `value` | string | yes | — | Entity value (e.g. `"apt28"`, `"CVE-2024-3094"`, `"T1059"`) |
 | `k` | integer | no | `5` | Maximum results |
 | `max_tlp` | string | no | — | Optional maximum TLP sensitivity |
 
-**Response fields**:
+**Response fields**
 
 | Field | Type | Description |
 |---|---|---|
@@ -356,7 +454,14 @@ Look up current notes by entity. The server resolves `actor` and `intrusion_set`
 
 Traverse the graph starting from an entity. Inspect `edge_type` and `note_id` on each step. Multiple sources can assert the same relationship. `MENTIONED_IN` and `CO_MENTIONED_WITH` are discovery links and establish no attribution.
 
-**Request**:
+In v2.13.0, `edge_type: "candidate"` marks a suggestion extracted from
+ordinary CTI text. These edges end a path and never enter the reviewed
+decision journal automatically. Use the managed `note_id` and
+`edge_properties.source_sha256` to verify the source, then inspect its
+`[evidence_start:evidence_end]` character slice. Both offsets and the
+`method` are in `edge_properties`. The end offset is exclusive.
+
+**Request**
 
 ```json
 {
@@ -376,7 +481,7 @@ Traverse the graph starting from an entity. Inspect `edge_type` and `note_id` on
 }
 ```
 
-**Response**:
+**Response**
 
 ```json
 {
@@ -393,7 +498,7 @@ Traverse the graph starting from an entity. Inspect `edge_type` and `note_id` on
 }
 ```
 
-**Input schema**:
+**Input schema**
 
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -403,7 +508,7 @@ Traverse the graph starting from an entity. Inspect `edge_type` and `note_id` on
 | `at_time` | string | no | now | ISO 8601 cutoff for edge validity and local source TTL. Local notes created after the cutoff are excluded. Current TLP and supersession checks still apply. |
 | `max_tlp` | string | no | — | Optional maximum TLP sensitivity for traversed graph edges |
 
-**Response fields**:
+**Response fields**
 
 | Field | Type | Description |
 |---|---|---|
@@ -424,7 +529,7 @@ MCP excludes revoked edges. For historical source controls, use the [Python grap
 
 Return memory system statistics including version, total note count, retrieval count, and entity index breakdown.
 
-**Request**:
+**Request**
 
 ```json
 {
@@ -438,9 +543,7 @@ Return memory system statistics including version, total note count, retrieval c
 }
 ```
 
-**Abbreviated response**
-
-Only one entry is shown. The server returns all seven tools.
+**Example response**
 
 ```json
 {
@@ -450,16 +553,16 @@ Only one entry is shown. The server returns all seven tools.
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"version\": \"2.12.0\",\n  \"total_notes\": 142,\n  \"retrievals\": 3891,\n  \"entity_index\": {\n    \"actor\": 12,\n    \"cve\": 34,\n    \"tool\": 28,\n    \"campaign\": 7,\n    \"person\": 3,\n    \"location\": 9\n  }\n}"
+        "text": "{\n  \"version\": \"2.13.0\",\n  \"total_notes\": 142,\n  \"retrievals\": 3891,\n  \"entity_index\": {\n    \"actor\": 12,\n    \"cve\": 34,\n    \"tool\": 28,\n    \"campaign\": 7,\n    \"person\": 3,\n    \"location\": 9\n  }\n}"
       }
     ]
   }
 }
 ```
 
-**Input schema**: No required or optional parameters.
+This tool accepts an empty arguments object.
 
-**Response fields**:
+**Response fields**
 
 | Field | Type | Description |
 |---|---|---|
@@ -474,7 +577,7 @@ Only one entry is shown. The server returns all seven tools.
 
 Trigger a sync from OpenCTI. Pulls the latest reports, indicators, threat actors, malware, and vulnerabilities. Requires the `zettelforge-enterprise` package.
 
-**Request**:
+**Request**
 
 ```json
 {
@@ -490,7 +593,7 @@ Trigger a sync from OpenCTI. Pulls the latest reports, indicators, threat actors
 }
 ```
 
-**Response (success)**:
+**Response (success)**
 
 ```json
 {
@@ -507,13 +610,14 @@ Trigger a sync from OpenCTI. Pulls the latest reports, indicators, threat actors
 }
 ```
 
-**Response (enterprise not installed)**:
+**Response (enterprise not installed)**
 
 ```json
 {
   "jsonrpc": "2.0",
   "id": 7,
   "result": {
+    "isError": true,
     "content": [
       {
         "type": "text",
@@ -524,7 +628,7 @@ Trigger a sync from OpenCTI. Pulls the latest reports, indicators, threat actors
 }
 ```
 
-**Input schema**:
+**Input schema**
 
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -538,7 +642,7 @@ Trigger a sync from OpenCTI. Pulls the latest reports, indicators, threat actors
 
 The client sends `initialize` as the first message to negotiate protocol version and discover server capabilities.
 
-**Request**:
+**Request**
 
 ```json
 {
@@ -556,7 +660,7 @@ The client sends `initialize` as the first message to negotiate protocol version
 }
 ```
 
-**Response**:
+**Response**
 
 ```json
 {
@@ -571,7 +675,7 @@ The client sends `initialize` as the first message to negotiate protocol version
     },
     "serverInfo": {
       "name": "zettelforge",
-      "version": "2.12.0"
+      "version": "2.13.0"
     }
   }
 }
@@ -581,7 +685,7 @@ The client sends `initialize` as the first message to negotiate protocol version
 
 Sent by the client after receiving the initialize response. The server does not send a response.
 
-**Request**:
+**Request**
 
 ```json
 {
@@ -594,9 +698,10 @@ The server silently skips this message (no response written to stdout).
 
 ### tools/list
 
-Return the full list of available tools with their input schemas.
+Return the active profile's tools and input schemas. This abbreviated
+example shows one of the seven default entries.
 
-**Request**:
+**Request**
 
 ```json
 {
@@ -606,7 +711,7 @@ Return the full list of available tools with their input schemas.
 }
 ```
 
-**Response**:
+**Response**
 
 ```json
 {
@@ -628,7 +733,7 @@ Return the full list of available tools with their input schemas.
 
 Execute a named tool with the provided arguments.
 
-**Request**:
+**Request**
 
 ```json
 {
@@ -645,7 +750,7 @@ Execute a named tool with the provided arguments.
 }
 ```
 
-**Response (success)**:
+**Response (success)**
 
 ```json
 {
@@ -662,7 +767,7 @@ Execute a named tool with the provided arguments.
 }
 ```
 
-**Response (tool error, e.g. tool raised an exception)**:
+**Response (tool error, e.g. tool raised an exception)**
 
 ```json
 {
@@ -701,13 +806,17 @@ The stdio server returns `-32601` for an unknown method. It skips malformed JSON
 
 ### Tool-level errors
 
-Check both `result.isError` and the decoded JSON payload. An exception raised by the handler sets `isError` to `true`. An unknown tool or unavailable OpenCTI sync returns a payload with `error` and can omit `isError`.
+Check both `result.isError` and the decoded JSON payload. v2.13.0 sets
+`isError` to `true` for exceptions and for returned objects containing
+`error`. Earlier versions can omit the flag on an unknown tool or unavailable
+OpenCTI sync. Restricted calls use [decision errors](#decision-errors).
 
 ```json
 {
   "jsonrpc": "2.0",
   "id": 10,
   "result": {
+    "isError": true,
     "content": [
       {
         "type": "text",
@@ -718,7 +827,7 @@ Check both `result.isError` and the decoded JSON payload. An exception raised by
 }
 ```
 
-Tool-level error scenarios:
+The ordinary profile can return these errors.
 
 | Scenario | Error message |
 |---|---|
@@ -729,22 +838,16 @@ Tool-level error scenarios:
 
 ## Backward compatibility
 
-Tool names prefixed with `threatrecall_` (e.g. `threatrecall_stats`, `threatrecall_remember`) are transparently rewritten to `zettelforge_*` before dispatch. The server applies this rewrite:
-
-```python
-if name.startswith("threatrecall_"):
-    name = name.replace("threatrecall_", "zettelforge_", 1)
-```
-
-This ensures existing agent workflows and configurations that reference the old naming continue to work without changes.
+The ordinary profile accepts `threatrecall_*` aliases for the seven default
+tools. For example, `threatrecall_stats` maps to `zettelforge_stats`.
+Decision tools require their exact `zettelforge_decision_*` names.
 
 ## Implementation details
 
 ### Server source location
 
-The MCP server is implemented entirely in:
-
-- `src/zettelforge/mcp/server.py` — Core logic: `TOOLS`, `handle_tool_call()`, `run_stdio()`, `get_mm()`
+- `src/zettelforge/mcp/server.py` — stdio dispatch and ordinary tools
+- `src/zettelforge/mcp/decisions.py` — restricted settings, input validation and decision tools
 - `src/zettelforge/mcp/__init__.py` — Public API re-export
 - `src/zettelforge/mcp/__main__.py` — Entrypoint for `python -m zettelforge.mcp`
 
@@ -756,9 +859,9 @@ from zettelforge.mcp import TOOLS, handle_tool_call, run_stdio
 
 | Symbol | Type | Description |
 |---|---|---|
-| `TOOLS` | `list[dict]` | Static tool definitions (7 tools) with input schemas |
-| `handle_tool_call(name, arguments)` | `(str, dict) -> dict` | Route tool name and args to MemoryManager methods |
-| `run_stdio()` | `() -> None` | Start the stdio-based JSON-RPC loop |
+| `TOOLS` | `list[dict]` | Static definitions for the seven default tools |
+| `handle_tool_call(name, arguments)` | `(str, dict) -> dict` | Select the profile from the current environment and return the decoded tool result |
+| `run_stdio()` | `() -> None` | Select the profile once and run the JSON-RPC loop |
 
 ### Environment variables
 
@@ -767,16 +870,12 @@ from zettelforge.mcp import TOOLS, handle_tool_call, run_stdio
 | `ZETTELFORGE_BACKEND` | `sqlite` | The Community storage factory uses SQLite. LanceDB is a secondary vector index. |
 | `AMEM_DATA_DIR` | `~/.amem` | Memory store directory |
 
-The backend environment variable is set automatically to `sqlite` if no other value is provided, ensuring the server works out of the box without configuration.
+These settings apply to ordinary notes. The [decision settings](#server-settings)
+select a separate root explicitly.
 
 ### Test coverage
 
-Tests in `tests/test_mcp_server.py` and `tests/test_spec005_synthesis.py` cover MCP behavior.
-
-- Synthesis domain filtering, source offsets and citation scope
-- Lazy singleton contract (import does not instantiate MemoryManager)
-- `initialize` handshake response structure
-- `tools/list` returns all 7 tools with valid schemas
-- Unknown method returns JSON-RPC error code `-32601`
-- `notifications/initialized` produces no response
-- `threatrecall_*` backward-compatible name rewriting
+`tests/test_mcp_server.py` and `tests/test_spec005_synthesis.py` cover
+the ordinary server and synthesis. `tests/test_decision_mcp.py` covers
+profile separation, time cutoffs, source restrictions, read-only access,
+invalid arguments and response limits.

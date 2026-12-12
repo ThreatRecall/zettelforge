@@ -4,7 +4,7 @@ description: "Upgrade paths between ZettelForge releases, with required migratio
 diataxis_type: "how-to"
 audience: "Operator / Maintainer"
 tags: [upgrade, migration, release, breaking-changes]
-last_updated: "2026-12-11"
+last_updated: "2026-12-12"
 version: "2.10.0"
 ---
 
@@ -18,6 +18,7 @@ the full list of changes per release see
 
 | From -> To | Required action | Data migration? |
 |-----------|-----------------|-----------------|
+| 2.12.0 source -> 2.13.0 source | Pin the reader version and verify the visible tool list | SQLite adds a candidate index and an invalidation trigger. No journal migration. |
 | 2.11.0 source -> 2.12.0 source | Choose a private directory and tenant ID for decision memory | Optional new journal on first use |
 | 2.10.0 -> 2.11.0 source | Evaluate on a copy and revisit citation clients | No automatic historical repair |
 | 2.9.x -> 2.10.0 | Upgrade and review the historical evidence below | SQLite adds an index on open |
@@ -30,6 +31,22 @@ the full list of changes per release see
 | 2.1.x -> 2.2.x | `pip install -U zettelforge` + run JSONL -> SQLite migration | **Yes** |
 | 2.0.x -> 2.2.x | Upgrade in two hops via 2.1.x is recommended but not required | **Yes** |
 | < 2.0 | Not supported -- export notes manually, fresh-install 2.2.x | **Yes** |
+
+## Evaluate v2.13.0 on a copy
+
+1. Back up the tenant's complete store with writers stopped. Install the
+   source checkout in a separate environment. The published v2.10.0 packages
+   predate both the journal and its reader.
+2. Start a separate [read-only MCP process](review-decisions-over-mcp.md).
+   Verify the exact four tools, an allowed case and a denied case. Earlier
+   servers ignore the decision settings and may expose ordinary tools.
+   An invalid restricted configuration on v2.13.0 exposes no tools.
+3. Ingest a new CTI report. [Check candidate edges](review-relationships.md)
+   and their spans. Existing notes remain unchanged. Review clients must
+   handle `edge_type="candidate"` separately from explicit assertions.
+4. Before rolling back, disconnect review clients, stop writers and restore
+   the matching environment and backup. Keep subsequent evidence securely
+   for reconciliation. Older clients may interpret candidate edges incorrectly.
 
 ## Evaluate v2.12.0 decision memory
 

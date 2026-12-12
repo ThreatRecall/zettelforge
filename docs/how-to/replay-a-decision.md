@@ -2,8 +2,8 @@
 title: Replay an analyst decision
 description: Record a reviewed exception, replay an earlier verdict and assess the impact of a late correction.
 diataxis_type: how-to
-last_updated: "2026-12-11"
-version: "2.12.0"
+last_updated: "2026-12-12"
+version: "2.13.0"
 ---
 
 # Replay an analyst decision
@@ -15,14 +15,16 @@ record. The exception actually ended on Tuesday.
 The reviewer needs two answers. Was the original decision supported by the
 evidence available on Wednesday? Does the corrected evidence still support it?
 
-**Decision memory is an opt-in Python API in v2.12.0 source.** It works
-locally without an embedding service. The public v2.10.0 packages predate it.
-Use a clean environment with Python 3.11 or later.
+Use the **v2.13.0 source** in a clean Python 3.11+ environment. The public
+v2.10.0 packages predate decision memory. This walkthrough records and
+reviews a case locally in Python without an embedding service. The
+[MCP reader](review-decisions-over-mcp.md) can inspect the same journal.
 
 ```bash
 git clone https://github.com/ThreatRecall/zettelforge.git
 cd zettelforge
 python -m pip install -e .
+python -c "import zettelforge; print(zettelforge.__version__)"
 ```
 
 ## 1. Record a reviewed fact
@@ -111,6 +113,11 @@ assert store.precedents(reader, policy_revision="policy-v3") == []
 | What did the analyst see? | The recorded exception and the rationale for closing the case. |
 | What changed? | Friday's revision ends the exception before Wednesday. The original quote remains available to authorized reviewers. |
 | What should happen next? | Review the case. Record the outcome as a new decision revision. Precedent search has already excluded this case. |
+
+To [try the MCP reader](review-decisions-over-mcp.md) now, keep this Python
+session open. Run `print(folder.name)` and use the absolute path as the
+reader's root. Confirm that its clock is later than the simulated Friday
+record. Stop the reader before continuing to the cleanup below.
 
 ## 4. Record the review outcome
 

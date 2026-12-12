@@ -4,8 +4,8 @@ description: "Run the CTI Retrieval, LOCOMO, MemPalace, RAGAS, and CTIBench benc
 diataxis_type: "how-to"
 audience: "Researcher / Benchmark reviewer"
 tags: [benchmarks, reproducibility, cti, locomo, ragas, ctibench]
-last_updated: "2026-12-11"
-version: "2.10.0"
+last_updated: "2026-12-12"
+version: "2.13.0"
 ---
 
 # Reproduce the Published Benchmarks
@@ -33,8 +33,8 @@ pip install -e .[dev]
 
 ## Independent public benchmarks
 
-The [qualification report](../reference/qualification.md) compares the 2.12.0 source candidate
-with a fresh 2.11.0 run. The earlier 2.10.0 comparison remains available. Run from a clean checkout with Git tags, the editable
+The [qualification report](../reference/qualification.md) compares the 2.13.0 source candidate
+with a fresh 2.12.0 run. The earlier 2.10.0 comparison remains available. Run from a clean checkout with Git tags, the editable
 package and the dependencies in the [protocol](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/PROTOCOL.md).
 Keep the input directory outside the repository. A minimal controlled run is available without research corpora.
 
@@ -46,25 +46,37 @@ For authorized noncommercial research, run all tracks and compare the two invent
 
 ```bash
 python -m benchmarks.qualification.run --data ../zf-data --output ../zf-candidate --noncommercial-research
-python -m benchmarks.qualification.compare benchmarks/qualification/results-2.12/baseline ../zf-candidate --output ../zf-deltas.json
+python -m benchmarks.qualification.compare benchmarks/qualification/results-2.13/baseline ../zf-candidate --output ../zf-deltas.json
 ```
 
 The comparison expects the public evidence set. The runner records missing restricted data and analyst judgments as unverified.
 Review `failed_checks`, `omitted`, `partial` and `unverified` before interpreting deltas. A completed run alone cannot certify a deployment.
 
-## Decision replay in v2.12.0 source
+## Directed relationships in v2.13.0 source
+
+Inspect `azerg.json` for judged matches, explicit negatives and candidate
+evidence. The separate ATT&CK probe uses descriptions of published group
+and software links. It measures recall on positives only. Keep its results
+separate from the AZERG requirement.
+
+```bash
+python -m benchmarks.qualification.attack_relations --expect-version 2.13.0 --data ../zf-attack --output ../attack-relations.json
+```
+
+## Decision replay and MCP in v2.13.0 source
 
 Run the controlled scenario with synthetic evidence. It uses temporary stores,
 a simulated clock and no hosted service.
 
 ```bash
-python -m benchmarks.qualification.decisions --expect-version 2.12.0 --output ../decisions.json
+python -m benchmarks.qualification.decisions --expect-version 2.13.0 --output ../decisions.json
+python -m benchmarks.qualification.decision_mcp --expect-version 2.13.0 --output ../decision-mcp.json
 ```
 
 Check `failed_checks` as well as the grid of effective and knowledge times.
-See the [paired run instructions and results](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.12/README.md)
-to reproduce the v2.11.0 control with the same script. Only the candidate
-has a reviewed decision journal. Blinded analyst judgments remain outstanding.
+See the [paired run instructions and results](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.13/README.md)
+to reproduce v2.12.0 controls. Both versions include the journal. Only the
+candidate has the restricted MCP reader. Blinded analyst judgments remain outstanding.
 
 ## Source retrieval and storage cost in v2.10.0
 

@@ -32,7 +32,14 @@ ZettelForge uses a `StorageBackend` ABC with pluggable implementations. Set
   facts, source reconciliations and case decisions. The store indexes typed
   endpoints, policy and decision time. Each read selects a transaction
   snapshot, applies the recorded and effective cutoffs, then enforces current
-  source access. This journal is independent of the vector index.
+  source access. This journal is independent of the vector index. The
+  [v2.13.0 MCP reader](docs/how-to/review-decisions-over-mcp.md) opens only
+  existing files read-only and exposes four tools under a fixed scope.
+- **[Directed candidates](docs/how-to/review-relationships.md)** live in the
+  ordinary note graph. Alias resolution precedes the SQLite writer lock.
+  A source change invalidates candidate edges in the same transaction.
+  Suggestions are terminal inspection steps and never enter ranked graph
+  retrieval, causal chains or the reviewed journal automatically.
 - **LanceDB**: Vector index alongside SQLite. 768-dim embeddings
   via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, ONNX, in-process).
 - **Neo4j (opt-in path-query seam)**: Enabled via `pip install zettelforge[neo4j]`

@@ -1,0 +1,42 @@
+{
+  "decision_mcp": {
+    "checks": {
+      "correction": true,
+      "default_inventory": true,
+      "default_replay_denied": true,
+      "domain_denied": true,
+      "initial_reads_preserve_journal": true,
+      "missing_case": true,
+      "naive_time_denied": true,
+      "ordinary_write_denied": true,
+      "override_denied": true,
+      "pinned_evidence": true,
+      "restricted_inventory": true,
+      "revocation_applies_in_session": true,
+      "source_denied": true,
+      "stable_historical_replay": true,
+      "tenant_mismatch": true,
+      "tlp_denied": true,
+      "two_clock_traversal": true,
+      "visible_history": true,
+      "visible_precedent": true
+    },
+    "historical_replay": {
+      "calls": 100,
+      "p50_ms": 2.065,
+      "p95_ms": 5.659
+    },
+    "status": "measured"
+  },
+  "failed_checks": [],
+  "production_qualified": false,
+  "runtime": {
+    "baseline": "e289768d254b4de31c653a3231fe4f5bdcfd9628",
+    "platform": "Windows",
+    "product": "2.13.0",
+    "python": "3.12.13",
+    "source_sha256": "fbf3e55a7b86003b0b914c1232ac1a0e252c8c34625482f3dcef9d009bd7feec",
+    "sqlite": "3.50.4"
+  },
+  "scope": "Synthetic journal, four cases. Local stdio JSON-RPC round trips including serialization. Warmed historical replay excludes startup. No analyst judgments."
+}
