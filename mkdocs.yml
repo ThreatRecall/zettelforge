@@ -77,6 +77,7 @@ nav:
     - Replay an analyst decision: how-to/replay-a-decision.md
     - Review decisions over MCP: how-to/review-decisions-over-mcp.md
     - Review extracted relationships: how-to/review-relationships.md
+    - Judge relationship precision: how-to/judge-relationship-precision.md
     - Upgrade: how-to/upgrade.md
     - Use Detection Rules: how-to/use-detection-rules.md
     - Use Web Interface: how-to/use-web-interface.md

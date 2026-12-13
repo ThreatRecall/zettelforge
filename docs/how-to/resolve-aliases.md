@@ -4,7 +4,7 @@ description: "Resolve actor and software names offline, check dated mentions and
 diataxis_type: "how-to"
 audience: "CTI analysts, platform engineers configuring entity resolution"
 tags: [alias-resolver, entity-resolution, typedb, threat-actor, cti]
-last_updated: "2026-12-11"
+last_updated: "2026-12-12"
 version: "2.11.0"
 ---
 
@@ -53,6 +53,13 @@ Merge your mappings into `entity_aliases.json` in the data directory (`AMEM_DATA
 ```
 
 Create a new `AliasResolver` or `MemoryManager` after editing the file. Check that `AliasResolver().resolve("actor", "Case Team Violet")` returns `apt28`. An override changes lookup and the mapping of recognized mentions. An unfamiliar nickname appearing in free text still needs an extraction rule before it can be indexed automatically.
+
+When checking a suggested relationship, locate each name in the original
+passage first. Then check the type and identity returned by lookup.
+A successful lookup of a supplied alias does not establish that the
+indexer recognized the name in the report. The proposed
+[independent review](judge-relationship-precision.md) measures these
+steps separately.
 
 The resolver tries the following sources in order.
 

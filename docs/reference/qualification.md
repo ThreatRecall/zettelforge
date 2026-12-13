@@ -60,6 +60,23 @@ of 1,509 notes took 1,224.3 s and 1,008.0 s respectively. Concurrent work
 limits timing comparisons. CTI-Rationale and blinded analyst judgments
 remain unverified. [Reproduce the suite](../how-to/reproduce-benchmarks.md).
 
+## Spec 008 evaluation plan
+
+**Proposed, awaiting independent judgments.** The
+[specification](https://github.com/ThreatRecall/zettelforge/blob/master/specs/008-entity-resolution-precision/spec.md)
+separates three questions so an error at one stage is visible at the next.
+
+| Question | Evidence available in v2.13.0 | Planned measure |
+|---|---|---|
+| Which names did the system find? | AZERG name hits include 0/113 identities, 0/90 infrastructure names, 13/286 tools, 36/171 malware names and 9/38 threat actors. | Exact mention boundaries and type against independently marked spans, by class. |
+| Which entities did those names identify? | The ordinary index contained both names for 4/243 mapped relationships. This count ignores predicted type. The parser can find names outside the index. | Correct ordered identities for both endpoints, first with supplied mentions and then from raw text. |
+| Did the cited words support the entire relationship? | All 25 suggestions fell outside the judged AZERG pairs. Independent precision is unknown. | Two blinded reviewers check identities, types, direction, predicate, mode and evidence. A third resolves disagreements. |
+
+The [review guide](../how-to/judge-relationship-precision.md) shows how
+to record unsupported claims and missing judgments separately. A separate
+source sample captures missed claims, including reports that yield no edges.
+The AZERG match requirement remains open.
+
 ## Decision memory in v2.12.0 source
 
 **Production qualification remains open.** The opt-in

@@ -4,7 +4,7 @@ description: ZettelForge documentation — tutorials, API reference, and archite
 diataxis_type: "navigation"
 audience: "all"
 tags: [overview, navigation]
-last_updated: "2026-12-11"
+last_updated: "2026-12-12"
 version: "2.10.0"
 ---
 
@@ -24,6 +24,11 @@ The Community backend uses SQLite, FTS5 and LanceDB. You can search locally afte
 **Upgrading to v2.10.0?** Python **3.11+** is required. See [Security Update 2.9.0](security-update-2.9.0.md) and the [Upgrade Guide](how-to/upgrade.md).
 
 **Prefer a GUI?** The [Web Management Interface](how-to/use-web-interface.md) provides a full browser-based dashboard with search, knowledge graph exploration, live logs and telemetry, bulk ingestion, and live configuration editing. Start it with `python web/app.py` (requires `pip install zettelforge[web]`).
+
+**Evaluating relationship quality?** [Spec 008](https://github.com/ThreatRecall/zettelforge/blob/master/specs/008-entity-resolution-precision/spec.md)
+proposes better entity recognition, endpoint resolution and a blinded study.
+Use the [review guide and worksheet](how-to/judge-relationship-precision.md)
+to plan an independent assessment.
 
 ## Architecture Overview
 
