@@ -4,7 +4,16 @@ All notable changes to ZettelForge are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — 2.13.0 source candidate
+## [2.13.0] - 2026-12-12
+
+This is the first package release since 2.10.0. It includes the evidence
+and retrieval fixes from 2.11.0 and the optional decision journal from
+2.12.0, described below. You can [upgrade directly](docs/how-to/upgrade.md).
+Stop writers and back up the entire store first.
+
+PyPI distributes the Python library and MCP server. npm provides the MCP
+launcher. The dashboard runs from the tagged source. Relationship
+suggestions still require review. Independent precision remains unverified.
 
 ### Added
 
@@ -18,6 +27,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Load dashboard metrics, graph data and activity tables on first navigation. Share one API key prompt across concurrent requests and distinguish unchanged notes from successful writes.
+- Report the first written fact when auto-evolution skips earlier facts in a web submission. Record the question and caller for synthesis history and feedback.
 - Return current source markings on graph steps and suppress stale candidates after source edits, supersession or deletion.
 - Omit candidate-only names from Neo4j sync. Reject conflicting causal imports before writing the legacy graph.
 

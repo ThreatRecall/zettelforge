@@ -11,7 +11,9 @@ last_updated: "2026-12-12"
 
 **The reader passed the controlled checks. Relationship extraction still
 misses the AZERG target.** The [v2.13.0 comparison](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.13/README.md)
-uses fresh runs of v2.12.0 and v2.13.0 source. Production qualification remains open.
+compares v2.12.0 with the [v2.13.0 source snapshot](https://github.com/ThreatRecall/zettelforge/commit/005c8e104ef4d8dcfd56a80ca9e85551bde6ea06).
+The subsequent web and telemetry fixes are outside that run. Package
+installation and MCP startup checks do not establish production qualification.
 
 | Measurement | v2.12.0 | v2.13.0 |
 |---|---:|---:|
@@ -131,7 +133,7 @@ The benchmark provides no evidence yet of faster or better analyst decisions.
 ## Earlier comparison with the v2.10.0 package
 
 **The v2.11.0 source candidate cleared the three controlled failures in v2.10.0.
-Production qualification remains open.** The published packages still use v2.10.0.
+Production qualification remains open.** The v2.13.0 packages include those fixes.
 The comparison uses public data for noncommercial research, a local embedding model
 and a mock generator. No model-generated answers were graded.
 

@@ -15,7 +15,7 @@ version: "2.13.0"
 
 # MemoryManager API Reference
 
-This page covers **v2.13.0 source**. The published package is **v2.10.0**.
+This page covers **ZettelForge v2.13.0**.
 See the [qualification results and limitations](qualification.md).
 
 ## Reviewed decisions
@@ -283,7 +283,7 @@ def recall_entity(
 | `include_expired` | `bool` | `False` | Include notes past their TTL. |
 | `exclude_superseded` | `bool` | `True` | Set to `False` to include earlier revisions. |
 
-The last three arguments are keyword-only in v2.11.0 source. The manager resolves aliases, removes duplicate IDs and reads each note before counting it toward `k`. The convenience methods below use the current-note defaults. To inspect earlier revisions and expired notes together, call the general method directly.
+The last three arguments are keyword-only. The manager resolves aliases, removes duplicate IDs and reads each note before counting it toward `k`. The convenience methods below use the current-note defaults. To inspect earlier revisions and expired notes together, call the general method directly.
 
 ```python
 history = mm.recall_entity(

@@ -5,12 +5,15 @@ diataxis_type: "how-to"
 audience: "CTI analysts, platform engineers configuring entity resolution"
 tags: [alias-resolver, entity-resolution, typedb, threat-actor, cti]
 last_updated: "2026-12-12"
-version: "2.11.0"
+version: "2.13.0"
 ---
 
 # Resolve Threat Actor Aliases
 
-Use an alias to find notes about the same actor or software family. The bundled names work offline in SQLite mode. The published v2.10.0 package includes 106 curated MITRE/MISP mappings. The v2.11.0 source candidate also includes a filtered vocabulary from MITRE ATT&CK® Enterprise 20.1. The new technique helpers and relationship evidence fields below require that source version.
+Use an alias to find notes about the same actor or software family.
+ZettelForge v2.13.0 includes the curated MITRE/MISP mappings and a filtered
+vocabulary from MITRE ATT&CK® Enterprise 20.1. The bundled names work
+offline in SQLite mode. Existing operator overrides still take precedence.
 
 ## Look up an actor or tool
 

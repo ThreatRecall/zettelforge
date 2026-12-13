@@ -10,15 +10,15 @@ version: "2.13.0"
 
 # MCP Protocol Reference
 
-The **v2.13.0 source** supports two separate profiles. The default profile
+**ZettelForge v2.13.0** supports two separate profiles. The default profile
 exposes [seven ordinary tools](#tool-schemas) for notes and graph queries.
 The [decision reader](#decision-tools) exposes four read-only tools for an
 existing [decision journal](decision-memory.md). Each process serves one profile.
 
 !!! warning "Verify the server before sharing case data"
-    The public **v2.10.0** packages provide the ordinary tools. Earlier servers,
-    including v2.12.0, ignore the decision settings and may expose ordinary tools.
-    Verify `result.serverInfo.version` on `initialize` and the exact names and schemas
+    Servers through v2.12.0 ignore the decision settings and may expose ordinary tools.
+    Verify that `initialize` returns `2.13.0` in `result.serverInfo.version`.
+    Check the exact names and schemas
     in `tools/list` before allowing a reviewer to connect.
 
 ## Protocol overview
@@ -364,7 +364,7 @@ This example cites a stored note with a legacy ID. Parse `result.content[0].text
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `query` | string | yes | — | Question to answer from memory |
-| `domain` | string | no | — | Restrict evidence to one domain (v2.11.0 source). |
+| `domain` | string | no | — | Restrict evidence to one domain. |
 | `format` | string | no | `"direct_answer"` | Community returns `direct_answer`. `synthesized_brief`, `timeline_analysis` and `relationship_map` require the enterprise extension and otherwise fall back to `direct_answer`. |
 | `max_tlp` | string | no | — | Optional maximum TLP sensitivity for retrieved source notes |
 

@@ -5,7 +5,7 @@ diataxis_type: "tutorial"
 audience: "L1/L2 SOC Analyst"
 tags: [tutorial, quickstart, getting-started]
 last_updated: "2026-12-12"
-version: "2.10.0"
+version: "2.13.0"
 ---
 
 # Quickstart: Your First Memory
@@ -26,24 +26,24 @@ version: "2.10.0"
 
 ## Step 1: Install ZettelForge
 
-Install directly from PyPI (recommended):
+Use a clean Python 3.11+ virtual environment and install v2.13.0 from PyPI.
 
 ```bash
-pip install zettelforge
+python -m pip install zettelforge==2.13.0
 ```
 
-Or clone the repository for an editable install:
+For an editable installation of the same release, use its Git tag.
 
 ```bash
-git clone https://github.com/ThreatRecall/zettelforge.git
+git clone --branch v2.13.0 https://github.com/ThreatRecall/zettelforge.git
 cd zettelforge
-pip install -e .
+python -m pip install -e .
 ```
 
-Expected output (last lines):
+Verify that the interpreter you will use reports `2.13.0`.
 
-```
-Successfully installed zettelforge-2.10.0
+```bash
+python -c "import zettelforge; print(zettelforge.__version__)"
 ```
 
 > [!NOTE]

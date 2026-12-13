@@ -27,7 +27,7 @@ ZettelForge uses a `StorageBackend` ABC with pluggable implementations. Set
   O(1) `notes_fts_map` rowid mapping), and durable enrichment job ledger
   (RFC-018 with crash-safe startup replay and atomic worker ownership) in one
   database file.
-- **[Decision memory](docs/reference/decision-memory.md)** (v2.12.0 source, opt-in).
+- **[Decision memory](docs/reference/decision-memory.md)** (opt-in).
   A separate tenant-bound SQLite file holds immutable revisions of reviewed
   facts, source reconciliations and case decisions. The store indexes typed
   endpoints, policy and decision time. Each read selects a transaction

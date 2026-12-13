@@ -14,7 +14,7 @@ The reader exposes four tools. It has no tool for writing a decision, changing
 permissions, searching raw notes or running a model.
 
 !!! warning "Check the server before connecting a client"
-    Use a private environment with the **v2.13.0 source** installed. Earlier
+    Use a private Python environment with **ZettelForge v2.13.0** installed. Earlier
     servers ignore these settings and can expose ordinary memory tools.
     Connect only after checking the server version and exact tool list.
     A person who can change the launcher or read the database directly can
@@ -22,8 +22,9 @@ permissions, searching raw notes or running a model.
 
 ## 1. Prepare the journal
 
-Install the reviewed checkout with `python -m pip install -e .`. Choose one
-authorized scope per process. The analyst application creates the journal
+Run `python -m pip install zettelforge==2.13.0` in a Python 3.11+
+environment. Use the absolute path to that interpreter in the launcher.
+Choose one authorized scope per process. The analyst application creates the journal
 through the [Python API](../reference/decision-memory.md). The reader needs
 an existing `decisions.sqlite3` for that tenant. For facts linked to managed
 notes it also needs the matching `zettelforge.db` beside it. Keep files,
@@ -68,7 +69,8 @@ client an unrestricted connection to the tenant's notes.
 
 ## 3. Check the profile and replay a case
 
-After initialization, verify that `tools/list` returns only
+Check that `initialize` reports `2.13.0` in `result.serverInfo.version`.
+Verify that `tools/list` returns only
 `zettelforge_decision_replay`, `zettelforge_decision_history`,
 `zettelforge_decision_traverse` and `zettelforge_decision_precedents`.
 Seven ordinary tools mean the wrong profile or version is running. No tools

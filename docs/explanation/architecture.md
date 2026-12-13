@@ -4,8 +4,8 @@ description: "ZettelForge architecture: SQLite + LanceDB hybrid storage, dual-st
 diataxis_type: explanation
 audience: "Senior CTI Practitioner"
 tags: [architecture, sqlite, lancedb, design-decisions]
-last_updated: "2026-12-02"
-version: "2.9.0"
+last_updated: "2026-12-12"
+version: "2.13.0"
 ---
 
 # Why SQLite + LanceDB (Not One or the Other)
@@ -18,8 +18,8 @@ ZettelForge uses two storage engines where most systems use one. SQLite (WAL mod
 
 A mutable graph edge can answer whether an exception is valid on Wednesday.
 Replacing that edge on Friday can erase what a reviewer knew on Wednesday.
-The optional [decision journal](../reference/decision-memory.md) in v2.12.0
-source keeps both versions. It separates when an assertion applied from
+The optional [decision journal](../reference/decision-memory.md) keeps
+both versions. It separates when an assertion applied from
 when the store received it. A case revision links to the exact evidence
 the reviewer used. Automatic relationship extraction never grants an exception.
 

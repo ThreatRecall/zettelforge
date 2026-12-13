@@ -9,9 +9,8 @@ version: "2.13.0"
 # Decision memory API
 
 Use Python to record reviewed decisions and directed facts in a local journal.
-The **v2.13.0 source** adds read-only access in Python and through a
-[dedicated MCP profile](mcp-protocol.md#decision-tools). The public
-**v2.10.0** packages predate this journal. Start with the
+**ZettelForge v2.13.0** offers read-only access in Python and through a
+[dedicated MCP profile](mcp-protocol.md#decision-tools). Start with the
 [Python walkthrough](../how-to/replay-a-decision.md) or
 [review a decision over MCP](../how-to/review-decisions-over-mcp.md).
 

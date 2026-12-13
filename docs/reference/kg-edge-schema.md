@@ -11,8 +11,8 @@ tags:
   - temporal
   - causal
   - tlp
-last_updated: "2026-12-11"
-version: "2.10.0"
+last_updated: "2026-12-12"
+version: "2.13.0"
 ---
 
 # Knowledge Graph Edge Schema Reference
@@ -97,7 +97,7 @@ Each edge is a directed relationship between two nodes with a semantic type.
     "from_node_id": str,          # Source node ID
     "to_node_id": str,            # Target node ID
     "relationship": str,          # Semantic relationship type
-    "edge_type": str,             # "heuristic" | "asserted" | "causal" | "detection"
+    "edge_type": str,             # "heuristic" | "asserted" | "candidate" | "causal" | "detection"
     "note_id": str,               # SQLite source ID, when supplied
     "properties": dict,           # Edge-specific metadata (valid_from, valid_until, revoked, tlp, note_id, ...)
     "created_at": str,            # ISO 8601
@@ -119,12 +119,13 @@ Each edge is a directed relationship between two nodes with a semantic type.
 
 ### Edge Type Taxonomy
 
-The `edge_type` field classifies how the edge was created:
+The `edge_type` field records how the edge was created.
 
 | Edge Type | Description | Source |
 |:----------|:------------|:-------|
 | `heuristic` | Default — simple co-occurrence or heuristic extraction | Entity co-occurrence, basic extraction |
-| `asserted` | Relationship supplied explicitly by the caller | `MemoryManager.ingest_relationship()` unless a more specific type is passed |
+| `asserted` | Explicit claim supplied by a caller or identified in a complete source statement | `MemoryManager.ingest_relationship()` by default or `explicit_text` extraction |
+| `candidate` | Unreviewed directional suggestion tied to a managed note | CTI relationship extraction in v2.13.0 |
 | `causal` | LLM-generated causal triple (MAGMA-style) | Causal triple extraction in enrichment pipeline |
 | `detection` | Detection rule relationship | Sigma/YARA ingest |
 
@@ -139,6 +140,15 @@ From v2.10.0, ordinary `remember()` writes `MENTIONED_IN` edges and
 possible connection. Analysts should inspect the source before attributing
 activity. When multiple subjects occur in the same category, the graph retains
 their individual links to the source and skips ambiguous pairwise links.
+
+In v2.13.0, new `cti` and `threat_intel` notes can also produce `USES`,
+`TARGETS`, `EXPLOITS` and `ATTRIBUTED_TO` edges. Inspect `edge_type` before
+using them. For a candidate, check `method`, `source_sha256`,
+`evidence_start` and `evidence_end` in the edge properties. The offsets
+select a passage of stored text, including the start and excluding the end.
+`technique_capability` indicates what a subject can do. It cannot establish
+execution. [Review the evidence](../how-to/review-relationships.md) before
+recording any fact. Candidates stay out of ranked graph recall and Neo4j sync.
 
 Use `ingest_relationship()` for explicit claims such as `USES_TOOL`. Pre-2.10
 stores may contain heuristic edges with these older, stronger labels. Check

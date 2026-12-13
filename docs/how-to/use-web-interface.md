@@ -16,15 +16,16 @@ empty. Select any screenshot to open it at full size.
 
 ## Start the server
 
-The dashboard runs from the [source repository](https://github.com/ThreatRecall/zettelforge).
-The published Python package omits the `web/` directory. Before opening an
+The dashboard runs from the [v2.13.0 source](https://github.com/ThreatRecall/zettelforge/tree/v2.13.0).
+Installing the wheel with the `web` extra adds dependencies only. The
+dashboard files live in the source tree's `web/` directory. Before opening an
 existing store with newer source, stop writers, back up the store and follow
 the [upgrade guide](upgrade.md). For a fresh checkout, use Python 3.11 or
 later in a virtual environment and run the following commands.
 If you already have the current source, start at the install command in its root.
 
 ```bash
-git clone https://github.com/ThreatRecall/zettelforge.git
+git clone --branch v2.13.0 --depth 1 https://github.com/ThreatRecall/zettelforge.git
 cd zettelforge
 python -m pip install -e ".[web]"
 python web/app.py
