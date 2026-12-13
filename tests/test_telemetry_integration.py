@@ -116,6 +116,32 @@ class TestTelemetryIntegration:
     when called through the same code paths that MemoryManager uses.
     """
 
+    @pytest.mark.parametrize(("debug", "limit"), [(False, 200), (True, 500)])
+    def test_synthesis_tracks_its_own_question(self, telem_data_dir, monkeypatch, debug, limit):
+        tc = TelemetryCollector(data_dir=telem_data_dir)
+        monkeypatch.setattr(tc, "_debug_enabled", lambda: debug)
+        manager = MemoryManager.__new__(MemoryManager)
+        manager._telemetry = tc
+        first_id = tc.start_query("First question", caller="analyst")
+        prior_notes = [_make_mock_note("prior-note")]
+        tc.log_recall(first_id, prior_notes, intent="factual")
+        manager._telemetry_query_id = first_id
+        manager._telemetry_retrieved_notes = prior_notes
+        generator = MagicMock()
+        generator.synthesize.return_value = {"sources": [], "synthesis": {"answer": "private text"}}
+        monkeypatch.setattr("zettelforge.memory_manager.get_synthesis_generator", lambda: generator)
+        monkeypatch.setattr("zettelforge.memory_manager.log_api_activity", lambda **kwargs: None)
+
+        second = "Second question " + "x" * 500
+        manager.synthesize(second, caller="analyst")
+        manager.synthesize("Third question", caller="other")
+
+        recall, synthesis, later = _read_events(telem_data_dir)
+        assert [synthesis["query"], later["query"]] == [second[:limit], "Third question"]
+        assert [synthesis["caller"], later["caller"]] == ["analyst", "other"]
+        assert len({recall["query_id"], synthesis["query_id"], later["query_id"]}) == 3
+        assert "private text" not in json.dumps(synthesis)
+
     def test_recall_emits_start_query_and_log_recall(self, telem_data_dir):
         """recall() must call start_query() and log_recall() with correct fields."""
         tc = _make_telem(telem_data_dir, "zettelforge.telemetry.integration.r1")

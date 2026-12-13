@@ -385,6 +385,24 @@ class TestWebUIContract:
         assert data["citation_verification"] == report
         assert data["tlp"] == "TLP:AMBER"
 
+    def test_evolution_reports_first_write_after_unchanged_fact(self, client, api_key, note, monkeypatch):
+        from web import app as web_app
+
+        monkeypatch.setattr(web_app, "API_KEY", api_key)
+        monkeypatch.setattr(web_app, "get_mm_for_request", lambda request: web_app.mm)
+        extract = Mock(return_value=[(None, "noop"), (note, "added"), (None, "noop")])
+        monkeypatch.setattr(web_app.mm, "remember_with_extraction", extract)
+        item = {"content": "Existing fact. New observation.", "evolve": True}
+        # Keep the documented first-fact result for existing Python callers.
+        assert web_app.mm.remember(**item) == (None, "noop")
+        single = client.post("/api/remember", headers=_headers(api_key), json=item).json()
+        bulk = client.post("/api/ingest", headers=_headers(api_key), json={"items": [item]}).json()
+        for result in (single, bulk["results"][0]):
+            assert (result["note_id"], result["status"]) == (note.id, "added")
+        extract.return_value = [(None, "noop"), (None, "noop")]
+        unchanged = client.post("/api/remember", headers=_headers(api_key), json=item).json()
+        assert (unchanged["note_id"], unchanged["status"]) == (None, "noop")
+
     def test_remember_no_change(self, client, api_key, manager):
         manager.remember.return_value = (None, "noop")
         response = client.post(

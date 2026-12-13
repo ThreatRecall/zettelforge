@@ -68,7 +68,7 @@ The exercise team used mail.example and portal.example as training labels. Both 
 2. Paste text or choose **Load file**. A `.txt`, `.md` or `.json` file loads as text for review. **Append file** adds to an existing draft.
 3. Set **Domain** to **CTI** and **Source type** to **Report**. Enter `EX-1042 · Exercise report` in **Source reference** so you can trace the result later.
 4. Review **Auto-evolve**. When enabled, the configured model can extract facts and update related notes. Clear it for a direct write. Check [provider and enrichment settings](../reference/configuration.md) before handling marked material.
-5. Select **Save note** and check the result for the note ID. A no-change response keeps your draft.
+5. Select **Save note** and check the result for the note ID. If Auto-evolve writes several facts, the result identifies the first note written. A no-change response keeps your draft.
 
 [![Ingest form filled with the Silver Finch report, CTI domain, Report source type and EX-1042 source reference](../assets/web-ui/ingest.png)](../assets/web-ui/ingest.png)
 

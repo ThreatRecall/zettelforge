@@ -257,6 +257,7 @@ async def remember(request: Request, req: RememberRequest):
             source_ref=req.source_ref,
             domain=req.domain,
             evolve=req.evolve,
+            prefer_written=True,
         )
     finally:
         _write_slots.release()
@@ -717,6 +718,7 @@ async def ingest(request: Request, req: BulkIngestRequest):
                 source_ref=item.source_ref,
                 domain=item.domain,
                 evolve=item.evolve,
+                prefer_written=True,
             )
             results.append({
                 **_remember_result(note, status_text),

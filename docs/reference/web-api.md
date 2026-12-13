@@ -74,7 +74,9 @@ A `truncated` value of `true` means more text is available in the original note.
 ### `POST /api/remember`
 
 Store a single note. The optional `source_ref` accepts up to 500 characters.
-When auto-evolution reports no change, the response includes `"status": "noop"`,
+If auto-evolution writes multiple facts, the response identifies the first
+note written, skipping unchanged facts. If all facts are unchanged, the
+response includes `"status": "noop"`,
 `"note_id": null` and an empty `entities` array.
 
 **Request**
