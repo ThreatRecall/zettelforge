@@ -8,8 +8,6 @@
    CVEs, hashes, and any technical identifier.
    ────────────────────────────────────────────────────────────────────────── */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
-
 /* Neuropol — brand display face. Used for logo wordmarks, hero headlines, and
    any "ZettelForge" or "ThreatRecall" treatment where the mark is the voice.
    Not for body UI (too wide at small sizes) and not for long-form reading. */

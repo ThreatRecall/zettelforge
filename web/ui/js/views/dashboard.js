@@ -1,251 +1,214 @@
-window.DashboardView = {
-  render: function() {
-    var container = document.createElement('div');
+window.DashboardView = (function() {
+  'use strict';
 
-    var heading = document.createElement('h2');
-    heading.textContent = 'Dashboard';
-    heading.style.cssText = 'margin:0 0 var(--sp-6,24px);font-size:var(--text-xl,20px);font-weight:var(--fw-semibold,600);color:var(--fg-1,#C9D1D9);';
-    container.appendChild(heading);
+  function render() {
+    var root = document.createElement('div');
+    root.id = 'dashboard-view';
+    root.innerHTML = `
+      <div class="dash-heading">
+        <h2 class="page-title">Dashboard</h2>
+        <span class="muted" id="dash-updated" role="status"></span>
+        <button class="btn" id="dash-refresh" aria-label="Refresh dashboard" title="Refresh dashboard"></button>
+        <a href="#ingest" id="dash-add" class="btn">Add note</a>
+      </div>
+      <form class="dash-search panel" role="search" autocomplete="off">
+        <label for="dash-query">Search memory</label>
+        <div class="dash-input">
+          <input type="search" id="dash-query" placeholder="Actor, alias, CVE or keyword" required
+            spellcheck="false" autocapitalize="none" aria-keyshortcuts="/">
+          <kbd aria-hidden="true">/</kbd>
+          <button class="btn btn-primary">Search</button>
+        </div>
+      </form>
+      <div id="dash-error" role="alert"></div>
+      <div id="dash-grid" aria-busy="true"></div>`;
+    root.querySelector('#dash-add').prepend(window.UI.icon('plus'));
+    var refresh = root.querySelector('#dash-refresh');
+    refresh.appendChild(window.UI.icon('refresh'));
+    refresh.addEventListener('click', load);
 
-    var loading = document.createElement('div');
-    loading.id = 'dash-loading';
-    loading.style.cssText = 'display:flex;align-items:center;gap:8px;padding:var(--sp-6,24px);color:var(--fg-2,#8B949E);font-size:var(--text-sm,12px);';
-    loading.innerHTML = '<div class="pulse" style="width:16px;height:16px;border-radius:50%;border:2px solid var(--border,#30363D);border-top-color:var(--signal-neon,#00FFA3);"></div> Loading telemetry...';
-    container.appendChild(loading);
-
-    var grid = document.createElement('div');
-    grid.id = 'dash-grid';
-    grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:var(--sp-4,16px);margin-bottom:var(--sp-6,24px);';
-    container.appendChild(grid);
-
-    var actions = document.createElement('div');
-    actions.style.cssText = 'display:flex;gap:var(--sp-2,8px);margin-bottom:var(--sp-6,24px);flex-wrap:wrap;';
-
-    var compactBtn = document.createElement('button');
-    compactBtn.textContent = 'Run Compaction';
-    compactBtn.style.cssText = 'padding:8px 16px;background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);color:var(--fg-2,#8B949E);cursor:pointer;font-size:var(--text-sm,12px);font-family:var(--font-sans);transition:border-color 120ms,color 120ms;';
-    compactBtn.addEventListener('mouseenter', function() { compactBtn.style.borderColor = 'var(--intent-factual,#58A6FF)'; compactBtn.style.color = 'var(--fg-1,#C9D1D9)'; });
-    compactBtn.addEventListener('mouseleave', function() { compactBtn.style.borderColor = 'var(--border,#30363D)'; compactBtn.style.color = 'var(--fg-2,#8B949E)'; });
-    compactBtn.addEventListener('click', function() {
-      window.ToastComponent.show('Compaction initiated', 'info');
-    });
-    actions.appendChild(compactBtn);
-
-    var reloadBtn = document.createElement('button');
-    reloadBtn.textContent = 'Reload Config';
-    reloadBtn.style.cssText = 'padding:8px 16px;background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);color:var(--fg-2,#8B949E);cursor:pointer;font-size:var(--text-sm,12px);font-family:var(--font-sans);transition:border-color 120ms,color 120ms;';
-    reloadBtn.addEventListener('mouseenter', function() { reloadBtn.style.borderColor = 'var(--intent-factual,#58A6FF)'; reloadBtn.style.color = 'var(--fg-1,#C9D1D9)'; });
-    reloadBtn.addEventListener('mouseleave', function() { reloadBtn.style.borderColor = 'var(--border,#30363D)'; reloadBtn.style.color = 'var(--fg-2,#8B949E)'; });
-    reloadBtn.addEventListener('click', function() {
-      window.ToastComponent.show('Configuration reloaded', 'success');
-      window.DashboardView.load();
-    });
-    actions.appendChild(reloadBtn);
-
-    container.appendChild(actions);
-
-    var telemetryHeading = document.createElement('h3');
-    telemetryHeading.textContent = 'Telemetry';
-    telemetryHeading.style.cssText = 'margin:0 0 var(--sp-4,16px);font-size:var(--text-lg,18px);font-weight:var(--fw-semibold,600);color:var(--fg-1,#C9D1D9);';
-    container.appendChild(telemetryHeading);
-
-    var telemetryGrid = document.createElement('div');
-    telemetryGrid.id = 'dash-telemetry';
-    telemetryGrid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:var(--sp-4,16px);margin-bottom:var(--sp-6,24px);';
-    container.appendChild(telemetryGrid);
-
-    var intentHeading = document.createElement('h4');
-    intentHeading.textContent = 'Top Intents';
-    intentHeading.style.cssText = 'margin:0 0 var(--sp-3,12px);font-size:var(--text-base,14px);font-weight:var(--fw-semibold,600);text-transform:uppercase;letter-spacing:var(--ls-label,0.04em);color:var(--fg-2,#8B949E);';
-    container.appendChild(intentHeading);
-
-    var intentChart = document.createElement('div');
-    intentChart.id = 'dash-intents';
-    intentChart.style.cssText = 'background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-md,8px);padding:var(--sp-4,16px);margin-bottom:var(--sp-6,24px);';
-    container.appendChild(intentChart);
-
-    this.load();
-    return container;
-  },
-
-  makeTile: function(title, items) {
-    var tile = document.createElement('div');
-    tile.style.cssText = 'background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-md,8px);padding:var(--sp-4,16px);';
-
-    var heading = document.createElement('div');
-    heading.textContent = title;
-    heading.style.cssText = 'font-size:var(--text-xs,11px);font-weight:var(--fw-semibold,600);text-transform:uppercase;letter-spacing:var(--ls-label,0.04em);color:var(--fg-2,#8B949E);margin-bottom:var(--sp-3,12px);';
-    tile.appendChild(heading);
-
-    items.forEach(function(item) {
-      var row = document.createElement('div');
-      row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:4px 0;font-size:var(--text-sm,12px);';
-      var labelSpan = document.createElement('span');
-      labelSpan.textContent = item.label;
-      labelSpan.style.cssText = 'color:var(--fg-2,#8B949E);font-family:var(--font-mono);';
-      row.appendChild(labelSpan);
-      var valSpan = document.createElement('span');
-      valSpan.textContent = item.value;
-      valSpan.style.cssText = 'color:var(--fg-1,#C9D1D9);font-weight:var(--fw-medium,500);';
-      row.appendChild(valSpan);
-      tile.appendChild(row);
-    });
-
-    return tile;
-  },
-
-  load: function() {
-    var self = this;
-    var grid = document.getElementById('dash-grid');
-    var telemetryGrid = document.getElementById('dash-telemetry');
-    var intentChart = document.getElementById('dash-intents');
-    var loading = document.getElementById('dash-loading');
-
-    if (!grid) return;
-
-    grid.innerHTML = '<div style="grid-column:1/-1;padding:var(--sp-6,24px);color:var(--fg-2,#8B949E);font-size:var(--text-sm,12px);display:flex;align-items:center;gap:8px;"><div class="pulse" style="width:16px;height:16px;border-radius:50%;border:2px solid var(--border,#30363D);border-top-color:var(--signal-neon,#00FFA3);"></div> Loading stats...</div>';
-
-    Promise.all([
-      window.API.get('/api/health').catch(function() { return null; }),
-      window.API.get('/api/stats').catch(function() { return {}; }),
-      window.API.get('/api/telemetry').catch(function() { return {}; })
-    ]).then(function(results) {
-      var health = results[0];
-      var stats = results[1];
-      var telemetry = results[2];
-
-      window.store.set('stats', stats);
-      window.store.set('health', health);
-      window.store.set('telemetry', telemetry);
-
-      if (loading) loading.style.display = 'none';
-
-      var tiles = [];
-
-      tiles.push(self.makeTile('Storage', [
-        { label: 'notes', value: (stats.total_notes || 0).toLocaleString() },
-        { label: 'entities', value: (stats.total_entities || 0).toLocaleString() },
-        { label: 'db size', value: stats.db_size || '---' }
-      ]));
-
-      tiles.push(self.makeTile('LLM', [
-        { label: 'provider', value: health ? (health.llm_provider || '---') : '---' },
-        { label: 'model', value: health ? (health.llm_model || '---') : '---' },
-        { label: 'local backend', value: health ? (health.llm_local_backend || '---') : '---' }
-      ]));
-
-      tiles.push(self.makeTile('Embedding', [
-        { label: 'provider', value: health ? (health.embedding_provider || '---') : '---' },
-        { label: 'model', value: health ? (health.embedding_model || '---') : '---' },
-        { label: 'dimensions', value: health ? (health.embedding_dimensions || '---').toString() : '---' }
-      ]));
-
-      tiles.push(self.makeTile('Queue', [
-        { label: 'depth', value: (stats.queue_depth || 0).toString() },
-        { label: 'status', value: health && health.queue_status ? health.queue_status : 'idle' }
-      ]));
-
-      grid.innerHTML = '';
-      tiles.forEach(function(t) { grid.appendChild(t); });
-
-      self.renderTelemetry(telemetryGrid, telemetry);
-      self.renderIntents(intentChart, telemetry);
-
-      // Re-render header with new stats
-      var headerRoot = document.getElementById('header-root');
-      if (headerRoot) {
-        headerRoot.innerHTML = '';
-        headerRoot.appendChild(window.HeaderComponent.render());
+    var input = root.querySelector('#dash-query');
+    input.before(window.UI.icon('search'));
+    input.addEventListener('input', () => input.setCustomValidity(''));
+    root.querySelector('form').addEventListener('submit', function(event) {
+      event.preventDefault();
+      if (input.value.trim()) window.SearchView.open(input.value.trim());
+      else {
+        input.setCustomValidity('Enter a term to search for.');
+        input.reportValidity();
       }
-    }).catch(function(err) {
-      if (loading) loading.style.display = 'none';
-      grid.innerHTML = '';
-      var errorCard = document.createElement('div');
-      errorCard.style.cssText = 'grid-column:1/-1;background:var(--bg-surface,#161B22);border:1px solid var(--danger,#F85149);border-radius:var(--r-md,8px);padding:var(--sp-4,16px);color:var(--danger,#F85149);font-size:var(--text-sm,12px);font-family:var(--font-mono);';
-      errorCard.textContent = 'Failed to load dashboard data: ' + err.message;
-      grid.appendChild(errorCard);
-
-      if (telemetryGrid) telemetryGrid.innerHTML = '';
-      if (intentChart) intentChart.innerHTML = '<div style="color:var(--fg-3,#484F58);font-size:var(--text-sm,12px);font-family:var(--font-mono);">intent data unavailable</div>';
     });
-  },
+    return root;
+  }
 
-  renderTelemetry: function(container, telemetry) {
-    if (!container) return;
-    if (!telemetry || (telemetry.queries_today === undefined && telemetry.total_queries === undefined)) {
-      container.innerHTML = '<div style="grid-column:1/-1;color:var(--fg-3,#484F58);padding:var(--sp-4,16px);font-size:var(--text-sm,12px);font-family:var(--font-mono);">telemetry data unavailable</div>';
-      return;
+  function focusSearch(event) {
+    if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented ||
+        event.target.closest('input, textarea, select, [contenteditable], dialog')) return;
+    event.preventDefault();
+    document.getElementById('dash-query').focus();
+  }
+
+  function element(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function count(n) {
+    return Number.isFinite(n) ? n.toLocaleString() : '—';
+  }
+
+  function measure(label, value, icon, route) {
+    var card = element('a', 'panel metric metric-' + icon);
+    card.href = '#' + route;
+    var heading = element('span', 'metric-label', label);
+    heading.prepend(window.UI.icon(icon));
+    card.append(heading, element('strong', '', count(value)), window.UI.icon('chevron'));
+    return card;
+  }
+
+  function section(title, route, action) {
+    var panel = element('section', 'panel');
+    var head = element('div', 'section-head');
+    var link = element('a', '', action);
+    link.href = '#' + route;
+    link.append(window.UI.icon('arrow'));
+    head.append(element('h3', '', title), link);
+    panel.appendChild(head);
+    return panel;
+  }
+
+  function breakdown(entries, total) {
+    var card = total === 0 ? section('Entity types', 'ingest', 'Add note') : section('Entity types', 'entities', 'Explore');
+    if (!total) {
+      card.appendChild(element('p', 'muted', total === 0
+        ? 'No indexed entities yet. Add a note with an actor, tool or CVE to get started.'
+        : 'The entity index is unavailable.'));
+      return card;
     }
-
-    container.innerHTML = '';
-
-    var items = [
-      { label: 'queries today', value: (telemetry.queries_today || telemetry.total_queries || 0).toLocaleString() },
-      { label: 'syntheses today', value: (telemetry.syntheses_today || telemetry.synthesis_count || 0).toLocaleString() },
-      { label: 'avg latency', value: telemetry.avg_latency_ms ? telemetry.avg_latency_ms + 'ms' : '---' }
-    ];
-
-    items.forEach(function(item) {
-      var tile = document.createElement('div');
-      tile.style.cssText = 'background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-md,8px);padding:var(--sp-4,16px);text-align:center;';
-
-      var val = document.createElement('div');
-      val.textContent = item.value;
-      val.style.cssText = 'font-size:var(--text-xl,20px);font-weight:var(--fw-bold,700);color:var(--fg-1,#C9D1D9);margin-bottom:4px;';
-      tile.appendChild(val);
-
-      var lbl = document.createElement('div');
-      lbl.textContent = item.label;
-      lbl.style.cssText = 'font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);text-transform:uppercase;letter-spacing:var(--ls-label,0.04em);';
-      tile.appendChild(lbl);
-
-      container.appendChild(tile);
+    var colors = ['#53edba', '#70afff', '#ae95fd', '#f6bb68', '#ec87aa', '#8696ad'];
+    var rows = entries.slice(0, 5);
+    if (entries.length > 5) rows.push(['Other', entries.slice(5).reduce((sum, row) => sum + row[1], 0)]);
+    var chart = element('div', 'entity-chart');
+    var ring = element('div', 'entity-ring');
+    ring.setAttribute('aria-hidden', 'true');
+    var center = element('div', 'entity-center');
+    center.append(element('strong', '', count(entries.length)), entries.length === 1 ? 'type' : 'types');
+    ring.appendChild(center);
+    var legend = element('dl', 'entity-legend');
+    var offset = 0;
+    var stops = rows.map(function(row, i) {
+      var label = row[0].replaceAll('_', ' ').replace(/^\w/, ch => ch.toUpperCase());
+      if (/^(cve|url|asn|cidr|md5|sha\d+)$/i.test(label)) label = label.toUpperCase();
+      if (/^ipv[46]$/i.test(label)) label = 'IPv' + label.slice(-1);
+      var term = element('dt', '', label);
+      term.style.setProperty('--key', colors[i]);
+      legend.append(term, element('dd', '', count(row[1])));
+      var start = offset;
+      offset += row[1] * 100 / total;
+      return colors[i] + ' ' + start + '% ' + offset + '%';
     });
-  },
+    ring.style.background = 'conic-gradient(' + stops.join(',') + ')';
+    chart.append(ring, legend);
+    card.appendChild(chart);
+    return card;
+  }
 
-  renderIntents: function(container, telemetry) {
-    if (!container) return;
-    var intents = telemetry.top_intents || [];
-    if (!Array.isArray(intents)) {
-      intents = Object.keys(intents).map(function(name) {
-        return { name: name, count: intents[name] };
+  function pair(list, label, value) {
+    list.append(element('dt', '', label), element('dd', '', value || '—'));
+  }
+
+  function activity(data) {
+    var card = section('Today’s activity', 'history', 'History');
+    if (!data) {
+      card.appendChild(element('p', 'muted', 'Activity data is unavailable.'));
+      return card;
+    }
+    var list = element('dl', 'activity-list');
+    var total = data.queries_today ?? data.total_queries;
+    var syntheses = data.syntheses_today ?? data.synthesis_count;
+    pair(list, 'Recalls', count(data.recall_count));
+    pair(list, 'Syntheses', count(syntheses));
+    pair(list, 'Average latency', total && data.avg_latency_ms != null ? count(data.avg_latency_ms) + ' ms' : null);
+    card.appendChild(list);
+    var intents = Object.entries(data.top_intents || {}).filter(row => row[1] > 0).sort((a, b) => b[1] - a[1]);
+    if (intents.length) {
+      card.appendChild(element('h4', 'eyebrow', 'Top intents'));
+      intents.slice(0, 5).forEach(function(row) {
+        var line = element('div', 'intent');
+        var meter = element('span', 'intent-track');
+        var bar = element('span');
+        bar.style.width = (row[1] / intents[0][1] * 100) + '%';
+        meter.appendChild(bar);
+        line.append(element('span', '', row[0]), meter, count(row[1]));
+        card.appendChild(line);
       });
     }
-    if (!intents.length) {
-      container.innerHTML = '<div style="color:var(--fg-3,#484F58);font-size:var(--text-sm,12px);font-family:var(--font-mono);">no intent data yet</div>';
-      return;
-    }
-
-    container.innerHTML = '';
-
-    var maxVal = 0;
-    intents.forEach(function(i) { if (i.count > maxVal) maxVal = i.count; });
-    if (maxVal === 0) maxVal = 1;
-
-    intents.forEach(function(intent) {
-      var row = document.createElement('div');
-      row.style.cssText = 'display:flex;align-items:center;gap:var(--sp-3,12px);margin-bottom:8px;';
-
-      var label = document.createElement('span');
-      label.textContent = intent.name || intent.intent || 'unknown';
-      label.style.cssText = 'width:100px;font-size:var(--text-sm,12px);color:var(--fg-2,#8B949E);font-family:var(--font-mono);text-align:right;flex-shrink:0;';
-      row.appendChild(label);
-
-      var barWrap = document.createElement('div');
-      barWrap.style.cssText = 'flex:1;height:16px;background:var(--bg-surface-hi,#21262D);border-radius:var(--r-sm,6px);overflow:hidden;';
-
-      var bar = document.createElement('div');
-      var pct = (intent.count / maxVal) * 100;
-      bar.style.cssText = 'height:100%;width:' + pct + '%;background:var(--signal-neon,#00FFA3);border-radius:var(--r-sm,6px);transition:width 400ms;opacity:0.8;';
-      barWrap.appendChild(bar);
-      row.appendChild(barWrap);
-
-      var count = document.createElement('span');
-      count.textContent = intent.count;
-      count.style.cssText = 'width:40px;font-size:var(--text-sm,12px);color:var(--fg-1,#C9D1D9);font-family:var(--font-mono);flex-shrink:0;';
-      row.appendChild(count);
-
-      container.appendChild(row);
-    });
+    return card;
   }
-};
+
+  function system(data) {
+    var card = section('System overview', 'configuration', 'Configuration');
+    card.classList.add('system-card');
+    if (!data) {
+      card.appendChild(element('p', 'muted', 'System information is unavailable.'));
+      return card;
+    }
+    var list = element('dl', 'system-list');
+    pair(list, 'Storage', data.storage_backend);
+    var backend = data.llm_provider === 'local' && data.llm_local_backend;
+    pair(list, 'Language model', [data.llm_provider, data.llm_model, backend].filter(Boolean).join(' · '));
+    pair(list, 'Embedding', [data.embedding_provider, data.embedding_model].filter(Boolean).join(' · '));
+    pair(list, 'Enrichment queue', [count(data.enrichment_queue_depth), data.queue_status].filter(Boolean).join(' · '));
+    card.appendChild(list);
+    return card;
+  }
+
+  async function load() {
+    var grid = document.getElementById('dash-grid');
+    var refresh = document.getElementById('dash-refresh');
+    var status = document.getElementById('dash-updated');
+    var error = document.getElementById('dash-error');
+    refresh.disabled = true;
+    grid.setAttribute('aria-busy', 'true');
+    status.textContent = 'Refreshing…';
+    error.textContent = '';
+    var [stats, health, telemetry] = await Promise.all([
+      window.UI.refreshStats(),
+      window.API.get('/api/health').catch(() => null),
+      window.API.get('/api/telemetry').catch(() => null)
+    ]);
+    if (!grid.isConnected) return;
+    window.store.update({health, telemetry});
+
+    var index = Object.entries(stats?.entity_index || {}).map(([type, row]) => [type, row?.unique_entities])
+      .filter(row => row[1] > 0).sort((a, b) => b[1] - a[1]);
+    var entities = stats?.entity_index ? index.reduce((sum, row) => sum + row[1], 0) : null;
+    var metrics = element('div', 'dash-metrics');
+    metrics.append(
+      measure('Stored notes', stats?.total_notes, 'note', 'search'),
+      measure('Indexed entities', entities, 'entities', 'entities'),
+      measure('Graph links', health?.graph_edge_count, 'graph', 'knowledge-graph'),
+      measure('Queries today', telemetry?.queries_today ?? telemetry?.total_queries, 'logs', 'history')
+    );
+    grid.replaceChildren(metrics, breakdown(index, entities), activity(telemetry), system(health));
+
+    var missing = [!stats && 'memory statistics', !health && 'system health', !telemetry && 'activity'].filter(Boolean);
+    if (missing.length) {
+      error.textContent = 'Could not load ' + missing.join(', ') + '. Check your connection and refresh.';
+    }
+    status.textContent = missing.length ? 'Update incomplete' : 'Updated ' + new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+    grid.setAttribute('aria-busy', 'false');
+    refresh.disabled = false;
+  }
+
+  return {
+    render,
+    mount: function() {
+      document.addEventListener('keydown', focusSearch);
+      load();
+    },
+    unmount: function() { document.removeEventListener('keydown', focusSearch); }
+  };
+})();

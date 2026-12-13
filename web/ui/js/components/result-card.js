@@ -1,69 +1,155 @@
-window.ResultCardComponent = {
-  TIER_STYLES: {
-    A: { background: 'var(--tier-a-bg,#1A472A)', color: 'var(--tier-a-fg,#3FB950)' },
-    B: { background: 'var(--tier-b-bg,#2A1A47)', color: 'var(--tier-b-fg,#A371F7)' },
-    C: { background: 'var(--tier-c-bg,#3A2A0F)', color: 'var(--tier-c-fg,#D29922)' }
-  },
-  render: function(note) {
-    var card = document.createElement('div');
-    card.style.cssText = 'background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-md,8px);padding:var(--sp-4,16px);transition:border-color 120ms;';
-    card.addEventListener('mouseenter', function() { card.style.borderColor = '#58A6FF'; });
-    card.addEventListener('mouseleave', function() { card.style.borderColor = ''; });
+(function() {
+  'use strict';
 
-    var titleRow = document.createElement('div');
-    titleRow.style.cssText = 'color:var(--intent-factual,#58A6FF);font-size:var(--text-sm,12px);margin-bottom:var(--sp-2,8px);font-family:var(--font-mono);display:flex;gap:8px;align-items:center;flex-wrap:wrap;';
+  function field(tag, className, text) {
+    var node = document.createElement(tag);
+    node.className = className;
+    if (typeof text === 'string') node.textContent = text;
+    return node;
+  }
 
-    var idSpan = document.createElement('span');
-    idSpan.textContent = note.id;
-    titleRow.appendChild(idSpan);
+  function entityName(entity) {
+    if (typeof entity === 'string') return entity;
+    return entity && (entity.name || entity.value || entity.label);
+  }
 
+  function addMarking(node, marking) {
+    if (typeof marking !== 'string' || !marking.trim()) return;
+    var label = marking.trim().toUpperCase().replace(/^TLP:\s*/, '');
+    node.appendChild(field('span', 'note-tlp', 'TLP:' + label));
+  }
+
+  function noteCard(note, onSearch) {
+    var card = field('article', 'panel search-card');
+    var meta = field('div', 'search-meta');
     if (note.tier) {
-      var tierStyles = this.TIER_STYLES[note.tier] || this.TIER_STYLES.B;
-      var tierPill = document.createElement('span');
-      tierPill.textContent = 'TIER ' + note.tier;
-      tierPill.style.cssText = 'display:inline-flex;padding:2px 8px;background:' + tierStyles.background + ';border-radius:var(--r-pill,9999px);font-size:var(--text-xs,11px);color:' + tierStyles.color + ';font-weight:600;';
-      titleRow.appendChild(tierPill);
+      var tier = field('span', 'note-tier', 'Tier ' + note.tier);
+      tier.dataset.tier = note.tier;
+      meta.appendChild(tier);
     }
-
-    if (note.domain) {
-      var domainPill = document.createElement('span');
-      domainPill.textContent = note.domain;
-      domainPill.style.cssText = 'display:inline-flex;padding:2px 8px;background:var(--bg-surface-hi,#21262D);border-radius:var(--r-pill,9999px);font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);';
-      titleRow.appendChild(domainPill);
-    }
-
-    card.appendChild(titleRow);
-
-    var content = document.createElement('div');
-    content.textContent = note.content;
-    content.style.cssText = 'color:var(--fg-1,#C9D1D9);font-size:var(--text-base,14px);line-height:1.6;white-space:pre-wrap;word-break:break-word;';
-    card.appendChild(content);
-
-    var footer = document.createElement('div');
-    footer.style.cssText = 'display:flex;gap:10px;margin-top:10px;color:var(--fg-2,#8B949E);font-size:var(--text-sm,12px);font-family:var(--font-mono);flex-wrap:wrap;align-items:center;';
-
+    if (note.domain) meta.appendChild(field('span', 'note-domain', note.domain));
+    addMarking(meta, note.tlp);
+    if (note.superseded) meta.appendChild(field('strong', 'search-warning', 'Superseded'));
     if (note.created_at) {
-      var dateSpan = document.createElement('span');
-      dateSpan.textContent = note.created_at;
-      footer.appendChild(dateSpan);
+      // The note constructor stores UTC without an offset. Preserve explicit offsets on imports.
+      var created = new Date(/T[\d:.]+$/.test(note.created_at) ? note.created_at + 'Z' : note.created_at);
+      var time = field('time', '', note.created_at);
+      if (Number.isFinite(created.getTime())) {
+        time.dateTime = created.toISOString();
+        time.textContent = created.toLocaleString();
+      }
+      meta.appendChild(time);
     }
-
-    if (note.confidence !== undefined) {
-      var confSpan = document.createElement('span');
-      confSpan.textContent = 'confidence: ' + note.confidence.toFixed(2);
-      footer.appendChild(confSpan);
+    if (Number.isFinite(note.confidence)) {
+      meta.appendChild(field('span', '', 'Confidence ' + note.confidence.toFixed(2)));
     }
+    card.appendChild(meta);
 
-    if (note.entities && note.entities.length) {
-      note.entities.forEach(function(e) {
-        var ent = document.createElement('span');
-        ent.textContent = e;
-        ent.style.cssText = 'display:inline-flex;padding:2px 8px;background:var(--bg-surface-hi,#21262D);border-radius:var(--r-pill,9999px);font-size:var(--text-xs,11px);color:var(--intent-factual,#58A6FF);';
-        footer.appendChild(ent);
+    if (note.truncated) meta.appendChild(field('span', '', 'Preview'));
+    if (note.source_ref) card.appendChild(field('h3', 'note-source', note.source_ref));
+    card.appendChild(field('p', 'search-body', note.content + (note.truncated ? '…' : '')));
+    if (Array.isArray(note.entities)) {
+      var entities = field('div', 'search-entities');
+      var labels = new Set(note.entities.map(entityName));
+      labels.forEach(function(label) {
+        if (typeof label !== 'string' || !label.trim()) return;
+        var button = field('button', 'search-entity', label);
+        button.type = 'button';
+        button.setAttribute('aria-label', 'Search for ' + label);
+        button.addEventListener('click', function() { onSearch(label); });
+        entities.appendChild(button);
       });
+      if (entities.childElementCount) card.appendChild(entities);
     }
-
-    card.appendChild(footer);
+    if (note.id) card.appendChild(field('div', 'search-id mono', 'Note ' + note.id));
     return card;
   }
-};
+
+  function sourceReview(card, data) {
+    var report = data.citation_verification || {};
+    var unknown = Array.isArray(report.unknown_ids) ? report.unknown_ids : [];
+    var cited = Array.isArray(report.cited_ids) ? report.cited_ids : [];
+    var invalid = report.status === 'invalid' || unknown.length > 0;
+    var message = 'Citation IDs have not been checked.';
+    if (invalid) message = 'Some citation IDs do not match the retrieved notes.';
+    else if (report.status === 'verified') message = 'Citation IDs match the retrieved notes.';
+    else if (report.status === 'uncited') message = 'The answer contains no citations.';
+    var review = field('div', 'source-review');
+    review.appendChild(field('div', invalid ? 'search-warning' : '', message + ' Claims remain unverified.'));
+    if (unknown.length) {
+      review.appendChild(field('div', 'search-warning mono', 'Unknown IDs · ' + unknown.join(', ')));
+    }
+
+    var sources = Array.isArray(data.sources) ? data.sources.filter(function(source) {
+      return source && source.note_id;
+    }) : [];
+    if (sources.length) {
+      var details = field('details', '');
+      details.appendChild(field('summary', '', 'Review sources (' + sources.length + ')'));
+      sources.forEach(function(source) {
+        var entry = field('div', 'source-entry');
+        var meta = field('div', 'search-meta');
+        meta.appendChild(field('span', 'mono', source.note_id));
+        addMarking(meta, source.tlp);
+        if (cited.indexOf(source.note_id) !== -1) meta.appendChild(field('strong', '', 'Cited'));
+        if (Number.isInteger(source.quote_start) && Number.isInteger(source.quote_end)) {
+          meta.appendChild(field('span', '', 'Character offsets ' + source.quote_start + '–' + source.quote_end));
+        }
+        entry.appendChild(meta);
+        if (source.source_ref) entry.appendChild(field('strong', '', source.source_ref));
+        if (source.quote) entry.appendChild(field('blockquote', 'search-body', source.quote));
+        details.appendChild(entry);
+      });
+      review.appendChild(details);
+    }
+    card.appendChild(review);
+  }
+
+  function synthesisCard(data) {
+    var result = data.synthesis;
+    var card = field('article', 'panel search-card');
+    var titles = { direct_answer: 'Direct answer', synthesized_brief: 'Brief', timeline_analysis: 'Timeline', relationship_map: 'Relationship map' };
+    var title = result.answer ? titles.direct_answer : result.summary ? titles.synthesized_brief :
+      result.timeline ? titles.timeline_analysis : result.relationships ? titles.relationship_map : titles[data.format] || 'Synthesis';
+    var header = field('div', 'search-meta');
+    header.appendChild(field('h3', '', title));
+    addMarking(header, data.tlp);
+    card.appendChild(header);
+    var content = result.answer || result.summary || result.content;
+    if (typeof content === 'string' && content.trim()) {
+      card.appendChild(field('p', 'search-body', content));
+    }
+
+    function section(label, items, describe) {
+      if (!Array.isArray(items)) return;
+      var list = field('ul', 'search-list');
+      items.forEach(function(item) {
+        var line = typeof item === 'string' ? item : item && describe(item);
+        if (typeof line === 'string' && line.trim()) list.appendChild(field('li', '', line));
+      });
+      if (list.childElementCount) card.append(field('h4', '', label), list);
+    }
+
+    section('Themes', result.themes, function(item) {
+      return [item.name, item.evidence].filter(Boolean).join(' — ');
+    });
+    section('Events', result.timeline, function(item) {
+      return [item.date, item.event].filter(Boolean).join(' — ');
+    });
+    section('Entities', result.entities, function(item) {
+      return [entityName(item), item.type].filter(Boolean).join(' · ');
+    });
+    section('Relationships', result.relationships, function(item) {
+      return [item.from, item.type, item.to].filter(Boolean).join(' → ');
+    });
+    if (card.childElementCount === 1) {
+      var message = typeof result.error === 'string' ? result.error : 'No answer returned.';
+      card.appendChild(field('p', 'muted', message + ' Try a different question or search the notes in Recall.'));
+    }
+    // Only the independent retrieval set belongs in the source review.
+    sourceReview(card, data);
+    return card;
+  }
+
+  window.ResultCardComponent = { render: noteCard, synthesis: synthesisCard };
+})();

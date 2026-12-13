@@ -1,425 +1,315 @@
-window.IngestView = {
-  _state: {
-    content: '',
-    domain: 'cti',
-    source_type: 'manual',
-    evolve: true,
-    loading: false,
-    result: null,
-    error: null
-  },
+window.IngestView = (function() {
+  'use strict';
 
-  render: function() {
-    var container = document.createElement('div');
-    container.id = 'ingest-view';
-    container.style.cssText = 'max-width:960px;';
+  // Retain the forms across hash navigation, including any pending requests.
+  // Drafts stay in this tab and are never written to browser storage.
+  var view;
+  var MAX_ITEMS = 100; // web/app.py BulkIngestRequest
 
-    var heading = document.createElement('h2');
-    heading.textContent = 'Ingest Threat Intelligence';
-    heading.style.cssText = 'margin:0 0 var(--sp-6,24px);font-size:var(--text-xl,20px);font-weight:var(--fw-semibold,600);color:var(--fg-1,#C9D1D9);';
-    container.appendChild(heading);
+  function message(element, text, tone) {
+    element.textContent = text;
+    element.dataset.tone = tone || '';
+  }
 
-    // Single entry section
-    var singleCard = document.createElement('div');
-    singleCard.style.cssText = 'background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-md,8px);padding:var(--sp-4,16px);margin-bottom:var(--sp-4,16px);';
-
-    var singleTitle = document.createElement('h3');
-    singleTitle.textContent = 'Single Entry';
-    singleTitle.style.cssText = 'margin:0 0 var(--sp-3,12px);font-size:var(--text-base,14px);font-weight:var(--fw-semibold,600);color:var(--fg-1,#C9D1D9);';
-    singleCard.appendChild(singleTitle);
-
-    // Textarea
-    var textarea = document.createElement('textarea');
-    textarea.id = 'ingest-textarea';
-    textarea.placeholder = 'Paste CTI content, report text, YARA rule, Sigma rule, or CVE detail...';
-    textarea.value = this._state.content;
-    textarea.style.cssText = 'width:100%;min-height:180px;padding:12px;background:var(--bg-input,#0D1117);border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);color:var(--fg-1,#C9D1D9);font-size:var(--text-base,14px);font-family:var(--font-sans);resize:vertical;outline:none;box-sizing:border-box;transition:border-color 120ms;';
-    textarea.addEventListener('focus', function() { textarea.style.borderColor = 'var(--border-focus,#58A6FF)'; });
-    textarea.addEventListener('blur', function() { textarea.style.borderColor = ''; });
-    textarea.addEventListener('input', function() {
-      window.IngestView._state.content = this.value;
-    });
-    singleCard.appendChild(textarea);
-
-    // Metadata row
-    var metaRow = document.createElement('div');
-    metaRow.style.cssText = 'display:flex;gap:var(--sp-3,12px);margin-top:var(--sp-3,12px);align-items:flex-end;flex-wrap:wrap;';
-
-    var domainGroup = document.createElement('div');
-    domainGroup.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
-    var domainLabel = document.createElement('label');
-    domainLabel.textContent = 'Domain';
-    domainLabel.style.cssText = 'font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);font-family:var(--font-mono);text-transform:uppercase;letter-spacing:0.04em;';
-    domainGroup.appendChild(domainLabel);
-    var domainSelect = document.createElement('select');
-    domainSelect.id = 'ingest-domain';
-    domainSelect.value = this._state.domain;
-    domainSelect.style.cssText = 'padding:6px 8px;background:var(--bg-input,#0D1117);border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);color:var(--fg-1,#C9D1D9);font-size:var(--text-xs,11px);font-family:var(--font-sans);outline:none;';
-    ['cti', 'sigma', 'yara', 'report', 'general'].forEach(function(d) {
-      var opt = document.createElement('option');
-      opt.value = d;
-      opt.textContent = d.charAt(0).toUpperCase() + d.slice(1);
-      domainSelect.appendChild(opt);
-    });
-    domainSelect.addEventListener('change', function() {
-      window.IngestView._state.domain = this.value;
-    });
-    domainGroup.appendChild(domainSelect);
-    metaRow.appendChild(domainGroup);
-
-    var sourceGroup = document.createElement('div');
-    sourceGroup.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
-    var sourceLabel = document.createElement('label');
-    sourceLabel.textContent = 'Source Type';
-    sourceLabel.style.cssText = 'font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);font-family:var(--font-mono);text-transform:uppercase;letter-spacing:0.04em;';
-    sourceGroup.appendChild(sourceLabel);
-    var sourceSelect = document.createElement('select');
-    sourceSelect.id = 'ingest-source-type';
-    sourceSelect.value = this._state.source_type;
-    sourceSelect.style.cssText = 'padding:6px 8px;background:var(--bg-input,#0D1117);border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);color:var(--fg-1,#C9D1D9);font-size:var(--text-xs,11px);font-family:var(--font-sans);outline:none;';
-    ['manual', 'report', 'feed', 'api'].forEach(function(s) {
-      var opt = document.createElement('option');
-      opt.value = s;
-      opt.textContent = s.charAt(0).toUpperCase() + s.slice(1);
-      sourceSelect.appendChild(opt);
-    });
-    sourceSelect.addEventListener('change', function() {
-      window.IngestView._state.source_type = this.value;
-    });
-    sourceGroup.appendChild(sourceSelect);
-    metaRow.appendChild(sourceGroup);
-
-    // Evolve toggle
-    var evolveGroup = document.createElement('div');
-    evolveGroup.style.cssText = 'display:flex;align-items:center;gap:6px;padding-bottom:4px;';
-    var evolveCheck = document.createElement('input');
-    evolveCheck.type = 'checkbox';
-    evolveCheck.id = 'ingest-evolve';
-    evolveCheck.checked = this._state.evolve;
-    evolveCheck.style.cssText = 'accent-color:var(--signal-neon,#00FFA3);';
-    evolveCheck.addEventListener('change', function() {
-      window.IngestView._state.evolve = this.checked;
-    });
-    evolveGroup.appendChild(evolveCheck);
-    var evolveLabel = document.createElement('label');
-    evolveLabel.htmlFor = 'ingest-evolve';
-    evolveLabel.textContent = 'Auto-evolve (extract entities & relationships)';
-    evolveLabel.style.cssText = 'font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);font-family:var(--font-mono);cursor:pointer;';
-    evolveGroup.appendChild(evolveLabel);
-    metaRow.appendChild(evolveGroup);
-
-    singleCard.appendChild(metaRow);
-
-    // Submit button
-    var submitBtn = document.createElement('button');
-    submitBtn.id = 'ingest-submit';
-    submitBtn.textContent = 'Store in Memory';
-    submitBtn.style.cssText = 'margin-top:var(--sp-3,12px);padding:8px 20px;background:#238636;border:none;border-radius:var(--r-sm,6px);color:#fff;cursor:pointer;font-size:var(--text-sm,12px);font-family:var(--font-sans);transition:background 120ms;';
-    submitBtn.addEventListener('mouseenter', function() { if (!submitBtn.disabled) submitBtn.style.background = '#2EA043'; });
-    submitBtn.addEventListener('mouseleave', function() { if (!submitBtn.disabled) submitBtn.style.background = '#238636'; });
-    submitBtn.addEventListener('click', function() { window.IngestView.submitSingle(); });
-    singleCard.appendChild(submitBtn);
-
-    // Result area
-    var resultArea = document.createElement('div');
-    resultArea.id = 'ingest-result';
-    resultArea.style.cssText = 'margin-top:var(--sp-3,12px);';
-    singleCard.appendChild(resultArea);
-
-    container.appendChild(singleCard);
-
-    // Bulk section
-    var bulkCard = document.createElement('div');
-    bulkCard.style.cssText = 'background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-md,8px);padding:var(--sp-4,16px);margin-bottom:var(--sp-4,16px);';
-
-    var bulkTitle = document.createElement('h3');
-    bulkTitle.textContent = 'Bulk Ingest';
-    bulkTitle.style.cssText = 'margin:0 0 var(--sp-3,12px);font-size:var(--text-base,14px);font-weight:var(--fw-semibold,600);color:var(--fg-1,#C9D1D9);';
-    bulkCard.appendChild(bulkTitle);
-
-    var bulkTa = document.createElement('textarea');
-    bulkTa.id = 'ingest-bulk-textarea';
-    bulkTa.placeholder = 'One item per line. For JSON items, place each object on its own line.\nExample:\nAPT29 used a new backdoor variant in recent campaigns\nCVE-2024-1234 is a critical RCE in Apache Log4j';
-    bulkTa.style.cssText = 'width:100%;min-height:120px;padding:12px;background:var(--bg-input,#0D1117);border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);color:var(--fg-1,#C9D1D9);font-size:var(--text-base,14px);font-family:var(--font-sans);resize:vertical;outline:none;box-sizing:border-box;';
-    bulkCard.appendChild(bulkTa);
-
-    var bulkBtn = document.createElement('button');
-    bulkBtn.id = 'ingest-bulk-btn';
-    bulkBtn.textContent = 'Bulk Ingest';
-    bulkBtn.style.cssText = 'margin-top:var(--sp-2,8px);padding:8px 20px;background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);color:var(--fg-2,#8B949E);cursor:pointer;font-size:var(--text-sm,12px);font-family:var(--font-sans);transition:border-color 120ms,color 120ms;';
-    bulkBtn.addEventListener('mouseenter', function() { if (!bulkBtn.disabled) { bulkBtn.style.borderColor = 'var(--intent-factual,#58A6FF)'; bulkBtn.style.color = 'var(--fg-1,#C9D1D9)'; } });
-    bulkBtn.addEventListener('mouseleave', function() { if (!bulkBtn.disabled) { bulkBtn.style.borderColor = 'var(--border,#30363D)'; bulkBtn.style.color = 'var(--fg-2,#8B949E)'; } });
-    bulkBtn.addEventListener('click', function() { window.IngestView.submitBulk(); });
-    bulkCard.appendChild(bulkBtn);
-
-    var bulkResult = document.createElement('div');
-    bulkResult.id = 'ingest-bulk-result';
-    bulkResult.style.cssText = 'margin-top:var(--sp-3,12px);';
-    bulkCard.appendChild(bulkResult);
-
-    container.appendChild(bulkCard);
-
-    // File upload section
-    var uploadCard = document.createElement('div');
-    uploadCard.style.cssText = 'background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-md,8px);padding:var(--sp-4,16px);margin-bottom:var(--sp-4,16px);';
-
-    var uploadTitle = document.createElement('h3');
-    uploadTitle.textContent = 'Upload File';
-    uploadTitle.style.cssText = 'margin:0 0 var(--sp-3,12px);font-size:var(--text-base,14px);font-weight:var(--fw-semibold,600);color:var(--fg-1,#C9D1D9);';
-    uploadCard.appendChild(uploadTitle);
-
-    var dropZone = document.createElement('div');
-    dropZone.id = 'ingest-dropzone';
-    dropZone.style.cssText = 'border:2px dashed var(--border,#30363D);border-radius:var(--r-md,8px);padding:var(--sp-8,32px);text-align:center;color:var(--fg-2,#8B949E);font-size:var(--text-sm,12px);font-family:var(--font-sans);transition:border-color 120ms,background 120ms;cursor:pointer;';
-    dropZone.textContent = 'Drop .txt, .md, or .json files here, or click to browse';
-
-    dropZone.addEventListener('dragover', function(e) {
-      e.preventDefault();
-      dropZone.style.borderColor = 'var(--signal-neon,#00FFA3)';
-      dropZone.style.background = 'rgba(0,255,163,0.03)';
-    });
-    dropZone.addEventListener('dragleave', function() {
-      dropZone.style.borderColor = 'var(--border,#30363D)';
-      dropZone.style.background = '';
-    });
-    dropZone.addEventListener('drop', function(e) {
-      e.preventDefault();
-      dropZone.style.borderColor = 'var(--border,#30363D)';
-      dropZone.style.background = '';
-      var files = e.dataTransfer.files;
-      if (files.length > 0) {
-        window.IngestView.handleFile(files[0]);
-      }
-    });
-    dropZone.addEventListener('click', function() {
-      var fileInput = document.getElementById('ingest-file-input');
-      if (fileInput) fileInput.click();
-    });
-
-    uploadCard.appendChild(dropZone);
-
-    var fileInput = document.createElement('input');
-    fileInput.id = 'ingest-file-input';
-    fileInput.type = 'file';
-    fileInput.accept = '.txt,.md,.json';
-    fileInput.style.cssText = 'display:none;';
-    fileInput.addEventListener('change', function(e) {
-      if (e.target.files.length > 0) {
-        window.IngestView.handleFile(e.target.files[0]);
-      }
-    });
-    uploadCard.appendChild(fileInput);
-
-    var uploadStatus = document.createElement('div');
-    uploadStatus.id = 'ingest-upload-status';
-    uploadStatus.style.cssText = 'margin-top:var(--sp-2,8px);font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);font-family:var(--font-mono);';
-    uploadCard.appendChild(uploadStatus);
-
-    container.appendChild(uploadCard);
-
-    return container;
-  },
-
-  handleFile: function(file) {
-    var validExts = ['.txt', '.md', '.json'];
-    var ext = '.' + file.name.split('.').pop().toLowerCase();
-    if (validExts.indexOf(ext) === -1) {
-      var statusEl = document.getElementById('ingest-upload-status');
-      if (statusEl) statusEl.textContent = 'Invalid file type. Accepted: .txt, .md, .json';
-      return;
-    }
-
-    var reader = new FileReader();
-    var statusEl = document.getElementById('ingest-upload-status');
-    if (statusEl) statusEl.textContent = 'Reading ' + file.name + ' (' + (file.size / 1024).toFixed(1) + ' KB)...';
-
-    reader.onload = function(e) {
-      var content = e.target.result;
-      var textarea = document.getElementById('ingest-textarea');
-      if (textarea) {
-        textarea.value = content;
-        window.IngestView._state.content = content;
-      }
-      if (statusEl) statusEl.textContent = 'Loaded ' + file.name + ' into content field';
+  function outcome(result) {
+    var labels = {
+      added: 'Note added', created: 'Note created', updated: 'Note updated',
+      corrected: 'Note corrected', noop: 'No change'
     };
+    var status = labels[result.status] || result.status || 'Processed';
+    return result.note_id ? status + ' · ' + result.note_id : status;
+  }
 
-    reader.onerror = function() {
-      if (statusEl) statusEl.textContent = 'Error reading file';
-    };
+  function readLines(text) {
+    return text.split('\n').map(function(raw, index) {
+      return { raw: raw, number: index + 1 };
+    }).filter(function(line) { return line.raw.trim(); });
+  }
 
-    reader.readAsText(file);
-  },
+  function bulkItem(line) {
+    var text = line.raw.trim();
+    if (!text.startsWith('{')) {
+      return { content: text, source_type: 'manual', domain: 'general', evolve: true };
+    }
+    var item;
+    try {
+      item = JSON.parse(text);
+    } catch (err) {
+      throw new Error('Line ' + line.number + ' has invalid JSON. Use one complete object per line.');
+    }
+    if (typeof item.content !== 'string' || !item.content.trim()) {
+      throw new Error('Line ' + line.number + ' needs a nonempty "content" string.');
+    }
+    return item;
+  }
 
-  submitSingle: function() {
-    var content = this._state.content.trim();
-    if (!content) {
-      window.ToastComponent.show('Please enter content to ingest', 'info');
-      return;
+  function build() {
+    var root = document.createElement('div');
+    root.id = 'ingest-view';
+    root.innerHTML = `
+      <h2 class="page-title">Ingest</h2>
+      <form class="panel ingest-panel" aria-labelledby="ingest-title">
+        <div class="ingest-row">
+          <h3 id="ingest-title"><label for="ingest-textarea">Single note</label></h3>
+          <button class="btn" id="ingest-dropzone" type="button" aria-describedby="ingest-file-hint">
+            <span>Load file</span>
+          </button>
+          <input id="ingest-file-input" type="file" accept=".txt,.md,.json" hidden aria-label="Note file">
+        </div>
+        <div class="muted" id="ingest-file-hint">Type or paste a note, or drop a .txt, .md or .json file here for review.</div>
+        <div role="status" id="ingest-upload-status" class="ingest-feedback"></div>
+        <textarea class="field" id="ingest-textarea" rows="6" aria-describedby="ingest-file-hint ingest-result"
+          placeholder="Report text, observation, rule or CVE details"></textarea>
+        <div class="ingest-settings">
+          <label>Domain
+            <select class="field" id="ingest-domain">
+              <option value="cti">CTI</option><option value="sigma">Sigma</option>
+              <option value="yara">YARA</option><option value="report">Report</option>
+              <option value="general">General</option>
+            </select>
+          </label>
+          <label>Source type
+            <select class="field" id="ingest-source-type">
+              <option value="manual">Manual</option><option value="report">Report</option>
+              <option value="feed">Feed</option><option value="api">API</option>
+            </select>
+          </label>
+          <label class="ingest-reference">Source reference <small>(optional)</small>
+            <input class="field" id="ingest-source-ref" maxlength="500" autocomplete="off" spellcheck="false" placeholder="Report title, URL or case ID">
+          </label>
+          <label class="ingest-evolve">
+            <input type="checkbox" id="ingest-evolve" checked>
+            <span>Auto-evolve <small>Extract facts and update related notes</small></span>
+          </label>
+        </div>
+        <div class="ingest-row">
+          <button class="btn btn-primary" type="submit" id="ingest-submit">Save note</button>
+          <span class="ingest-count muted" id="ingest-characters"></span>
+        </div>
+        <div role="status" id="ingest-result" class="ingest-feedback"></div>
+      </form>
+      <form class="panel ingest-panel" aria-labelledby="ingest-bulk-title">
+        <h3 id="ingest-bulk-title"><label for="ingest-bulk-textarea">Bulk ingest</label></h3>
+        <div class="muted" id="ingest-bulk-hint">
+          Enter one note per line. Blank lines are ignored. Plain text uses the General domain and auto-evolve.
+          For custom settings, use one JSON object per line with a <code>content</code> field.
+        </div>
+        <textarea class="field" id="ingest-bulk-textarea" rows="4" aria-describedby="ingest-bulk-hint ingest-rows ingest-bulk-result"
+          placeholder='{"content":"Weekly summary","domain":"report","evolve":false}'></textarea>
+        <div class="ingest-row">
+          <button class="btn" type="submit" id="ingest-bulk-btn">Process notes</button>
+          <span class="ingest-count muted" id="ingest-rows"></span>
+        </div>
+        <div role="status" id="ingest-bulk-result" class="ingest-feedback"></div>
+        <details id="ingest-details" hidden>
+          <summary>Results by original line</summary>
+          <ul></ul>
+        </details>
+      </form>`;
+
+    var single = root.querySelector('form');
+    var note = root.querySelector('#ingest-textarea');
+    var result = root.querySelector('#ingest-result');
+    var upload = root.querySelector('#ingest-upload-status');
+    var fileInput = root.querySelector('#ingest-file-input');
+    var browse = root.querySelector('#ingest-dropzone');
+    var bulk = root.querySelector('#ingest-bulk-textarea');
+    var bulkResult = root.querySelector('#ingest-bulk-result');
+    var details = root.querySelector('#ingest-details');
+    var count = root.querySelector('#ingest-rows');
+    browse.prepend(window.UI.icon('upload'));
+
+    function updateNote() {
+      var length = note.textLength;
+      root.querySelector('#ingest-characters').textContent = length.toLocaleString() + (length === 1 ? ' character' : ' characters');
+      browse.querySelector('span').textContent = note.value.trim() ? 'Append file' : 'Load file';
+      note.removeAttribute('aria-invalid');
+      message(upload, '');
+      message(result, '');
     }
 
-    this._state.loading = true;
-    this._state.error = null;
-    this._state.result = null;
-
-    var btn = document.getElementById('ingest-submit');
-    var resultArea = document.getElementById('ingest-result');
-    if (btn) {
-      btn.disabled = true;
-      btn.style.background = 'var(--fg-3,#484F58)';
-      btn.textContent = 'Storing...';
-    }
-    if (resultArea) {
-      resultArea.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:12px 0;color:var(--fg-2,#8B949E);font-size:var(--text-sm,12px);"><div class="pulse" style="width:16px;height:16px;border-radius:50%;border:2px solid var(--border,#30363D);border-top-color:var(--signal-neon,#00FFA3);"></div> Processing content...</div>';
+    function updateBulk() {
+      var size = readLines(bulk.value).length;
+      count.textContent = size + ' / ' + MAX_ITEMS + ' notes';
+      count.classList.toggle('over-limit', size > MAX_ITEMS);
+      bulk.removeAttribute('aria-invalid');
+      message(bulkResult, '');
+      details.hidden = true;
+      details.querySelector('ul').replaceChildren();
     }
 
-    var self = this;
+    note.addEventListener('input', updateNote);
+    bulk.addEventListener('input', updateBulk);
+    updateNote();
+    updateBulk();
 
-    window.API.post('/api/remember', {
-      content: content,
-      domain: this._state.domain,
-      source_type: this._state.source_type,
-      evolve: this._state.evolve
-    }).then(function(data) {
-      self._state.loading = false;
-      self._state.result = data;
-      self._state.content = '';
-      var ta = document.getElementById('ingest-textarea');
-      if (ta) ta.value = '';
-
-      if (btn) {
-        btn.disabled = false;
-        btn.style.background = '#238636';
-        btn.textContent = 'Store in Memory';
-      }
-
-      self.renderResult(data, resultArea);
-      window.ToastComponent.show('Content stored successfully', 'success');
-    }).catch(function(err) {
-      self._state.loading = false;
-      self._state.error = err.message;
-      if (btn) {
-        btn.disabled = false;
-        btn.style.background = '#238636';
-        btn.textContent = 'Store in Memory';
-      }
-      if (resultArea) {
-        resultArea.innerHTML = '<div style="padding:12px;color:var(--danger,#F85149);font-size:var(--text-sm,12px);font-family:var(--font-mono);background:var(--bg-input,#0D1117);border:1px solid var(--danger,#F85149);border-radius:var(--r-sm,6px);">Failed to store: ' + (err.message || 'unknown error') + '</div>';
-      }
-      window.ToastComponent.show('Store failed: ' + err.message, 'error');
+    // Native buttons cover keyboard and touch. Dragging a file has the same
+    // review step as browsing for one and never replaces an existing draft.
+    browse.addEventListener('click', function() {
+      if (!note.readOnly) fileInput.click();
     });
-  },
+    fileInput.addEventListener('change', function() {
+      if (fileInput.files.length) loadFile(fileInput.files[0]);
+      fileInput.value = '';
+    });
+    single.addEventListener('dragover', function(event) {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      if (!note.readOnly) single.classList.add('is-dragging');
+    });
+    single.addEventListener('dragleave', function(event) {
+      if (!single.contains(event.relatedTarget)) single.classList.remove('is-dragging');
+    });
+    single.addEventListener('drop', function(event) {
+      single.classList.remove('is-dragging');
+      var files = event.dataTransfer.files;
+      if (!files.length) return;
+      event.preventDefault();
+      if (files.length === 1) loadFile(files[0]);
+      else message(upload, 'Choose one file at a time.', 'error');
+    });
 
-  renderResult: function(data, container) {
-    if (!container) return;
-    if (!data) {
-      container.innerHTML = '';
-      return;
+    async function loadFile(file) {
+      if (note.readOnly) return;
+      if (!/\.(txt|md|json)$/i.test(file.name)) {
+        message(upload, 'Choose a .txt, .md or .json file.', 'error');
+        return;
+      }
+      setBusy(note, true);
+      message(upload, 'Reading ' + file.name + '…');
+      try {
+        var text = await file.text();
+        if (!text.trim()) throw new Error('Empty file');
+        var append = note.value.trim().length > 0;
+        note.value = append ? note.value + '\n\n' + text : text;
+        updateNote();
+        message(upload, (append ? 'Appended ' : 'Loaded ') + file.name + '. Review the note before saving.');
+      } catch (err) {
+        message(upload, 'Could not read ' + file.name + '. Choose a nonempty text file.', 'error');
+      } finally {
+        setBusy(note, false);
+      }
     }
 
-    var html = '<div style="background:var(--bg-input,#0D1117);border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);padding:var(--sp-3,12px);">';
-    html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">';
-    html += '<span style="font-size:var(--text-xs,11px);color:var(--success,#3FB950);font-family:var(--font-mono);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">Stored Successfully</span>';
-    if (data.latency_ms) {
-      html += '<span style="font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);font-family:var(--font-mono);">' + data.latency_ms + 'ms</span>';
-    }
-    html += '</div>';
-
-    if (data.note_id) {
-      html += '<div style="margin-bottom:4px;"><span style="font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);">Note ID:</span> <span style="font-size:var(--text-xs,11px);color:var(--intent-factual,#58A6FF);font-family:var(--font-mono);">' + data.note_id + '</span></div>';
-    }
-
-    if (data.status) {
-      html += '<div style="margin-bottom:4px;"><span style="font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);">Status:</span> <span style="font-size:var(--text-xs,11px);color:var(--fg-1,#C9D1D9);font-family:var(--font-mono);">' + data.status + '</span></div>';
-    }
-
-    if (data.entities && data.entities.length) {
-      html += '<div style="margin-bottom:4px;"><span style="font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);">Entities extracted:</span></div>';
-      html += '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">';
-      data.entities.forEach(function(e) {
-        var entityName = typeof e === 'string' ? e : (e.name || e.label || e);
-        var entityType = typeof e === 'object' ? (e.type || '') : '';
-        html += '<span style="display:inline-block;padding:2px 8px;border-radius:var(--r-pill,9999px);font-size:var(--text-xs,11px);font-family:var(--font-mono);background:var(--bg-surface-hi,#21262D);color:var(--intent-factual,#58A6FF);">' + entityName + (entityType ? ' (' + entityType + ')' : '') + '</span>';
+    function setBusy(input, busy) {
+      input.readOnly = busy;
+      // Keep the activating button focused while the result is announced.
+      // Submit and file handlers check readOnly before starting more work.
+      input.form.querySelectorAll('button').forEach(function(button) {
+        button.setAttribute('aria-disabled', String(busy));
       });
-      html += '</div>';
+      input.form.querySelectorAll('select, input').forEach(function(control) {
+        control.disabled = busy;
+      });
     }
 
-    html += '</div>';
-    container.innerHTML = html;
-  },
-
-  submitBulk: function() {
-    var ta = document.getElementById('ingest-bulk-textarea');
-    var resultEl = document.getElementById('ingest-bulk-result');
-    if (!ta) return;
-
-    var raw = ta.value.trim();
-    if (!raw) {
-      window.ToastComponent.show('Please enter items to bulk ingest', 'info');
-      return;
+    function invalid(input, area, text) {
+      input.setAttribute('aria-invalid', 'true');
+      message(area, text, 'error');
+      input.focus();
     }
 
-    var lines = raw.split('\n').map(function(l) { return l.trim(); }).filter(function(l) { return l.length > 0; });
-    var items = lines.map(function(line) {
-      // Try to parse as JSON
-      var obj = null;
-      try { obj = JSON.parse(line); } catch(e) {}
-      if (obj && obj.content) return obj;
-      return { content: line, source_type: 'manual', domain: 'general', evolve: true };
+    single.addEventListener('submit', async function(event) {
+      event.preventDefault();
+      if (note.readOnly) return;
+      var content = note.value.trim();
+      if (!content) return invalid(note, result, 'Enter a note or load a file before saving.');
+      message(upload, '');
+      message(result, 'Saving note…');
+      setBusy(note, true);
+      try {
+        var data = await window.API.post('/api/remember', {
+          content: content,
+          domain: root.querySelector('#ingest-domain').value,
+          source_type: root.querySelector('#ingest-source-type').value,
+          source_ref: root.querySelector('#ingest-source-ref').value.trim(),
+          evolve: root.querySelector('#ingest-evolve').checked
+        });
+        if (!data || (!data.note_id && data.status !== 'noop')) {
+          throw new Error('The server did not confirm the outcome.');
+        }
+        var summary = outcome(data);
+        if (data.latency_ms != null) summary += ' · ' + data.latency_ms + ' ms';
+        if (Array.isArray(data.entities) && data.entities.length) {
+          summary += '\nEntities: ' + data.entities.map(function(entity) {
+            return typeof entity === 'string' ? entity : entity && (entity.name || entity.label);
+          }).filter(Boolean).join(', ');
+        }
+        if (data.status !== 'noop') {
+          note.value = '';
+          root.querySelector('#ingest-source-ref').value = '';
+          updateNote();
+        }
+        message(result, summary, 'success');
+      } catch (err) {
+        message(result, 'Save unconfirmed. ' + err.message + ' Your draft is still here.', 'error');
+        return;
+      } finally {
+        setBusy(note, false);
+      }
+      if (data.status !== 'noop') window.UI.refreshStats();
     });
 
-    var btn = document.getElementById('ingest-bulk-btn');
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = 'Ingesting ' + items.length + ' items...';
-      btn.style.color = 'var(--fg-3,#484F58)';
-    }
-
-    if (resultEl) {
-      resultEl.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:12px 0;color:var(--fg-2,#8B949E);font-size:var(--text-sm,12px);"><div class="pulse" style="width:16px;height:16px;border-radius:50%;border:2px solid var(--border,#30363D);border-top-color:var(--signal-neon,#00FFA3);"></div> Processing ' + items.length + ' items...</div>';
-    }
-
-    var self = this;
-    window.API.post('/api/ingest', { items: items }).then(function(data) {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Bulk Ingest';
-        btn.style.color = 'var(--fg-2,#8B949E)';
+    bulk.form.addEventListener('submit', async function(event) {
+      event.preventDefault();
+      if (bulk.readOnly) return;
+      var lines = readLines(bulk.value);
+      if (!lines.length) return invalid(bulk, bulkResult, 'Enter at least one note.');
+      if (lines.length > MAX_ITEMS) return invalid(bulk, bulkResult, 'Split the batch into groups of up to ' + MAX_ITEMS + ' notes.');
+      var items;
+      try {
+        items = lines.map(bulkItem);
+      } catch (err) {
+        return invalid(bulk, bulkResult, err.message);
       }
 
-      if (resultEl) {
-        var html = '<div style="background:var(--bg-input,#0D1117);border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);padding:var(--sp-3,12px);">';
-        html += '<div style="display:flex;gap:var(--sp-3,12px);margin-bottom:6px;">';
-        html += '<span style="font-size:var(--text-xs,11px);color:var(--success,#3FB950);font-family:var(--font-mono);">Total: ' + (data.total || 0) + '</span>';
-        html += '<span style="font-size:var(--text-xs,11px);color:var(--success,#3FB950);font-family:var(--font-mono);">Succeeded: ' + (data.succeeded || 0) + '</span>';
-        html += '<span style="font-size:var(--text-xs,11px);color:var(--danger,#F85149);font-family:var(--font-mono);">Failed: ' + (data.failed || 0) + '</span>';
-        html += '</div>';
-
-        if (data.results && data.results.length) {
-          data.results.forEach(function(r) {
-            var statusColor = r.status === 'success' ? 'var(--success,#3FB950)' : 'var(--danger,#F85149)';
-            html += '<div style="padding:4px 0;font-size:var(--text-xs,11px);font-family:var(--font-mono);color:var(--fg-1,#C9D1D9);">';
-            html += '<span style="color:' + statusColor + ';">[' + (r.status || '?') + ']</span> ';
-            if (r.note_id) html += '<span style="color:var(--intent-factual,#58A6FF);">' + r.note_id + '</span> ';
-            html += '<span style="color:var(--fg-2,#8B949E);">' + (r.message || '') + '</span>';
-            html += '</div>';
-          });
+      details.hidden = true;
+      message(bulkResult, 'Processing notes…');
+      setBusy(bulk, true);
+      try {
+        var data = await window.API.post('/api/ingest', { items: items });
+        var rows = data && data.results;
+        if (!Array.isArray(rows) || rows.length !== lines.length ||
+            rows.some(function(row) { return !row || typeof row.success !== 'boolean'; })) {
+          throw new Error('Incomplete results. Check saved notes before retrying.');
         }
 
-        html += '</div>';
-        resultEl.innerHTML = html;
+        // Results follow request order. Leave only failed lines for a retry,
+        // preserving their original JSON options and omitting successful writes.
+        var failed = lines.filter(function(line, index) { return !rows[index].success; });
+        bulk.value = failed.map(function(line) { return line.raw; }).join('\n');
+        updateBulk();
+        var list = details.querySelector('ul');
+        rows.forEach(function(row, index) {
+          var item = document.createElement('li');
+          item.textContent = 'Line ' + lines[index].number + ' · ' +
+            (row.success ? outcome(row) : row.error || row.status || 'Failed');
+          if (row.error_id) item.textContent += ' · Reference ' + row.error_id;
+          if (!row.success) item.dataset.tone = 'error';
+          list.appendChild(item);
+        });
+        details.hidden = false;
+        details.open = failed.length > 0;
+        var done = lines.length - failed.length;
+        var summary = done + ' of ' + lines.length + ' processed successfully.';
+        if (failed.length) summary += ' ' + failed.length + ' failed. Only failed lines remain for review.';
+        message(bulkResult, summary, failed.length ? 'error' : 'success');
+      } catch (err) {
+        message(bulkResult, 'Batch unconfirmed. ' + err.message + ' Your lines are still here.', 'error');
+        return;
+      } finally {
+        setBusy(bulk, false);
       }
-
-      window.ToastComponent.show('Bulk ingest complete: ' + (data.succeeded || 0) + ' succeeded, ' + (data.failed || 0) + ' failed', data.failed > 0 ? 'warning' : 'success');
-    }).catch(function(err) {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Bulk Ingest';
-        btn.style.color = 'var(--fg-2,#8B949E)';
-      }
-      if (resultEl) {
-        resultEl.innerHTML = '<div style="padding:12px;color:var(--danger,#F85149);font-size:var(--text-sm,12px);font-family:var(--font-mono);background:var(--bg-input,#0D1117);border:1px solid var(--danger,#F85149);border-radius:var(--r-sm,6px);">Bulk ingest failed: ' + (err.message || 'unknown error') + '</div>';
-      }
-      window.ToastComponent.show('Bulk ingest failed: ' + err.message, 'error');
+      if (done) window.UI.refreshStats();
     });
+
+    return root;
   }
-};
+
+  return {
+    render: function() {
+      if (!view) view = build();
+      return view;
+    }
+  };
+})();

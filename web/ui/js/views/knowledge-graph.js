@@ -1,194 +1,146 @@
 window.KnowledgeGraphView = {
-  _nodes: [],
-  _edges: [],
-  _filteredIds: null,
-  _selectedNode: null,
-  _simulation: null,
-  _canvasBound: false,
-  _dragging: false,
-  _dragMoved: false,
-  _lastPointer: null,
+  _request: 0,
   _view: { rotX: -0.45, rotY: 0.65, zoom: 560 },
 
   render: function() {
+    this._nodes = [];
+    this._edges = [];
+    this._selectedNode = null;
+    this._filteredIds = null;
     this._canvasBound = false;
-    var container = document.createElement('div');
-    container.id = 'knowledge-graph-view';
-    container.style.cssText = 'max-width:960px;';
+    this._dragging = false;
 
-    var heading = document.createElement('h2');
-    heading.textContent = 'Knowledge Graph';
-    heading.style.cssText = 'margin:0 0 var(--sp-4,16px);font-size:var(--text-xl,20px);font-weight:var(--fw-semibold,600);color:var(--fg-1,#C9D1D9);';
-    container.appendChild(heading);
+    var view = document.createElement('div');
+    view.id = 'knowledge-graph-view';
+    view.innerHTML = `
+      <h2 class="page-title">Knowledge graph</h2>
+      <p id="kg-stats" class="muted" role="status" style="overflow-wrap:anywhere">Loading graph…</p>
+      <div id="kg-empty" class="panel" hidden>
+        <a href="#ingest">Ingest a note or report</a> with named entities to start building the graph.
+      </div>
+      <button id="kg-retry" class="btn" hidden>Retry</button>
+      <div id="kg-controls" hidden style="display:flex;flex-wrap:wrap;gap:16px;margin:20px 0">
+        <label style="flex:1 1 240px;min-width:0">Filter nodes
+          <input id="kg-search" type="search" class="field" autocomplete="off" spellcheck="false"
+            placeholder="Label, type, alias or ID" style="display:block;width:100%;margin-top:6px">
+        </label>
+        <label style="flex:1 1 240px;min-width:0">Inspect node
+          <select id="kg-select" class="field" style="display:block;width:100%;margin-top:6px"></select>
+        </label>
+      </div>
+      <section id="kg-detail" hidden class="panel" style="margin-bottom:16px;overflow-wrap:anywhere">
+        <div id="kg-info" aria-live="polite"></div>
+        <button id="kg-close" class="btn" style="margin-top:12px">Close details</button>
+      </section>
+      <div id="kg-graph" class="panel" hidden style="padding:0;overflow:hidden">
+        <canvas id="kg-canvas" role="img" aria-label="3D knowledge graph. Use Inspect node for details."
+          style="display:block;width:100%;height:clamp(260px,55vw,500px);cursor:grab;touch-action:pan-y"></canvas>
+        <svg id="kg-svg" role="img" aria-label="Knowledge graph. Use Inspect node for details."
+          style="display:none;width:100%;height:clamp(260px,55vw,500px)">
+          <g id="kg-edges"></g><g id="kg-nodes"></g>
+        </svg>
+        <div id="kg-help" class="muted" style="padding:12px 16px;font-size:var(--text-sm)">
+          Drag to rotate or scroll to zoom. Press Enter in the filter to inspect the first match.
+        </div>
+      </div>`;
 
-    var note = document.createElement('div');
-    note.style.cssText = 'background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);padding:8px 12px;font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);font-family:var(--font-mono);margin-bottom:var(--sp-4,16px);';
-    note.textContent = 'Interactive 3D orbital graph - drag to rotate, wheel to zoom, click a node for detail.';
-    container.appendChild(note);
-
-    // Search bar
-    var searchWrap = document.createElement('div');
-    searchWrap.style.cssText = 'display:flex;gap:var(--sp-2,8px);margin-bottom:var(--sp-4,16px);';
-
-    var searchInput = document.createElement('input');
-    searchInput.id = 'kg-search';
-    searchInput.type = 'text';
-    searchInput.placeholder = 'Filter nodes by label...';
-    searchInput.style.cssText = 'flex:1;padding:8px 12px;background:var(--bg-input,#0D1117);border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);color:var(--fg-1,#C9D1D9);font-size:var(--text-sm,12px);font-family:var(--font-sans);outline:none;transition:border-color 120ms;';
-    searchInput.addEventListener('focus', function() { searchInput.style.borderColor = 'var(--border-focus,#58A6FF)'; });
-    searchInput.addEventListener('blur', function() { searchInput.style.borderColor = ''; });
-    searchInput.addEventListener('input', function() {
-      window.KnowledgeGraphView.filterNodes(this.value);
+    var search = view.querySelector('#kg-search');
+    var select = view.querySelector('#kg-select');
+    search.addEventListener('input', () => this.filterNodes(search.value));
+    search.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing && !select.disabled) {
+        this.selectNode(select.options[1].value);
+        select.focus();
+      }
     });
-    searchWrap.appendChild(searchInput);
-
-    var statsSpan = document.createElement('span');
-    statsSpan.id = 'kg-stats';
-    statsSpan.style.cssText = 'padding:8px 12px;font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);font-family:var(--font-mono);white-space:nowrap;display:flex;align-items:center;';
-    statsSpan.textContent = 'loading...';
-    searchWrap.appendChild(statsSpan);
-
-    container.appendChild(searchWrap);
-
-    // Graph canvas
-    var graphWrap = document.createElement('div');
-    graphWrap.id = 'kg-graph';
-    graphWrap.style.cssText = 'position:relative;background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-md,8px);overflow:hidden;min-height:500px;';
-
-    var loading = document.createElement('div');
-    loading.id = 'kg-loading';
-    loading.style.cssText = 'display:flex;align-items:center;justify-content:center;height:500px;gap:8px;color:var(--fg-2,#8B949E);font-size:var(--text-sm,12px);';
-    loading.innerHTML = '<div class="pulse" style="width:16px;height:16px;border-radius:50%;border:2px solid var(--border,#30363D);border-top-color:var(--signal-neon,#00FFA3);"></div> Loading graph data...';
-    graphWrap.appendChild(loading);
-
-    var canvas = document.createElement('canvas');
-    canvas.id = 'kg-canvas';
-    canvas.width = 960;
-    canvas.height = 500;
-    canvas.style.cssText = 'display:none;width:100%;height:500px;cursor:grab;';
-    graphWrap.appendChild(canvas);
-
-    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.id = 'kg-svg';
-    svg.setAttribute('width', '100%');
-    svg.setAttribute('height', '500');
-    svg.style.cssText = 'display:none;';
-
-    var defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
-    // Arrow marker
-    var marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
-    marker.setAttribute('id', 'kg-arrow');
-    marker.setAttribute('viewBox', '0 0 10 10');
-    marker.setAttribute('refX', '10');
-    marker.setAttribute('refY', '5');
-    marker.setAttribute('markerWidth', '6');
-    marker.setAttribute('markerHeight', '6');
-    marker.setAttribute('orient', 'auto');
-    var arrowPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    arrowPath.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z');
-    arrowPath.setAttribute('fill', 'var(--border,#30363D)');
-    marker.appendChild(arrowPath);
-    defs.appendChild(marker);
-    svg.appendChild(defs);
-
-    var edgesGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-    edgesGroup.id = 'kg-edges';
-    svg.appendChild(edgesGroup);
-
-    var nodesGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-    nodesGroup.id = 'kg-nodes';
-    svg.appendChild(nodesGroup);
-
-    graphWrap.appendChild(svg);
-
-    // Detail panel
-    var detailPanel = document.createElement('div');
-    detailPanel.id = 'kg-detail';
-    detailPanel.style.cssText = 'display:none;position:absolute;top:12px;right:12px;width:280px;background:var(--bg-input,#0D1117);border:1px solid var(--border,#30363D);border-radius:var(--r-md,8px);padding:var(--sp-4,16px);z-index:10;max-height:400px;overflow-y:auto;';
-    graphWrap.appendChild(detailPanel);
-
-    container.appendChild(graphWrap);
-
-    // Empty state (hidden by default)
-    var emptyState = document.createElement('div');
-    emptyState.id = 'kg-empty';
-    emptyState.style.cssText = 'display:none;text-align:center;padding:var(--sp-12,48px);color:var(--fg-3,#484F58);';
-    var emptyTitle = document.createElement('h3');
-    emptyTitle.textContent = 'No graph data';
-    emptyTitle.style.cssText = 'font-size:var(--text-lg,18px);margin-bottom:var(--sp-2,8px);color:var(--fg-2,#8B949E);font-weight:500;';
-    emptyState.appendChild(emptyTitle);
-    var emptySub = document.createElement('p');
-    emptySub.textContent = 'Ingest threat intelligence to build the knowledge graph.';
-    emptySub.style.cssText = 'margin:0;font-size:var(--text-base,14px);';
-    emptyState.appendChild(emptySub);
-    container.appendChild(emptyState);
-
-    this.load();
-    return container;
+    select.addEventListener('change', () => this.selectNode(select.value));
+    view.querySelector('#kg-close').addEventListener('click', () => {
+      this.deselectNode();
+      select.focus();
+    });
+    view.querySelector('#kg-retry').addEventListener('click', () => this.load());
+    view.querySelector('#kg-svg').addEventListener('click', () => this.deselectNode());
+    return view;
   },
 
-  load: function() {
-    var self = this;
-    var loading = document.getElementById('kg-loading');
-    var svg = document.getElementById('kg-svg');
-    var empty = document.getElementById('kg-empty');
-    var statsSpan = document.getElementById('kg-stats');
+  unmount: function() {
+    this._request++;
+    if (this._resize) this._resize.disconnect();
+  },
 
-    Promise.all([
-      window.API.get('/api/graph/nodes').catch(function() { return { nodes: [] }; }),
-      window.API.get('/api/graph/edges').catch(function() { return { edges: [] }; })
-    ]).then(function(results) {
-      var nodeData = results[0];
-      var edgeData = results[1];
-
-      self._nodes = nodeData.nodes || [];
-      self._edges = edgeData.edges || [];
-
-      if (loading) loading.style.display = 'none';
-
-      if (self._nodes.length === 0) {
-        var canvas = document.getElementById('kg-canvas');
-        if (canvas) canvas.style.display = 'none';
-        svg.style.display = 'none';
-        empty.style.display = 'block';
-        if (statsSpan) statsSpan.textContent = '0 nodes, 0 edges';
-        return;
+  load: async function() {
+    var request = ++this._request;
+    var status = document.getElementById('kg-stats');
+    var retry = document.getElementById('kg-retry');
+    retry.hidden = true;
+    status.textContent = 'Loading graph…';
+    try {
+      var [nodes, edges] = await Promise.all([
+        window.API.get('/api/graph/nodes'),
+        window.API.get('/api/graph/edges')
+      ]);
+      if (request !== this._request || !status.isConnected) return;
+      if (nodes.error || edges.error || !Array.isArray(nodes.nodes) || !Array.isArray(edges.edges) ||
+          nodes.nodes.some(node => !node || !node.id) || edges.edges.some(edge => !edge)) {
+        throw new Error('Graph data unavailable.');
       }
+      this._nodes = nodes.nodes;
+      this._edges = edges.edges;
+    } catch (error) {
+      if (request !== this._request || !status.isConnected) return;
+      status.textContent = 'Could not load the graph. ' + error.message;
+      retry.hidden = false;
+      return;
+    }
+    if (!this._nodes.length) {
+      status.textContent = 'No graph data yet.';
+      document.getElementById('kg-empty').hidden = false;
+      return;
+    }
 
-      var canvas = document.getElementById('kg-canvas');
-      if (canvas) canvas.style.display = 'block';
-      svg.style.display = 'none';
-      empty.style.display = 'none';
-      if (statsSpan) statsSpan.textContent = self._nodes.length + ' nodes, ' + self._edges.length + ' edges';
-
-      self.renderGraph();
-    }).catch(function(err) {
-      if (loading) loading.style.display = 'none';
-      if (statsSpan) statsSpan.textContent = 'error loading graph';
-      var svg = document.getElementById('kg-svg');
-      if (svg) {
-        svg.style.display = 'block';
-        svg.innerHTML = '<text x="50%" y="50%" text-anchor="middle" fill="var(--danger,#F85149)" font-size="12" font-family="var(--font-mono)">Failed to load: ' + (err.message || 'unknown error') + '</text>';
-      }
-    });
+    document.getElementById('kg-controls').hidden = false;
+    this.filterNodes('');
+    if (window.ResizeObserver) {
+      this._resize = new ResizeObserver(() => {
+        if (request === this._request) this.renderGraph();
+      });
+      this._resize.observe(document.getElementById('kg-graph'));
+    }
   },
 
   filterNodes: function(query) {
-    if (!query.trim()) {
-      this._filteredIds = null;
+    var q = query.trim().toLowerCase();
+    var select = document.getElementById('kg-select');
+    var options = document.createDocumentFragment();
+    var matches = this._nodes.filter(node =>
+      !q || [node.label, node.type, node.id, node.aliases].some(value =>
+        String(value || '').toLowerCase().includes(q)
+      )
+    );
+    this._filteredIds = q ? Object.create(null) : null;
+    options.appendChild(new Option(matches.length ? 'Choose a node' : 'No matching nodes', ''));
+    matches.forEach(node => {
+      if (q) this._filteredIds[node.id] = true;
+      var label = [node.label, node.type, node.id].filter(Boolean).join(' · ');
+      options.appendChild(new Option(label, node.id));
+    });
+    select.replaceChildren(options);
+    select.disabled = !matches.length;
+
+    var count = matches.length;
+    var total = this._nodes.length;
+    var edges = this._edges.length;
+    var prefix = q ? count + ' of ' : '';
+    document.getElementById('kg-stats').textContent = count
+      ? prefix + total + (total === 1 ? ' node' : ' nodes') + ' · ' + edges + (edges === 1 ? ' edge' : ' edges') + ' total'
+      : 'No matching nodes. Try another filter or clear the search.';
+    document.getElementById('kg-graph').hidden = !count;
+    if (this._selectedNode && (!q || this._filteredIds[this._selectedNode])) {
+      select.value = this._selectedNode;
+      this.renderGraph();
     } else {
-      var q = query.toLowerCase();
-      var matchingIds = {};
-      this._nodes.forEach(function(n) {
-        if ((n.label || '').toLowerCase().indexOf(q) !== -1 ||
-            (n.id || '').toLowerCase().indexOf(q) !== -1 ||
-            (n.type || '').toLowerCase().indexOf(q) !== -1) {
-          matchingIds[n.id] = true;
-        }
-      });
-      this._filteredIds = matchingIds;
+      this.deselectNode();
     }
-    this.renderGraph();
   },
 
   getNodeColor: function(type) {
@@ -198,7 +150,12 @@ window.KnowledgeGraphView = {
       tool: '#A371F7',
       campaign: '#D29922'
     };
-    return map[type] || '#8B949E';
+    return Object.hasOwn(map, type) ? map[type] : '#8B949E';
+  },
+
+  getNodeRadius: function(node) {
+    var confidence = Number.isFinite(node.confidence) ? node.confidence : 0.5;
+    return 7 + 7 * Math.max(0, Math.min(confidence, 1));
   },
 
   getProjectedNode: function(node, w, h) {
@@ -222,9 +179,10 @@ window.KnowledgeGraphView = {
     var scale = zoom / (zoom + z2 + 260);
     scale = Math.max(0.25, Math.min(2.2, scale));
 
+    var fit = Math.min(1, Math.min(w, h) / 500);
     return {
-      x: w / 2 + x1 * scale,
-      y: h / 2 + y1 * scale,
+      x: w / 2 + x1 * scale * fit,
+      y: h / 2 + y1 * scale * fit,
       z: z2,
       scale: scale
     };
@@ -232,7 +190,7 @@ window.KnowledgeGraphView = {
 
   init3DPositions: function() {
     var count = Math.max(this._nodes.length, 1);
-    var radius = Math.min(230, 60 + count * 5);
+    var radius = count === 1 ? 0 : 230;
     this._nodes.forEach(function(n, i) {
       if (n.x3 !== undefined && n.y3 !== undefined && n.z3 !== undefined) return;
       var t = count === 1 ? 0 : i / (count - 1);
@@ -278,7 +236,14 @@ window.KnowledgeGraphView = {
       self.pickCanvasNode(e);
     });
 
+    canvas.addEventListener('pointercancel', function() {
+      canvas.style.cursor = 'grab';
+      self._dragging = false;
+      self._lastPointer = null;
+    });
+
     canvas.addEventListener('wheel', function(e) {
+      if (e.ctrlKey || e.metaKey) return;
       e.preventDefault();
       self._view.zoom += e.deltaY * -0.45;
       self._view.zoom = Math.max(240, Math.min(1200, self._view.zoom));
@@ -296,8 +261,9 @@ window.KnowledgeGraphView = {
     var bestDist = Infinity;
     var self = this;
     this._nodes.forEach(function(n) {
-      var p = self.getProjectedNode(n, rect.width, 500);
-      var radius = (8 + Math.min(n.confidence || 0.5, 1) * 8) * p.scale;
+      if (self._filteredIds && !self._filteredIds[n.id]) return;
+      var p = self.getProjectedNode(n, rect.width, rect.height);
+      var radius = self.getNodeRadius(n) * p.scale;
       var dist = Math.hypot(px - p.x, py - p.y);
       if (dist < Math.max(12, radius + 4) && dist < bestDist) {
         best = n;
@@ -310,33 +276,31 @@ window.KnowledgeGraphView = {
 
   renderCanvasGraph: function() {
     var canvas = document.getElementById('kg-canvas');
-    if (!canvas || !canvas.getContext) return false;
+    var ctx = canvas && canvas.getContext && canvas.getContext('2d');
+    if (!ctx) return false;
 
     this.init3DPositions();
     this.bindCanvasControls(canvas);
 
     var rect = canvas.getBoundingClientRect();
     var w = rect.width || 960;
-    var h = 500;
+    var h = rect.height;
     var dpr = window.devicePixelRatio || 1;
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
+    if (canvas.width !== Math.round(w * dpr)) canvas.width = Math.round(w * dpr);
+    if (canvas.height !== Math.round(h * dpr)) canvas.height = Math.round(h * dpr);
 
-    var ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
     var bg = ctx.createRadialGradient(w / 2, h / 2, 20, w / 2, h / 2, Math.max(w, h) / 1.2);
-    bg.addColorStop(0, 'rgba(88,166,255,0.08)');
-    bg.addColorStop(1, 'rgba(10,14,23,0.98)');
+    bg.addColorStop(0, '#182b42');
+    bg.addColorStop(1, '#0c1320');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
     var self = this;
-    var nodeMap = {};
-    var projected = {};
+    var projected = Object.create(null);
     this._nodes.forEach(function(n) {
-      nodeMap[n.id] = n;
       projected[n.id] = self.getProjectedNode(n, w, h);
     });
 
@@ -345,12 +309,12 @@ window.KnowledgeGraphView = {
       var t = projected[e.target];
       if (!s || !t) return;
       var visible = !self._filteredIds || (self._filteredIds[e.source] && self._filteredIds[e.target]);
-      var edgeColor = '48,54,61';
+      var edgeColor = '141,162,186';
       if (e.relationship === 'uses') edgeColor = '163,113,247';
       else if (e.relationship === 'targets') edgeColor = '248,81,73';
       else if (e.relationship === 'related_to') edgeColor = '88,166,255';
       else if (e.relationship === 'attributed_to') edgeColor = '210,153,34';
-      ctx.strokeStyle = 'rgba(' + edgeColor + ',' + (visible ? 0.52 : 0.08) + ')';
+      ctx.strokeStyle = 'rgba(' + edgeColor + ',' + (visible ? 0.72 : 0.08) + ')';
       ctx.lineWidth = visible ? 1.2 : 0.6;
       ctx.beginPath();
       ctx.moveTo(s.x, s.y);
@@ -359,14 +323,15 @@ window.KnowledgeGraphView = {
     });
 
     var sortedNodes = this._nodes.slice().sort(function(a, b) {
-      return projected[a.id].z - projected[b.id].z;
+      return projected[b.id].z - projected[a.id].z;
     });
 
+    var labels = [];
     sortedNodes.forEach(function(n) {
       var p = projected[n.id];
       var visible = !self._filteredIds || !!self._filteredIds[n.id];
       var selected = self._selectedNode === n.id;
-      var radius = (7 + Math.min(n.confidence || 0.5, 1) * 7) * p.scale;
+      var radius = self.getNodeRadius(n) * p.scale;
       var color = self.getNodeColor(n.type);
 
       ctx.globalAlpha = visible ? 1 : 0.16;
@@ -386,23 +351,46 @@ window.KnowledgeGraphView = {
         ctx.stroke();
       }
 
-      if (visible && p.scale > 0.45) {
-        ctx.font = '11px JetBrains Mono, monospace';
-        ctx.fillStyle = '#8B949E';
-        ctx.textAlign = 'center';
-        ctx.fillText(n.label || n.id, p.x, p.y + radius + 13);
+      if (selected || (visible && p.scale > 0.45)) {
+        var text = n.label || n.id;
+        var label = { text: text.length > 26 ? text.slice(0, 25) + '…' : text, selected: selected,
+          x: p.x, y: p.y + radius + 15 };
+        if (selected) labels.unshift(label);
+        else labels.push(label);
       }
       ctx.globalAlpha = 1;
+    });
+
+    // Prioritize the selected node and keep visible names from overlapping.
+    // The inspector lists every match, including those without a canvas label.
+    var placed = [];
+    ctx.font = '12px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#0c1320';
+    labels.forEach(label => {
+      if (placed.length >= Math.min(w, h) / 18) return;
+      label.half = Math.min(w / 2, ctx.measureText(label.text).width / 2 + 4);
+      label.x = Math.max(label.half, Math.min(w - label.half, label.x));
+      if (placed.some(other => Math.abs(other.x - label.x) < other.half + label.half &&
+        Math.abs(other.y - label.y) < 16)) return;
+      placed.push(label);
+      ctx.fillStyle = label.selected ? '#53edba' : '#ecf1f8';
+      ctx.strokeText(label.text, label.x, label.y, w);
+      ctx.fillText(label.text, label.x, label.y, w);
     });
 
     return true;
   },
 
   renderGraph: function() {
-    if (this.renderCanvasGraph()) return;
+    var graph = document.getElementById('kg-graph');
+    if (!graph || graph.hidden || this.renderCanvasGraph()) return;
 
     var svg = document.getElementById('kg-svg');
-    if (!svg) return;
+    document.getElementById('kg-canvas').style.display = 'none';
+    document.getElementById('kg-help').hidden = true;
+    svg.style.display = 'block';
 
     var w = svg.clientWidth || 800;
     var h = svg.clientHeight || 500;
@@ -419,27 +407,15 @@ window.KnowledgeGraphView = {
 
     if (nodes.length === 0) return;
 
-    // Initialize positions if needed
-    var hasPositions = true;
-    nodes.forEach(function(n) {
-      if (n.x === undefined || n.y === undefined) hasPositions = false;
-    });
-
-    if (!hasPositions) {
-      // Place nodes in a circle
-      var centerX = w / 2;
-      var centerY = h / 2;
-      var radius = Math.min(w, h) * 0.35;
-      nodes.forEach(function(n, i) {
-        var angle = (2 * Math.PI * i) / nodes.length;
-        n.x = centerX + radius * Math.cos(angle) + (Math.random() - 0.5) * 40;
-        n.y = centerY + radius * Math.sin(angle) + (Math.random() - 0.5) * 40;
-      });
-    }
-
+    this.init3DPositions();
     var self = this;
-    var nodeMap = {};
-    nodes.forEach(function(n) { nodeMap[n.id] = n; });
+    var nodeMap = Object.create(null);
+    nodes.forEach(function(n) {
+      var point = self.getProjectedNode(n, w, h);
+      n.x = point.x;
+      n.y = point.y;
+      nodeMap[n.id] = n;
+    });
 
     // Render edges
     edges.forEach(function(e) {
@@ -479,8 +455,7 @@ window.KnowledgeGraphView = {
         visible = !!self._filteredIds[n.id];
       }
 
-      var r = 6 + Math.min(n.confidence || 0.5, 1) * 8;
-      r = Math.max(6, Math.min(14, r));
+      var r = self.getNodeRadius(n);
 
       var circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
       circle.setAttribute('cx', n.x);
@@ -488,8 +463,9 @@ window.KnowledgeGraphView = {
       circle.setAttribute('r', r);
       var color = self.getNodeColor(n.type);
       circle.setAttribute('fill', color);
-      circle.setAttribute('stroke', visible ? 'rgba(255,255,255,0.15)' : 'transparent');
-      circle.setAttribute('stroke-width', '1');
+      var selected = self._selectedNode === n.id;
+      circle.setAttribute('stroke', selected ? 'var(--fg-accent)' : 'rgba(255,255,255,0.15)');
+      circle.setAttribute('stroke-width', selected ? '3' : '1');
       circle.style.cssText = 'transition:fill 120ms;opacity:' + (visible ? '0.9' : '0.12') + ';';
       g.appendChild(circle);
 
@@ -513,94 +489,45 @@ window.KnowledgeGraphView = {
 
       nodeGroup.appendChild(g);
     });
-
-    // Click background to deselect
-    svg.addEventListener('click', function() {
-      self.deselectNode();
-    });
   },
 
   selectNode: function(nodeId) {
-    this._selectedNode = nodeId;
-    var panel = document.getElementById('kg-detail');
-    if (!panel) return;
+    if (!nodeId) return this.deselectNode();
+    var node = this._nodes.find(item => item.id === nodeId);
+    if (!node || (this._filteredIds && !this._filteredIds[node.id])) return;
 
-    var node = null;
-    for (var i = 0; i < this._nodes.length; i++) {
-      if (this._nodes[i].id === nodeId) {
-        node = this._nodes[i];
-        break;
-      }
+    this._selectedNode = node.id;
+    document.getElementById('kg-select').value = node.id;
+    document.getElementById('kg-detail').hidden = false;
+    var info = document.getElementById('kg-info');
+    var title = document.createElement('h3');
+    title.style.margin = '0 0 8px';
+    title.textContent = node.label || node.id;
+    info.replaceChildren(title);
+
+    function row(name, value) {
+      if (!value) return;
+      var line = document.createElement('div');
+      var label = document.createElement('span');
+      label.className = 'muted';
+      label.textContent = name + ' · ';
+      line.append(label, String(value));
+      info.appendChild(line);
     }
 
-    if (!node) return;
-
-    var html = '';
-    html += '<div style="font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:4px;">Node Detail</div>';
-    html += '<div style="font-size:var(--text-base,14px);font-weight:600;color:var(--fg-1,#C9D1D9);margin-bottom:8px;">' + (node.label || node.id) + '</div>';
-
-    html += '<div style="margin-bottom:6px;"><span style="font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);">ID:</span> <span style="font-size:var(--text-xs,11px);color:var(--intent-factual,#58A6FF);font-family:var(--font-mono);">' + node.id + '</span></div>';
-
-    html += '<div style="margin-bottom:6px;"><span style="font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);">Type:</span> <span style="display:inline-block;padding:2px 8px;border-radius:var(--r-pill,9999px);font-size:var(--text-xs,11px);font-family:var(--font-mono);background:var(--bg-surface-hi,#21262D);color:' + this.getNodeColor(node.type) + ';">' + (node.type || 'unknown') + '</span></div>';
-
-    if (node.confidence !== undefined) {
-      html += '<div style="margin-bottom:6px;"><span style="font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);">Confidence:</span> <span style="font-size:var(--text-xs,11px);color:var(--fg-1,#C9D1D9);font-family:var(--font-mono);">' + (typeof node.confidence === 'number' ? (node.confidence * 100).toFixed(0) + '%' : node.confidence) + '</span></div>';
-    }
-
-    if (node.tier) {
-      var tierColor = node.tier === 'a' ? 'var(--tier-a-fg,#3FB950)' : node.tier === 'b' ? 'var(--tier-b-fg,#A371F7)' : 'var(--tier-c-fg,#D29922)';
-      html += '<div style="margin-bottom:6px;"><span style="font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);">Tier:</span> <span style="display:inline-block;padding:1px 6px;border-radius:var(--r-pill,9999px);font-size:var(--text-xs,11px);font-family:var(--font-mono);color:' + tierColor + ';background:var(--bg-surface-hi,#21262D);">' + node.tier.toUpperCase() + '</span></div>';
-    }
-
-    if (node.aliases && node.aliases.length) {
-      html += '<div style="margin-bottom:6px;"><span style="font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);">Aliases:</span> <span style="font-size:var(--text-xs,11px);color:var(--fg-1,#C9D1D9);font-family:var(--font-mono);">' + node.aliases.join(', ') + '</span></div>';
-    }
-
-    if (node.created_at) {
-      html += '<div style="margin-bottom:6px;"><span style="font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);">Created:</span> <span style="font-size:var(--text-xs,11px);color:var(--fg-1,#C9D1D9);font-family:var(--font-mono);">' + node.created_at + '</span></div>';
-    }
-
-    panel.innerHTML = html;
-    panel.style.display = 'block';
+    row('ID', node.id);
+    row('Type', node.type);
+    if (Number.isFinite(node.confidence)) row('Confidence', Math.round(node.confidence * 100) + '%');
+    row('Tier', node.tier);
+    if (Array.isArray(node.aliases)) row('Aliases', node.aliases.join(', '));
+    row('Created', node.created_at);
     this.renderGraph();
-
-    // Highlight node
-    var allNodes = document.getElementById('kg-nodes');
-    if (allNodes) {
-      var groups = allNodes.querySelectorAll('g');
-      groups.forEach(function(g) {
-        var id = g.getAttribute('data-node-id');
-        var circle = g.querySelector('circle');
-        if (!circle) return;
-        if (id === nodeId) {
-          circle.setAttribute('stroke', 'var(--signal-neon,#00FFA3)');
-          circle.setAttribute('stroke-width', '3');
-        } else {
-          circle.setAttribute('stroke', 'rgba(255,255,255,0.1)');
-          circle.setAttribute('stroke-width', '1');
-          circle.style.opacity = '0.3';
-        }
-      });
-    }
   },
 
   deselectNode: function() {
     this._selectedNode = null;
-    var panel = document.getElementById('kg-detail');
-    if (panel) panel.style.display = 'none';
-
-    var allNodes = document.getElementById('kg-nodes');
-    if (allNodes) {
-      var groups = allNodes.querySelectorAll('g');
-      groups.forEach(function(g) {
-        var circle = g.querySelector('circle');
-        if (circle) {
-          circle.setAttribute('stroke', 'rgba(255,255,255,0.15)');
-          circle.setAttribute('stroke-width', '1');
-          circle.style.opacity = '';
-        }
-      });
-    }
+    document.getElementById('kg-detail').hidden = true;
+    document.getElementById('kg-select').value = '';
     this.renderGraph();
   }
 };

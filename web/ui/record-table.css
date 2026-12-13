@@ -1,0 +1,124 @@
+/* Shared by the history, entity and log browsers. */
+.record-filters, .record-actions, .record-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  font-size: var(--text-base);
+}
+.record-filters { margin: var(--sp-4) 0; }
+.record-filters .field { width: auto; max-width: 100%; min-width: 0; }
+.record-filters input.field { flex: 1 1 16rem; }
+.record-filters label, .record-filters fieldset {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.record-filters legend { float: left; }
+.record-filters input[type="checkbox"] { accent-color: var(--fg-accent); margin: 0; }
+.record-filters label:has(input[type="checkbox"]) { cursor: pointer; }
+.record-count { color: var(--fg-2); font-size: var(--text-sm); }
+.record-pagination { justify-content: center; margin-top: var(--sp-4); }
+.record-pagination [hidden], .record-pagination[hidden] { display: none; }
+
+.record-table {
+  container-type: inline-size;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+.record-table table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.record-table th, .record-table td {
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+.record-table th {
+  background: var(--bg-input);
+  color: var(--fg-2);
+  font-weight: 600;
+}
+@container (min-width: 781px) {
+  .record-table th:first-child { width: 30%; }
+  #history-table th:nth-child(2) { width: 21%; }
+  #logs-table th:first-child { width: 40%; }
+}
+.record-table th button, .record-toggle {
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  background: transparent;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  min-height: 32px;
+}
+.record-table th button::after { content: ' ↕'; }
+.record-table th[aria-sort="ascending"] button::after { content: ' ↑'; }
+.record-table th[aria-sort="descending"] button::after { content: ' ↓'; }
+.record-table th[aria-sort], .record-table th button:hover { color: var(--fg-1); }
+.record-table tbody tr { border-top: 1px solid var(--border); }
+.record-row { cursor: pointer; }
+.record-row:hover, .record-row:focus-within, .record-row:has([aria-expanded="true"]) {
+  background: var(--bg-surface-hi);
+}
+.record-toggle {
+  color: var(--fg-link);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.record-toggle::before { content: '▸'; margin-right: 8px; }
+.record-toggle[aria-expanded="true"] { white-space: normal; overflow-wrap: anywhere; }
+.record-toggle[aria-expanded="true"]::before { content: '▾'; }
+#entities-table .record-toggle, #logs-table .record-toggle { font-family: var(--font-mono); }
+.record-table .record-detail td { padding: var(--sp-4); }
+.record-actions > :last-child { margin-left: auto; }
+.record-detail pre {
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-3);
+  background: var(--bg-input);
+  border-radius: var(--r-sm);
+  font: var(--text-sm)/1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 18rem;
+  overflow: auto;
+}
+.record-table .record-message { padding: var(--sp-6); text-align: center; color: var(--fg-2); }
+.record-message button { margin-left: var(--sp-3); }
+.record-message [role="alert"] { color: var(--danger); }
+
+/* Stack narrow rows while leaving column sorting available. */
+@container (max-width: 780px) {
+  .record-table table, .record-table tbody, .record-table tr, .record-table td { display: block; }
+  .record-table thead:has(button) { display: block; }
+  .record-table thead:not(:has(button)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .record-table thead tr { display: flex; flex-wrap: wrap; background: var(--bg-input); }
+  .record-table thead th { padding: 0 var(--sp-2); }
+  .record-table th button, .record-toggle { min-height: 44px; }
+  .record-table .record-row { display: flex; flex-wrap: wrap; padding: 0 var(--sp-3) var(--sp-2); }
+  .record-row td { padding: 2px var(--sp-3) 2px 0; max-width: 100%; }
+  .record-row td:first-child { width: 100%; padding: 0; }
+  .record-row td:not(:first-child)::before { content: attr(data-label) ' '; color: var(--fg-2); }
+  .record-toggle { display: block; }
+}

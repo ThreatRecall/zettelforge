@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -294,6 +296,133 @@ class TestHistoryEndpoint:
             assert "query_id" in entry
             assert "event_type" in entry
             assert "timestamp" in entry
+
+
+class TestWebUIContract:
+    """Exercise the API guard and serializers without using the tenant's data."""
+
+    @pytest.fixture
+    def manager(self, monkeypatch, api_key):
+        from web import app as web_app
+
+        manager = Mock(spec=web_app.MemoryManager)
+        monkeypatch.setattr(web_app, "API_KEY", api_key)
+        monkeypatch.setattr(web_app, "get_mm_for_request", lambda request: manager)
+        return manager
+
+    @pytest.fixture
+    def note(self):
+        from zettelforge.note_schema import Content, Embedding, MemoryNote, Metadata, Semantic
+
+        return MemoryNote(
+            id="note-1",
+            created_at="2026-01-01T00:00:00Z",
+            updated_at="2026-01-01T00:00:00Z",
+            content=Content(raw="x" * 500, source_type="report", source_ref="report-1"),
+            semantic=Semantic(context="Example", entities=["Example"]),
+            embedding=Embedding(),
+            metadata=Metadata(tlp="TLP:GREEN"),
+        )
+
+    def test_entity_browser_and_dashboard_use_the_same_index(self, client, api_key, manager):
+        manager.indexer = Mock()
+        manager.indexer.index = {"actor": {"example": {"note-1", "note-2"}}}
+        manager.get_stats.return_value = {"entity_index": {"actor": {"unique_entities": 1}}}
+        headers = _headers(api_key)
+        stats = client.get("/api/stats", headers=headers).json()
+        index = client.get("/api/entities", headers=headers).json()
+        assert index["total"] == stats["entity_index"]["actor"]["unique_entities"]
+        assert index["entities"][0]["name"] == "example"
+        assert index["entities"][0]["note_count"] == 2
+
+    def test_history_shows_latest_records_on_busy_days(self, client, api_key, tmp_path, monkeypatch):
+        from web import app as web_app
+
+        monkeypatch.setattr(web_app.get_config().storage, "data_dir", str(tmp_path))
+        directory = tmp_path / "telemetry"
+        directory.mkdir()
+        path = directory / f"telemetry_{datetime.now():%Y-%m-%d}.jsonl"
+        events = [json.dumps({"timestamp": i}) for i in range(1, 4)]
+        path.write_text("\n".join(events) + "\n{", encoding="utf-8")
+        response = client.get("/api/history?days=1&limit=2", headers=_headers(api_key))
+        assert response.json() == [{"timestamp": 3}, {"timestamp": 2}]
+
+    def test_recall_preview_and_provenance(self, client, api_key, manager, note):
+        older = note.model_copy(deep=True)
+        older.id = "note-0"
+        older.links.superseded_by = note.id
+        older.content.raw += "y"
+        manager.recall.return_value = [note, older]
+        response = client.post("/api/recall", headers=_headers(api_key), json={"query": "example"})
+        assert response.status_code == 200
+        current, previous = response.json()["results"]
+        assert current["content"] == previous["content"] == "x" * 500
+        assert current["truncated"] is False and previous["truncated"] is True
+        assert current["superseded"] is False and previous["superseded"] is True
+        assert current["source_ref"] == "report-1"
+        assert current["tlp"] == "TLP:GREEN"
+
+    def test_synthesis_returns_actual_format_and_retrieved_sources(self, client, api_key, manager):
+        sources = [{"note_id": "note-1", "quote": "Retrieved passage", "source_ref": "report-1"}]
+        report = {"status": "invalid", "unknown_ids": ["generated-id"], "claim_support": "unverified"}
+        manager.synthesize.return_value = {
+            "format": "direct_answer",
+            "synthesis": {"answer": "Example", "sources": ["generated-id"]},
+            "metadata": {"sources_count": 1, "tlp": "TLP:AMBER"},
+            "sources": sources,
+            "citation_verification": report,
+        }
+        response = client.post(
+            "/api/synthesize",
+            headers=_headers(api_key),
+            json={"query": "example", "format": "timeline_analysis"},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["format"] == "direct_answer"
+        assert data["sources_count"] == 1
+        assert data["sources"] == sources
+        assert data["citation_verification"] == report
+        assert data["tlp"] == "TLP:AMBER"
+
+    def test_remember_no_change(self, client, api_key, manager):
+        manager.remember.return_value = (None, "noop")
+        response = client.post(
+            "/api/remember", headers=_headers(api_key), json={"content": "Existing fact"}
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "noop"
+        assert data["note_id"] is None
+        assert data["entities"] == []
+
+    def test_bulk_counts_each_result_once(self, client, api_key, manager, note):
+        manager.remember.side_effect = [(None, "noop"), (None, "created"), (note, "created")]
+        response = client.post(
+            "/api/ingest",
+            headers=_headers(api_key),
+            json={
+                "items": [
+                    {"content": "Existing"},
+                    {"content": "Missing note"},
+                    {"content": "New", "source_ref": "report-1"},
+                ]
+            },
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert (data["total"], data["succeeded"], data["failed"]) == (3, 2, 1)
+        unchanged, failed, created = data["results"]
+        assert unchanged == {
+            "note_id": None,
+            "status": "noop",
+            "entities": [],
+            "success": True,
+            "error": None,
+        }
+        assert failed["success"] is False and failed["error_id"]
+        assert created["success"] is True and created["note_id"] == note.id
+        assert manager.remember.call_args.kwargs["source_ref"] == "report-1"
 
 
 # ── Ingest ────────────────────────────────────────────────────────────────────

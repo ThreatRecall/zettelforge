@@ -157,13 +157,15 @@ window.ConfigurationView = (function() {
 
     render: function() {
       var self = this;
-      var container = el('div', 'max-width:960px;');
+      var container = el('div');
       container.id = 'configuration-view';
 
-      var heading = el('h2', 'margin:0 0 var(--sp-4,16px);font-size:var(--text-xl,20px);font-weight:var(--fw-semibold,600);color:var(--fg-1,#C9D1D9);', 'Configuration');
+      var heading = el('h2', '', 'Configuration');
+      heading.className = 'page-title';
       container.appendChild(heading);
 
-      var subhead = el('div', 'margin:-8px 0 var(--sp-4,16px);font-size:var(--text-xs,11px);color:var(--fg-3,#484F58);font-family:var(--font-mono);', 'Edit settings live. Restart-flagged fields take effect on next process start.');
+      var subhead = el('p', '', 'Changes apply in memory. Update your config file or environment to keep them after a restart.');
+      subhead.className = 'muted';
       container.appendChild(subhead);
 
       var tabBar = el('div', 'display:flex;gap:6px;margin-bottom:var(--sp-4,16px);');
@@ -172,21 +174,15 @@ window.ConfigurationView = (function() {
 
       tabs.forEach(function(t) {
         var active = self._activeTab === t.id;
-        var btn = el('button',
-          'padding:8px 16px;background:' + (active ? 'var(--bg-surface-hi,#21262D)' : 'transparent') +
-          ';border:1px solid ' + (active ? 'var(--border-focus,#58A6FF)' : 'var(--border,#30363D)') +
-          ';border-radius:var(--r-sm,6px);color:' + (active ? 'var(--fg-1,#C9D1D9)' : 'var(--fg-2,#8B949E)') +
-          ';cursor:pointer;font-size:var(--text-sm,12px);font-family:var(--font-sans);transition:color 120ms,background 120ms,border-color 120ms;',
-          t.label);
-        if (!active) {
-          btn.addEventListener('mouseenter', function() { btn.style.color = 'var(--fg-1,#C9D1D9)'; });
-          btn.addEventListener('mouseleave', function() { btn.style.color = 'var(--fg-2,#8B949E)'; });
-        }
+        var btn = el('button', '', t.label);
+        btn.className = 'btn';
+        btn.setAttribute('aria-pressed', active);
         btn.addEventListener('click', function() {
           if (self._activeTab === t.id) return;
           self._activeTab = t.id;
           var fresh = self.render();
-          if (container.parentNode) container.parentNode.replaceChild(fresh, container);
+          container.replaceWith(fresh);
+          fresh.querySelector('[aria-pressed="true"]').focus();
         });
         tabBar.appendChild(btn);
       });
@@ -207,7 +203,7 @@ window.ConfigurationView = (function() {
       return container;
     },
 
-    loadFlags: function(contentEl) {
+    loadFlags: function(contentEl, applied) {
       var self = this;
       // Fetch config + meta in parallel; meta failure is non-fatal — fall back
       // to the hardcoded RESTART_PATHS defaults.
@@ -215,6 +211,7 @@ window.ConfigurationView = (function() {
         window.API.get('/api/config'),
         window.API.get('/api/config/meta').catch(function() { return null; })
       ]).then(function(results) {
+        if (!contentEl.isConnected) return;
         var config = results[0];
         var meta = results[1];
         if (meta && Array.isArray(meta.restart_required_fields)) {
@@ -225,6 +222,8 @@ window.ConfigurationView = (function() {
         self._config = config;
         self._changes = {};
         self.renderFlags(contentEl, config);
+        var result = contentEl.querySelector('#config-result');
+        if (applied && result) self.renderResult(result, applied);
       }).catch(function(err) {
         contentEl.innerHTML = '';
         contentEl.appendChild(el('div',
@@ -244,6 +243,32 @@ window.ConfigurationView = (function() {
           'No configuration data available'));
         return;
       }
+
+      var filter = el('input');
+      filter.className = 'field';
+      filter.id = 'config-filter';
+      filter.type = 'search';
+      filter.placeholder = 'Find a setting';
+      filter.setAttribute('aria-label', 'Find a setting');
+      var noMatches = el('p', '', 'No matching settings. Try a different name or clear the filter.');
+      noMatches.setAttribute('role', 'status');
+      noMatches.hidden = true;
+      container.append(filter, noMatches);
+      filter.addEventListener('input', function() {
+        var phrase = filter.value.trim().toLowerCase();
+        var matches = 0;
+        container.querySelectorAll('.config-group').forEach(function(group) {
+          var showAll = group.querySelector('h3').textContent.toLowerCase().includes(phrase);
+          var found = false;
+          group.querySelectorAll('.config-row').forEach(function(row) {
+            row.hidden = !showAll && !row.firstElementChild.textContent.toLowerCase().includes(phrase);
+            if (!row.hidden) found = true;
+          });
+          group.hidden = !found;
+          if (found) matches++;
+        });
+        noMatches.hidden = matches > 0;
+      });
 
       // Bucket leaves by top-level section
       var bySection = {};
@@ -281,6 +306,7 @@ window.ConfigurationView = (function() {
       // Result area
       var resultArea = el('div', 'margin-top:var(--sp-3,12px);');
       resultArea.id = 'config-result';
+      resultArea.setAttribute('role', 'status');
       container.appendChild(resultArea);
     },
 
@@ -288,6 +314,7 @@ window.ConfigurationView = (function() {
       var self = this;
       var card = el('div', 'background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-md,8px);padding:var(--sp-4,16px);margin-bottom:var(--sp-4,16px);');
       var heading = el('h3', 'margin:0 0 var(--sp-3,12px);font-size:var(--text-base,14px);font-weight:var(--fw-semibold,600);color:var(--fg-1,#C9D1D9);', title);
+      card.className = 'config-group';
       card.appendChild(heading);
 
       leaves.forEach(function(leaf, idx) {
@@ -305,13 +332,14 @@ window.ConfigurationView = (function() {
         'display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;' +
         (isLast ? '' : 'border-bottom:1px solid var(--border,#30363D);'));
 
+      row.className = 'config-row';
       var labelDiv = el('div', 'flex:1;min-width:0;');
-      var name = el('div', 'font-size:var(--text-xs,11px);font-family:var(--font-mono);color:var(--fg-1,#C9D1D9);word-break:break-all;', path);
+      var name = el('label', 'font-family:var(--font-mono);overflow-wrap:anywhere;', path);
       labelDiv.appendChild(name);
 
       var hint = DESCRIPTIONS[path];
       if (hint) {
-        labelDiv.appendChild(el('div', 'font-size:10px;color:var(--fg-3,#484F58);margin-top:2px;', hint));
+        labelDiv.appendChild(el('div', 'font-size:var(--text-sm);color:var(--fg-2);margin-top:2px;', hint));
       }
       if (RESTART_PATHS[path]) {
         var badge = el('span',
@@ -323,6 +351,11 @@ window.ConfigurationView = (function() {
 
       var controlDiv = el('div', 'flex-shrink:0;');
       controlDiv.appendChild(self.renderControl(path, value));
+      var control = controlDiv.querySelector('input, select');
+      if (control) {
+        control.id = name.htmlFor = 'setting-' + path;
+        control.setAttribute('aria-label', path);
+      }
       row.appendChild(controlDiv);
       return row;
     },
@@ -426,16 +459,14 @@ window.ConfigurationView = (function() {
       var row = el('div', 'display:flex;gap:var(--sp-3,12px);align-items:center;margin-top:var(--sp-4,16px);');
       row.id = 'config-apply-row';
 
-      var apply = el('button', 'padding:8px 20px;background:#238636;border:none;border-radius:var(--r-sm,6px);color:#fff;cursor:pointer;font-size:var(--text-sm,12px);font-family:var(--font-sans);transition:background 120ms,opacity 120ms;', 'Apply Changes');
+      var apply = el('button', '', 'Apply changes');
+      apply.className = 'btn btn-primary';
       apply.id = 'config-apply-btn';
-      apply.addEventListener('mouseenter', function() { if (!apply.disabled) apply.style.background = '#2EA043'; });
-      apply.addEventListener('mouseleave', function() { apply.style.background = '#238636'; });
       apply.addEventListener('click', function() { self.applyChanges(); });
 
-      var revert = el('button', 'padding:8px 16px;background:transparent;border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);color:var(--fg-2,#8B949E);cursor:pointer;font-size:var(--text-sm,12px);font-family:var(--font-sans);transition:color 120ms,border-color 120ms;', 'Revert');
+      var revert = el('button', '', 'Revert');
+      revert.className = 'btn';
       revert.id = 'config-revert-btn';
-      revert.addEventListener('mouseenter', function() { revert.style.color = 'var(--fg-1,#C9D1D9)'; revert.style.borderColor = 'var(--fg-2,#8B949E)'; });
-      revert.addEventListener('mouseleave', function() { revert.style.color = 'var(--fg-2,#8B949E)'; revert.style.borderColor = 'var(--border,#30363D)'; });
       revert.addEventListener('click', function() { self.revertChanges(); });
 
       var pending = el('span', 'font-size:var(--text-xs,11px);color:var(--fg-2,#8B949E);font-family:var(--font-mono);');
@@ -459,13 +490,9 @@ window.ConfigurationView = (function() {
 
       if (btn) {
         btn.disabled = disabled;
-        btn.style.opacity = disabled ? '0.4' : '1';
-        btn.style.cursor = disabled ? 'default' : 'pointer';
       }
       if (revert) {
         revert.disabled = disabled;
-        revert.style.opacity = disabled ? '0.4' : '1';
-        revert.style.cursor = disabled ? 'default' : 'pointer';
       }
       if (pending) {
         if (count === 0) {
@@ -509,20 +536,21 @@ window.ConfigurationView = (function() {
       var payload = buildNestedPayload(changes);
 
       window.API.put('/api/config', payload).then(function(data) {
+        if (!resultArea.isConnected) return;
         // Clear pending changes and reload from server so the form reflects
         // truth (server may coerce or reject silently for unknown leaves).
         self._changes = {};
-        if (btn) btn.textContent = 'Apply Changes';
+        if (btn) btn.textContent = 'Apply changes';
         self.renderResult(resultArea, data);
-        window.ToastComponent.show('Configuration applied', 'success');
+        window.ToastComponent.show(data.pending_restart?.length ? 'Some settings require a restart.' : 'Settings processed', 'info');
 
         // Refresh flags from /api/config so toggles/dropdowns show new state
         var contentEl = document.getElementById('config-content');
-        if (contentEl) self.loadFlags(contentEl);
+        if (contentEl) self.loadFlags(contentEl, data);
       }).catch(function(err) {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = 'Apply Changes';
+          btn.textContent = 'Apply changes';
           btn.style.opacity = '1';
         }
         resultArea.innerHTML = '';
@@ -563,6 +591,7 @@ window.ConfigurationView = (function() {
     loadYamlEditor: function(contentEl) {
       var self = this;
       window.API.get('/api/config').then(function(config) {
+        if (!contentEl.isConnected) return;
         self._config = config;
         self._editorContent = self.configToYaml(config);
         self.renderYamlEditor(contentEl);
@@ -619,22 +648,21 @@ window.ConfigurationView = (function() {
 
       var editor = document.createElement('textarea');
       editor.id = 'config-yaml-editor';
+      editor.setAttribute('aria-label', 'YAML configuration');
       editor.value = this._editorContent;
       editor.style.cssText = 'width:100%;min-height:400px;padding:var(--sp-4,16px);background:#0D1117;border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);color:var(--fg-1,#C9D1D9);font-size:var(--text-xs,11px);font-family:var(--font-mono);resize:vertical;outline:none;box-sizing:border-box;tab-size:2;line-height:1.5;';
       editor.addEventListener('input', function() { self._editorContent = this.value; });
       container.appendChild(editor);
 
       var actions = el('div', 'display:flex;gap:var(--sp-2,8px);margin-top:var(--sp-3,12px);');
-      var apply = el('button', 'padding:8px 20px;background:#238636;border:none;border-radius:var(--r-sm,6px);color:#fff;cursor:pointer;font-size:var(--text-sm,12px);font-family:var(--font-sans);transition:background 120ms;', 'Apply');
+      var apply = el('button', '', 'Apply');
+      apply.className = 'btn btn-primary';
       apply.id = 'config-yaml-apply-btn';
-      apply.addEventListener('mouseenter', function() { if (!apply.disabled) apply.style.background = '#2EA043'; });
-      apply.addEventListener('mouseleave', function() { apply.style.background = '#238636'; });
       apply.addEventListener('click', function() { self.applyYaml(); });
       actions.appendChild(apply);
 
-      var reset = el('button', 'padding:8px 20px;background:var(--bg-surface,#161B22);border:1px solid var(--border,#30363D);border-radius:var(--r-sm,6px);color:var(--fg-2,#8B949E);cursor:pointer;font-size:var(--text-sm,12px);font-family:var(--font-sans);transition:border-color 120ms,color 120ms;', 'Reset to Server');
-      reset.addEventListener('mouseenter', function() { reset.style.borderColor = 'var(--danger,#F85149)'; reset.style.color = 'var(--fg-1,#C9D1D9)'; });
-      reset.addEventListener('mouseleave', function() { reset.style.borderColor = 'var(--border,#30363D)'; reset.style.color = 'var(--fg-2,#8B949E)'; });
+      var reset = el('button', '', 'Reset to server');
+      reset.className = 'btn';
       reset.addEventListener('click', function() { self.resetYaml(); });
       actions.appendChild(reset);
 
@@ -674,9 +702,10 @@ window.ConfigurationView = (function() {
       var self = this;
       var resultArea = document.getElementById('config-yaml-result');
       var editor = document.getElementById('config-yaml-editor');
-      if (editor) editor.value = 'Loading configuration...';
+      if (editor) editor.readOnly = true;
 
       window.API.get('/api/config').then(function(config) {
+        if (!editor || !editor.isConnected) return;
         self._config = config;
         self._editorContent = self.configToYaml(config);
         if (editor) editor.value = self._editorContent;
@@ -690,7 +719,7 @@ window.ConfigurationView = (function() {
           resultArea.innerHTML = '';
           resultArea.appendChild(el('div', 'padding:12px;color:var(--danger,#F85149);font-size:var(--text-sm,12px);font-family:var(--font-mono);', 'Failed to fetch config: ' + (err.message || 'unknown error')));
         }
-      });
+      }).finally(function() { if (editor) editor.readOnly = false; });
     }
   };
 

@@ -50,6 +50,7 @@ from zettelforge import MemoryManager, __version__  # noqa: E402
 from zettelforge.config import get_config, reload_config, _apply_yaml  # noqa: E402
 from zettelforge.edition import edition_name, is_enterprise  # noqa: E402
 from zettelforge.knowledge_graph import get_knowledge_graph  # noqa: E402
+from zettelforge.note_schema import MemoryNote
 from web.auth import get_mm_for_request, register_auth_routes  # noqa: E402
 
 # ── Jinja2 + static files ──────────────────────────────────────────────────
@@ -79,6 +80,7 @@ register_auth_routes(app)
 mm = MemoryManager()
 
 MAX_QUERY_CHARS = int(os.environ.get("ZETTELFORGE_WEB_MAX_QUERY_CHARS", "1000"))
+RECALL_PREVIEW_CHARS = 500
 MAX_CONTENT_CHARS = int(os.environ.get("ZETTELFORGE_WEB_MAX_CONTENT_CHARS", "50000"))
 MAX_K = int(os.environ.get("ZETTELFORGE_WEB_MAX_K", "50"))
 MAX_SYNC_LIMIT = int(os.environ.get("ZETTELFORGE_WEB_MAX_SYNC_LIMIT", "200"))
@@ -211,7 +213,11 @@ async def recall(request: Request, req: RecallRequest):
         "results": [
             {
                 "id": n.id,
-                "content": n.content.raw[:500],
+                "content": n.content.raw[:RECALL_PREVIEW_CHARS],
+                "truncated": len(n.content.raw) > RECALL_PREVIEW_CHARS,
+                "source_ref": n.content.source_ref,
+                "tlp": n.metadata.tlp,
+                "superseded": bool(n.links.superseded_by),
                 "domain": n.metadata.domain,
                 "tier": n.metadata.tier,
                 "confidence": n.metadata.confidence,
@@ -224,6 +230,15 @@ async def recall(request: Request, req: RecallRequest):
         "count": len(results),
         "latency_ms": round(latency * 1000),
     }
+
+
+def _remember_result(note: MemoryNote | None, status_text: str) -> dict[str, Any]:
+    """Auto-evolution can finish without writing a new note."""
+    if note is None:
+        if status_text != "noop":
+            raise ValueError("Expected a note for a completed write")
+        return {"note_id": None, "status": status_text, "entities": []}
+    return {"note_id": note.id, "status": status_text, "entities": note.semantic.entities[:10]}
 
 
 @app.post("/api/remember", dependencies=[Depends(require_api_guard)])
@@ -248,9 +263,7 @@ async def remember(request: Request, req: RememberRequest):
     latency = time.perf_counter() - start
 
     return {
-        "note_id": note.id,
-        "status": status_text,
-        "entities": note.semantic.entities[:10],
+        **_remember_result(note, status_text),
         "latency_ms": round(latency * 1000),
     }
 
@@ -271,12 +284,19 @@ async def synthesize(request: Request, req: SynthesizeRequest):
     finally:
         _write_slots.release()
     latency = time.perf_counter() - start
+    metadata = result.get("metadata", {})
+    # Only the generator's top-level sources are retrieved evidence. The
+    # nested synthesis may contain unverified, model-generated citations.
+    sources = result.get("sources", [])
 
     return {
         "query": req.query,
-        "format": req.format,
+        "format": result.get("format", req.format),
         "synthesis": result.get("synthesis", {}),
-        "sources_count": result.get("metadata", {}).get("sources_count", 0),
+        "sources": sources,
+        "sources_count": metadata.get("sources_count", len(sources)),
+        "citation_verification": result.get("citation_verification", {}),
+        "tlp": metadata.get("tlp", ""),
         "latency_ms": round(latency * 1000),
     }
 
@@ -434,17 +454,14 @@ _RESTART_REQUIRED_FIELDS = {
 
 
 @app.get("/api/health", dependencies=[Depends(require_api_guard)])
-async def health():
+async def health(request: Request):
     """System health endpoint — version, config, queue depths, uptime."""
     try:
         cfg = get_config()
         kg = get_knowledge_graph()
         uptime = time.monotonic() - _start_time
-        enrichment_depth = 0
-        try:
-            enrichment_depth = mm._enrichment_queue.qsize()
-        except Exception:
-            pass
+        queue = getattr(get_mm_for_request(request), "_enrichment_queue", None)
+        enrichment_depth = queue.qsize() if queue is not None else None
         return {
             "status": "ok",
             "version": __version__,
@@ -457,7 +474,7 @@ async def health():
             "llm_model": cfg.llm.model,
             "llm_local_backend": cfg.llm.local_backend,
             "enrichment_queue_depth": enrichment_depth,
-            "queue_status": "idle" if enrichment_depth == 0 else "active",
+            "queue_status": "unknown" if enrichment_depth is None else ("active" if enrichment_depth else "idle"),
             "governance_enabled": cfg.governance.enabled,
             "pii_enabled": cfg.governance.pii.enabled,
             "uptime_seconds": round(uptime, 1),
@@ -570,6 +587,7 @@ async def graph_edges():
 
 @app.get("/api/entities", dependencies=[Depends(require_api_guard)])
 async def entities(
+    request: Request,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=500),
     type: Optional[str] = Query(default=None),
@@ -578,8 +596,8 @@ async def entities(
 ):
     """Paginated entity index query."""
     try:
-        # Use entity indexer from memory manager if available
-        idx = getattr(mm, "indexer", None)
+        # Use the same live index as /api/remember and /api/stats.
+        idx = getattr(get_mm_for_request(request), "indexer", None)
         if idx is None:
             return {"entities": [], "total": 0, "offset": offset, "limit": limit}
 
@@ -626,7 +644,7 @@ async def history(
             return []
 
         entries = []
-        cutoff = datetime.now() - timedelta(days=days)
+        cutoff = datetime.now().date() - timedelta(days=days - 1)
 
         for telemetry_file in sorted(telemetry_dir.glob("telemetry_*.jsonl"), reverse=True):
             if len(entries) >= limit:
@@ -634,23 +652,26 @@ async def history(
             try:
                 file_date_str = telemetry_file.stem.split("_")[1]
                 file_date = datetime.strptime(file_date_str, "%Y-%m-%d")
-                if file_date < cutoff:
+                if file_date.date() < cutoff:
                     continue
             except (IndexError, ValueError):
                 continue
 
-            with open(telemetry_file) as f:
+            # Files are append-only. A busy day must show the latest events,
+            # even when today's file alone contains more than the page limit.
+            recent = deque(maxlen=limit - len(entries))
+            with telemetry_file.open(encoding="utf-8") as f:
                 for line in f:
-                    if len(entries) >= limit:
-                        break
                     line = line.strip()
                     if not line:
                         continue
                     try:
                         entry = json.loads(line)
-                        entries.append(entry)
+                        if isinstance(entry, dict):
+                            recent.append(entry)
                     except json.JSONDecodeError:
                         continue
+            entries.extend(reversed(recent))
 
         return entries
     except Exception:
@@ -660,6 +681,7 @@ async def history(
 class BulkIngestItem(BaseModel):
     content: str = Field(min_length=1, max_length=MAX_CONTENT_CHARS)
     source_type: str = "manual"
+    source_ref: str = Field(default="", max_length=500)
     domain: str = "cti"
     evolve: bool = True
 
@@ -692,17 +714,16 @@ async def ingest(request: Request, req: BulkIngestRequest):
             note, status_text = tenant_mm.remember(
                 content=item.content,
                 source_type=item.source_type,
+                source_ref=item.source_ref,
                 domain=item.domain,
                 evolve=item.evolve,
             )
-            succeeded += 1
             results.append({
-                "note_id": note.id,
-                "status": status_text,
-                "entities": note.semantic.entities[:10],
+                **_remember_result(note, status_text),
                 "success": True,
                 "error": None,
             })
+            succeeded += 1
         except Exception:
             failed += 1
             results.append({
