@@ -9,6 +9,12 @@ controlled replay benchmark. [Spec 007](../../specs/007-decision-mcp-relations/s
 adds the [v2.12.0 and v2.13.0 comparison](results-2.13/README.md), stdio MCP
 checks and an ATT&CK description probe. Only aggregate data belongs in Git.
 
+[Spec 008](../../specs/008-entity-resolution-precision/spec.md) proposes
+an additional [blinded relationship study](../../specs/008-entity-resolution-precision/review-protocol.md).
+Its [worksheet](../../docs/assets/relationship-review.csv) supports a manual
+pilot. No current runner command ingests it. Keep it separate from the
+search pilot, original AZERG score, ATT&CK diagnostic and archived inventories.
+
 ## Run
 
 From the repository root, in a fresh Python 3.12 environment with the

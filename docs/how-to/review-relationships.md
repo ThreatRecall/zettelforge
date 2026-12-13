@@ -131,3 +131,11 @@ source note ID, quote span, effective time and marking. Call `record_note_fact`
 on the manager's journal. There is no automatic transfer to the reviewed
 graph, and the [decision MCP reader](review-decisions-over-mcp.md) cannot
 approve a suggestion. See [what the public benchmark measures](../reference/qualification.md).
+
+## 5. Evaluate a set of suggestions
+
+Checking a single claim helps an investigation. Estimating precision requires
+an independently selected report sample, including reports without predictions.
+Use the [Spec 008 review guide and blank worksheet](judge-relationship-precision.md)
+to separate name errors, wrong endpoints and unsupported claims. This study
+is proposed. Its judgments are separate from the decision journal.
