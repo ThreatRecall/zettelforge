@@ -280,7 +280,8 @@ class MemoryManager:
         metadata: Metadata | None = None,
         *,
         tlp: str | None = None,
-    ) -> tuple[MemoryNote, str]:
+        prefer_written: bool = False,
+    ) -> tuple[MemoryNote | None, str]:
         """
         Create a new memory note from content.
 
@@ -300,9 +301,11 @@ class MemoryManager:
             evolve: If True, run LLM fact extraction and update pipeline.
             sync: If True, run causal extraction inline (blocking).
             tlp: Source marking. The highest header or metadata marking wins.
+            prefer_written: Return the first written fact when earlier facts
+                were unchanged. By default, return the first fact's outcome.
 
-        Returns: (note, status) where status is one of:
-            "created", "updated", "corrected", or "noop"
+        Returns (note, status). Status is "created", "added", "updated",
+        "corrected" or "noop". An unchanged fact returns no note.
         """
         marking = source_tlp(content, tlp, metadata.tlp if metadata else None)
         if marking:
@@ -329,6 +332,7 @@ class MemoryManager:
                 evolve=evolve,
                 sync=sync,
                 metadata=metadata,
+                prefer_written=prefer_written,
                 request_id=request_id,
                 start=start,
             )
@@ -344,9 +348,10 @@ class MemoryManager:
         evolve: bool,
         sync: bool,
         metadata: Metadata | None,
+        prefer_written: bool,
         request_id: str,
         start: float,
-    ) -> tuple[MemoryNote, str]:
+    ) -> tuple[MemoryNote | None, str]:
         """Inner body of remember(); split out so trace_id binding can wrap it."""
         # Governance validation (may return redacted content when PII is enabled)
         try:
@@ -389,6 +394,10 @@ class MemoryManager:
 
             if results:
                 note, status = results[0]
+                if prefer_written and note is None:
+                    note, status = next(
+                        (item for item in results if item[0] is not None), results[0]
+                    )
                 log_api_activity(
                     operation="remember",
                     status_id=STATUS_SUCCESS,
@@ -2454,15 +2463,13 @@ class MemoryManager:
         request_id = uuid.uuid4().hex
         start = time.perf_counter()
 
-        # Reuse query_id from the last recall() so synthesis telemetry
-        # correlates to the same query. If the caller supplied attribution
-        # directly without a preceding recall() call, start a fresh query.
-        query_id = self._telemetry_query_id or self._telemetry.start_query(
-            query, caller=telemetry_caller
-        )
-        if query_id and self._telemetry_query_id is None:
-            # Fresh query started here — keep the id for consistency
-            self._telemetry_query_id = query_id
+        # A shared manager's last recall may belong to another question or caller.
+        # Match the full question before the collector truncates it for logging.
+        query_id = self._telemetry_query_id
+        context = self._telemetry._get_context(query_id) if query_id else None
+        if context is None or context.query != query or context.caller != telemetry_caller:
+            query_id = self._telemetry.start_query(query, caller=telemetry_caller)
+            context = None
 
         gen = get_synthesis_generator()
         result = gen.synthesize(
@@ -2473,6 +2480,7 @@ class MemoryManager:
             tier_filter=tier_filter,
             max_tlp=max_tlp,
             **({"domain": domain} if domain else {}),
+            **({"caller": telemetry_caller} if telemetry_caller is not None else {}),
         )
 
         duration_ms = (time.perf_counter() - start) * 1000
@@ -2486,8 +2494,14 @@ class MemoryManager:
             self._telemetry.log_synthesis(
                 query_id, result, synthesis_latency_ms=int(synthesis_latency_ms)
             )
-            # Auto-feedback is DEBUG-only inside the collector
-            retrieved = self._telemetry_retrieved_notes or []
+            # Synthesis may have performed its own recall. Never attach feedback
+            # for an unrelated question when it skipped that step.
+            recall_id = self._telemetry_query_id
+            if recall_id and recall_id != query_id:
+                recall = self._telemetry._get_context(recall_id)
+                if recall and recall.query == query and recall.caller == telemetry_caller:
+                    context = recall
+            retrieved = context.results if context else []
             self._telemetry.auto_feedback_from_synthesis(query_id, retrieved, result)
 
         log_api_activity(

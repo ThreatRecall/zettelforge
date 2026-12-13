@@ -1,60 +1,69 @@
 ---
 title: "Web API Reference"
-description: "Complete reference for all ZettelForge web API endpoints, including request/response schemas, status codes, authentication, and examples for every endpoint."
+description: "Authentication, requests, responses and status codes for the ZettelForge web interface."
 diataxis_type: "reference"
 audience: "Developer / Integrator"
 tags: [reference, api, rest, endpoints, web-ui]
-last_updated: "2026-12-02"
-version: "2.9.0"
+last_updated: "2026-12-12"
+version: "2.13.0"
 ---
 
 # Web API Reference
 
-Server: FastAPI at `http://localhost:8088`.
-
-All endpoints (except `GET /`) require authentication. See [Authentication](#authentication) below.
+The [web interface](../how-to/use-web-interface.md) runs at `http://127.0.0.1:8088` by default.
 
 ---
 
 ## Authentication
 
-Two modes controlled by the `ZETTELFORGE_WEB_API_KEY` environment variable:
+The `/api/` routes below and `GET /config` use the same access checks.
+The app shell at `GET /` and static assets load without a key.
 
-- **Loopback mode** (no env var set, server on `127.0.0.1`): no authentication required. `localhost`, `::1`, and `testclient` are in the allowlist.
-- **API key mode** (env var set): pass the key via `X-API-Key` header or `Authorization: Bearer <key>`:
+- If `ZETTELFORGE_WEB_API_KEY` is unset, the server accepts requests from `127.0.0.1`, `::1`, `localhost` and `testclient`.
+- If set, all clients including local browsers must supply the key in `X-API-Key` or `Authorization: Bearer <key>`.
 
 ```bash
-curl -H "X-API-Key: my-key" http://localhost:8088/api/health
+curl -H "X-API-Key: $ZETTELFORGE_WEB_API_KEY" http://127.0.0.1:8088/api/health
 ```
 
-All endpoints also enforce rate limiting (60 requests per minute per key/IP by default). Exceeding the limit returns `429 Too Many Requests`.
+The default limit for these protected routes is 60 requests per minute per key or client IP. Set `ZETTELFORGE_WEB_RATE_LIMIT_PER_MINUTE` to adjust it.
 
 ---
 
-## Existing Endpoints (preserved)
+## Memory and edition
 
 ### `POST /api/recall`
 
-Blended vector + graph + SQLite FTS5 lexical retrieval.
+Blended vector, graph and SQLite FTS5 lexical retrieval. Results include
+earlier versions. Check `superseded` before using a result as current evidence.
+Each result includes a preview of up to 500 characters and up to 10 entities.
+A `truncated` value of `true` means more text is available in the original note.
 
-**Request:**
+**Request**
+
 ```json
 {"query": "What tools does APT28 use?", "k": 10, "domain": "cti"}
 ```
 
-**Response:**
+**Response**
+
 ```json
 {
   "query": "What tools does APT28 use?",
   "results": [
     {
       "id": "zf-03f1a2b4",
-      "content": "APT28 has shifted tactics...",
+      "content": "The report mentions APT28 and Cobalt Strike.",
+      "truncated": false,
+      "source_ref": "report-42",
+      "tlp": "TLP:GREEN",
+      "superseded": false,
       "domain": "cti",
       "tier": "B",
       "confidence": 0.84,
-      "created_at": "2026-04-12T...",
-      "entities": ["APT28", "Cobalt Strike", "T1190"]
+      "created_at": "2026-04-12T15:47:00Z",
+      "entities": ["APT28", "Cobalt Strike"],
+      "context": "Tools mentioned in report 42."
     }
   ],
   "count": 1,
@@ -64,49 +73,98 @@ Blended vector + graph + SQLite FTS5 lexical retrieval.
 
 ### `POST /api/remember`
 
-Store a single note.
+Store a single note. The optional `source_ref` accepts up to 500 characters.
+If auto-evolution writes multiple facts, the response identifies the first
+note written, skipping unchanged facts. If all facts are unchanged, the
+response includes `"status": "noop"`,
+`"note_id": null` and an empty `entities` array.
 
-**Request:**
+**Request**
+
 ```json
-{"content": "APT28 uses Cobalt Strike.", "domain": "cti", "source_type": "manual", "evolve": true}
+{"content": "The report mentions APT28 and Cobalt Strike.", "domain": "cti", "source_type": "manual", "source_ref": "report-42", "evolve": true}
 ```
 
-**Response:**
+**Response**
+
 ```json
 {"note_id": "zf-abc123", "status": "created", "entities": ["APT28", "Cobalt Strike"], "latency_ms": 45}
 ```
 
 ### `POST /api/synthesize`
 
-RAG synthesis from memory.
+Generate an answer using retrieved notes.
 
-**Request:**
+**Request**
+
 ```json
-{"query": "What we know about APT28?", "format": "synthesized_brief", "k": 10}
+{"query": "What do we know about APT28?", "format": "synthesized_brief", "k": 10}
 ```
 
-**Formats:** `direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`.
+The response reports the `format` used. Community falls back to
+`direct_answer` for `synthesized_brief`, `timeline_analysis` and `relationship_map`.
+The top-level `sources` list contains the retrieved passages and their offsets.
+Use `citation_verification` to check ID membership independently of the
+generated `synthesis`. Claim support still requires review. The top-level
+`tlp` reports the highest marking across the query and retrieved notes.
+
+**Example response excerpt**
+
+```json
+{
+  "format": "direct_answer",
+  "synthesis": {"answer": "Report 42 mentions APT28.", "confidence": 0.84, "sources": ["zf-03f1a2b4"]},
+  "sources": [
+    {
+      "note_id": "zf-03f1a2b4",
+      "source_ref": "report-42",
+      "quote": "The report mentions APT28 and Cobalt Strike.",
+      "quote_start": 0,
+      "quote_end": 44
+    }
+  ],
+  "sources_count": 1,
+  "citation_verification": {
+    "status": "verified",
+    "scope": "retrieved_note_ids",
+    "claim_support": "unverified",
+    "cited_ids": ["zf-03f1a2b4"],
+    "unknown_ids": []
+  },
+  "tlp": "TLP:GREEN",
+  "latency_ms": 1240
+}
+```
 
 ### `GET /api/stats`
 
-Memory system statistics.
+Memory counts and entity index statistics grouped by type.
 
-**Response:**
+**Response**
+
 ```json
 {
-  "version": "2.5.0",
+  "version": "2.13.0",
   "edition": "community",
-  "edition_name": "ZettelForge Community",
+  "edition_name": "ZettelForge",
   "total_notes": 4060,
   "notes_created": 4060,
   "retrievals": 1247,
-  "entity_index": {"apt28": ["actor"], "cve-2024-3094": ["cve"]}
+  "entity_index": {
+    "actor": {"unique_entities": 12, "total_mappings": 41},
+    "cve": {"unique_entities": 35, "total_mappings": 90}
+  }
 }
 ```
 
 ### `GET /api/edition`
 
-Current edition and available feature flags. Enterprise features are `false` in Community edition.
+Returns `version`, `edition`, `edition_name` and a `features` object.
+Check the `format` in a synthesis response to see which format the server used.
+
+### `GET /api/version`
+
+Returns `version`, `edition` and the default memory store's note count as `notes`.
 
 ### `POST /api/sync`
 
@@ -114,47 +172,47 @@ OpenCTI sync (Enterprise only). Returns `501` in Community edition.
 
 ---
 
-## New Endpoints (RFC-015)
+## Health and configuration
 
 ### `GET /api/health`
 
-System health information.
+Reports provider settings, uptime, graph size and the enrichment queue.
+`queue_status` is `idle` at zero depth and `active` at positive depth.
+If the queue is unavailable, the depth is `null` and the status is `unknown`.
 
-**Response:**
+**Response**
+
 ```json
 {
-  "version": "2.5.0",
+  "status": "ok",
+  "version": "2.13.0",
   "edition": "community",
+  "edition_name": "ZettelForge",
   "storage_backend": "sqlite",
   "embedding_provider": "fastembed",
   "embedding_model": "nomic-ai/nomic-embed-text-v1.5-Q",
-  "embedding_dimensions": 768,
   "llm_provider": "ollama",
   "llm_model": "qwen3.5:9b",
   "llm_local_backend": "llama-cpp-python",
   "enrichment_queue_depth": 0,
+  "queue_status": "idle",
   "governance_enabled": true,
   "pii_enabled": false,
   "uptime_seconds": 3600.5,
   "data_dir": "~/.amem",
-  "memory_usage_mb": 245.3,
-  "data_size_mb": 25.0,
-  "total_notes": 4060,
-  "retrievals": 1247
+  "graph_node_count": 47,
+  "graph_edge_count": 89
 }
 ```
 
-**Notes:**
-- `memory_usage_mb` is `null` if `psutil` is not installed (`pip install zettelforge[web]`)
-- `data_size_mb` is `null` if the data directory doesn't exist yet
-
 ### `GET /api/config`
 
-Full configuration as JSON with secrets redacted.
+Returns the running configuration as JSON. The server masks values under the
+exact keys `api_key`, `password`, `token` and `license_key` as `"***"`,
+ignoring case. Review other fields before sharing the response.
 
-**Response:** All `ZettelForgeConfig` fields. Sensitive keys (`api_key`, `password`, `token`, `secret`, `license_key`) are replaced with `"***"`.
+**Example excerpt**
 
-**Example excerpt:**
 ```json
 {
   "storage": {"data_dir": "~/.amem"},
@@ -165,35 +223,52 @@ Full configuration as JSON with secrets redacted.
 }
 ```
 
+### `GET /api/config/meta`
+
+Returns `restart_required_fields`, a sorted array of dotted setting paths used by the editor.
+
 ### `PUT /api/config`
 
-Apply configuration changes in-memory.
+Send nested JSON or dotted paths to update the running configuration.
+Changes last for the current process. Set persistent values in the
+[configuration file or environment](configuration.md) before restarting.
 
-**Request:** Arbitrary nested config dict. Only fields that exist in the config dataclasses are applied.
+**Request**
 
-**Response:**
+```json
+{"retrieval.default_k": 5, "synthesis": {"tier_filter": ["A", "C"]}}
+```
+
+**Response**
+
 ```json
 {
   "applied": ["retrieval.default_k", "synthesis.tier_filter"],
   "pending_restart": [],
-  "message": "Configuration updated."
+  "message": "Config updated in-memory."
 }
 ```
 
-When the change requires a restart (e.g., `backend`, `storage.data_dir`, `embedding.provider`, `llm.provider`):
+The server lists fields requiring a restart in `pending_restart`. A change to `backend` alone produces this response.
+
 ```json
 {
-  "applied": ["backend"],
+  "applied": [],
   "pending_restart": ["backend"],
-  "message": "Configuration updated. Some changes require a restart."
+  "message": "Config updated in-memory. Some changes require a restart."
 }
 ```
+
+## Graph and entities
 
 ### `GET /api/graph/nodes`
 
-All knowledge graph entity nodes.
+Returns nodes from the web graph. In Community, this is the separate
+JSONL graph. The dashboard link count uses the same graph. New SQLite
+notes can appear in `/api/entities` while this graph is empty.
 
-**Response:**
+**Response**
+
 ```json
 {
   "nodes": [
@@ -207,15 +282,18 @@ All knowledge graph entity nodes.
       "created_at": "2026-04-10"
     }
   ],
-  "count": 47
+  "count": 1
 }
 ```
 
 ### `GET /api/graph/edges`
 
-All knowledge graph relationship edges.
+Returns edges from the same web graph. The payload omits review status,
+source bindings and evidence spans. Use the [relationship review guide](../how-to/review-relationships.md)
+to inspect SQLite candidates.
 
-**Response:**
+**Response**
+
 ```json
 {
   "edges": [
@@ -227,127 +305,151 @@ All knowledge graph relationship edges.
       "created_at": "2026-04-10"
     }
   ],
-  "count": 89
+  "count": 1
 }
 ```
 
 ### `GET /api/entities`
 
-Paginated entity index with filters.
+Returns one page of the current memory index. `note_count` and `connected_count`
+both count associated notes. The index returns empty `aliases` and `null`
+confidence. Use the graph endpoint for any recorded aliases.
 
-**Query parameters:**
+**Query parameters**
 
 | Parameter | Type | Default | Description |
 |:----------|:-----|:--------|:------------|
 | `offset` | int | 0 | Pagination offset |
-| `limit` | int | 50 | Page size (max 200) |
-| `type` | str | -- | Entity type filter (actor, cve, tool, campaign) |
-| `tier` | str | -- | Tier filter (A, B, C) |
-| `q` | str | -- | Text search across name and aliases |
+| `limit` | int | 50 | Page size from 1 to 500 |
+| `type` | str | -- | Exact entity type, such as `actor` or `cve` |
+| `tier` | str | -- | Sets the returned tier label, defaulting to `b`. All matching rows are included regardless of tier. |
+| `q` | str | -- | Case-insensitive substring of the indexed name |
 
-**Response:**
+**Response**
+
 ```json
 {
   "entities": [
     {
-      "id": "apt28",
-      "name": "APT28",
+      "id": "actor:apt28",
+      "name": "apt28",
       "type": "actor",
-      "tier": "B",
-      "confidence": 0.85,
-      "aliases": ["Fancy Bear", "Sofacy"],
-      "first_seen": "2026-04-10",
-      "last_seen": null,
+      "entity_type": "actor",
+      "entity_value": "apt28",
+      "tier": "b",
+      "confidence": null,
+      "aliases": [],
+      "note_count": 3,
       "connected_count": 3
     }
   ],
-  "total": 47,
+  "total": 1,
   "offset": 0,
   "limit": 50
 }
 ```
 
+## History and ingestion
+
 ### `GET /api/history`
 
-Recent activity from telemetry JSONL files.
+Recent activity from telemetry JSONL files, starting with the newest entries.
 
-**Query parameters:**
+**Query parameters**
 
 | Parameter | Type | Default | Description |
 |:----------|:-----|:--------|:------------|
-| `limit` | int | 100 | Max entries (max 500) |
-| `days` | int | 5 | Lookback window in days (max 30) |
+| `limit` | int | 100 | Number of entries from 1 to 500 |
+| `days` | int | 5 | Server calendar days including today, from 1 to 30 |
 
-**Response:** Array of telemetry entries, each containing:
+The response is an array of events. Timestamps use Unix seconds. Query text
+is limited to 200 characters, or 500 with debug logging. The `intent` field
+appears on debug recall events. Feedback events can omit `query`.
+
+**Example response**
+
 ```json
-{
-  "query_id": "a1b2c3d4",
-  "actor": null,
-  "query": "What tools does APT28 use?",
-  "event_type": "recall",
-  "timestamp": 1745612345.67,
-  "result_count": 3,
-  "duration_ms": 47,
-  "intent": "factual"
-}
+[
+  {
+    "query_id": "a1b2c3d4",
+    "actor": null,
+    "caller": null,
+    "query": "What tools does APT28 use?",
+    "event_type": "recall",
+    "timestamp": 1745612345.67,
+    "result_count": 3,
+    "duration_ms": 47
+  }
+]
 ```
 
 ### `POST /api/ingest`
 
-Bulk ingestion for multiple notes.
+Process 1 to 100 notes. Each item accepts an optional `source_ref` up to 500 characters.
+Results follow input order. The `succeeded` count includes items processed
+without a change (`noop`). Check each item's status to identify actual writes.
 
-**Request:**
+**Request**
+
 ```json
 {
   "items": [
-    {"content": "APT28 used X-Agent.", "source_type": "report", "domain": "cti", "evolve": false},
+    {"content": "APT28 used X-Agent.", "source_type": "report", "source_ref": "report-42", "domain": "cti", "evolve": false},
     {"content": "Lazarus targeted defense contractors.", "source_type": "report", "domain": "cti", "evolve": false}
   ]
 }
 ```
 
-**Response:**
+**Response**
+
 ```json
 {
   "total": 2,
   "succeeded": 2,
   "failed": 0,
   "results": [
-    {"note_id": "zf-abc123", "status": "created", "entities": ["APT28", "X-Agent"], "success": true},
-    {"note_id": "zf-def456", "status": "created", "entities": ["Lazarus"], "success": true}
+    {"note_id": "zf-abc123", "status": "created", "entities": ["APT28", "X-Agent"], "success": true, "error": null},
+    {"note_id": "zf-def456", "status": "created", "entities": ["Lazarus"], "success": true, "error": null}
   ]
 }
 ```
 
-**Limits:** Up to 100 items per request. Each item uses a write slot (max 2 concurrent writes).
+The server acquires a write slot per item. The default concurrency is two,
+configured with `ZETTELFORGE_WEB_WRITE_CONCURRENCY`. An item returns
+`skipped` if capacity is exhausted or `error` if processing fails. Both
+count toward `failed` even when the HTTP response is `200`.
+
+## Telemetry, storage and logs
 
 ### `GET /api/telemetry`
 
 Aggregated telemetry summary from today's data.
 
-**Response:**
+**Response**
+
 ```json
 {
   "total_queries": 142,
+  "queries_today": 142,
   "recall_count": 114,
   "synthesis_count": 28,
-  "avg_latency_ms": 47.3,
+  "syntheses_today": 28,
+  "avg_latency_ms": 47,
   "p50_ms": 35,
   "p95_ms": 210,
-  "top_intents": {"factual": 68, "temporal": 31, "causal": 24, "relational": 14, "exploratory": 5}
+  "top_intents": {"factual": 40, "temporal": 31, "causal": 24, "relational": 14, "exploratory": 5}
 }
 ```
 
-When no telemetry data exists yet for today:
-```json
-{"total_queries": 0, "recall_count": 0, "synthesis_count": 0, "avg_latency_ms": null, "p50_ms": null, "p95_ms": null, "top_intents": {}}
-```
+The server counts only recorded intent labels. When today's telemetry file
+is absent, all numeric fields are zero and `top_intents` is `{}`.
 
 ### `GET /api/storage`
 
 Storage statistics.
 
-**Response:**
+**Response**
+
 ```json
 {
   "total_notes": 4060,
@@ -359,20 +461,23 @@ Storage statistics.
 
 ### `GET /api/logs`
 
-Tail the structlog file with optional level filter.
+Read the tail of the configured log file, then filter by level.
+If the file is missing or unconfigured, the server returns `200` with an empty
+`logs` array and an `error` message.
 
-**Query parameters:**
+**Query parameters**
 
 | Parameter | Type | Default | Description |
 |:----------|:-----|:--------|:------------|
-| `lines` | int | 100 | Number of lines to return (max 1000) |
-| `level` | str | -- | Filter by level (DEBUG, INFO, WARNING, ERROR) |
+| `lines` | int | 100 | Number of lines to read, from 1 to 10,000 |
+| `level` | str | -- | Case-insensitive level, such as `WARNING` or `ERROR` |
 
-**Response:**
+**Response**
+
 ```json
 {
   "logs": [
-    {"event": "note_stored", "level": "INFO", "logger": "zettelforge.memory_manager", "note_id": "zf-abc", "timestamp": "..."}
+    {"event": "note_stored", "level": "INFO", "logger": "zettelforge.memory_manager", "note_id": "zf-abc", "timestamp": "2026-04-12T15:47:00Z"}
   ],
   "truncated": false
 }
@@ -380,25 +485,34 @@ Tail the structlog file with optional level filter.
 
 ### `GET /api/logs/stream`
 
-Server-Sent Events stream for live log tailing. Polls the log file every 100ms for new lines.
+Streams new log lines as server-sent events. Polls the log file every 100 ms.
 
 ```
-data: {"event": "note_stored", "level": "INFO", ...}
-data: {"event": "recall_completed", "level": "INFO", ...}
+data: {"event": "note_stored", "level": "INFO"}
+
+data: {"event": "recall_completed", "level": "INFO"}
 ```
 
 ### `GET /api/telemetry/stream`
 
-Server-Sent Events stream for live telemetry. Polls today's telemetry JSONL file every 100ms.
+Streams events from the start of today's telemetry file, then polls it every
+100 ms. Reconnect after the server date changes to follow the new file.
 
 ```
-data: {"event_type": "recall", "query_id": "abc", "duration_ms": 47, ...}
-data: {"event_type": "synthesis", "query_id": "def", ...}
+data: {"event_type": "recall", "query_id": "abc", "duration_ms": 47}
+
+data: {"event_type": "synthesis", "query_id": "def"}
 ```
+
+## Browser routes
 
 ### `GET /`
 
-Serves the ZettelForge SPA from `web/ui/index.html`. If the UI directory is not found, returns a fallback HTML message.
+Serves the ZettelForge app from `web/ui/index.html`.
+
+### `GET /config`
+
+Serves the standalone configuration editor. The same access checks apply as for `GET /api/config`.
 
 ---
 
@@ -407,9 +521,10 @@ Serves the ZettelForge SPA from `web/ui/index.html`. If the UI directory is not 
 | Code | Meaning |
 |:-----|:--------|
 | `200` | Success |
-| `400` | Bad request (invalid parameters, unsupported synthesis format) |
+| `400` | Unsupported synthesis format or unconfigured log stream |
 | `401` | Unauthorized (missing or invalid API key) |
-| `429` | Rate limit exceeded (60 req/min) or write capacity exhausted |
-| `500` | Internal server error (exception details in response) |
+| `422` | Request body or query parameter failed validation |
+| `429` | Rate limit or write capacity exceeded |
+| `500` | Internal server error. Use `error_id` when present to find the exception in server logs. |
 | `501` | Feature requires zettelforge-enterprise (OpenCTI sync) |
-| `503` | API key required (server bound to non-loopback address without key) |
+| `503` | A non-loopback client requested a protected route with no API key configured on the server |

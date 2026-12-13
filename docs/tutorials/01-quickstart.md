@@ -4,7 +4,7 @@ description: "Get started with ZettelForge in 5 minutes. Install via pip, store 
 diataxis_type: "tutorial"
 audience: "L1/L2 SOC Analyst"
 tags: [tutorial, quickstart, getting-started]
-last_updated: "2026-12-02"
+last_updated: "2026-12-12"
 version: "2.10.0"
 ---
 
@@ -179,6 +179,7 @@ You now have a working ZettelForge instance with:
 
 ## Next Steps
 
+- [Open the web dashboard](../how-to/use-web-interface.md) from a source checkout. Follow the screenshots to add a note, search it by name and inspect a graph node.
 - [How-To: Ingest a Threat Report](../how-to/ingest-news-report.md) -- Use `remember_report()` to chunk and store long-form CTI documents.
 - [Reference: Python API](../reference/memory-manager-api.md) -- Full documentation for `MemoryManager`, `BlendedRetriever`, and all public classes.
 - [Explanation: Two-Phase Extraction Pipeline](../explanation/two-phase-pipeline.md) -- Understand why FactExtractor + MemoryUpdater prevents duplicate and stale notes.
@@ -189,7 +190,7 @@ You now have a working ZettelForge instance with:
 
 This tutorial demonstrated the core ZettelForge (v2.10.0) workflow: `remember()` stores text as a `MemoryNote`, runs governance and prompt-injection/MemSAD checks, performs non-mutating IOC refanging and extracts entities (24 types: 18 regex CTI/IOC types including actors, tools, CVEs, campaigns, Sigma/YARA rule IDs, IPv6/CIDR/ASN, plus 6 LLM NER conversational types), resolves aliases (e.g. "Fancy Bear" to canonical "apt28" using 106 bundled MITRE/MISP mappings), computes Von Restorff salience, writes to SQLite WAL (including synchronized FTS5 BM25) + LanceDB (768-dim `nomic-ai/nomic-embed-text-v1.5-Q` vectors), retains independent observations, and schedules background causal triple extraction and LLM NER in the crash-safe SQLite enrichment ledger. `recall(query, ..., max_tlp=None)` classifies intent (`FACTUAL`/`TEMPORAL`/`RELATIONAL`/`CAUSAL`/`EXPLORATORY`) via `IntentClassifier`, then `BlendedRetriever` merges normalized vector similarity from LanceDB, graph BFS, and SQLite FTS5 BM25 lexical hits (with automatic local FTS5 fallback on vector timeout/error) using policy weights, RFC-008 salience/spacing/tier multipliers, and cross-encoder reranking. `recall_actor(name)` (also `recall_cve(id)`, `recall_tool(name)`, `recall_technique(id)`, `recall_entity(type, value)`) performs direct entity-index lookup bypassing vector search. `synthesize(query, format, ..., max_tlp=None)` retrieves notes and produces a TLP-annotated LLM answer in one of four formats (`direct_answer`, `synthesized_brief`, `timeline_analysis`, `relationship_map`), with opt-in citation grounding via `validate_synthesis()`.
 
-**Installation options:** Core install is `pip install zettelforge` (requires Python 3.11+). Optional extras add LLM providers and integrations: `pip install zettelforge[local]` for in-process GGUF (`llama-cpp-python`), `pip install zettelforge[local-onnx]` for in-process ONNX (`onnxruntime-genai`), `pip install zettelforge[litellm]` for 100+ cloud providers, `pip install zettelforge[neo4j]` for opt-in Neo4j shortest-path queries, `pip install zettelforge[web]` for the Web UI, and `pip install zettelforge[osint]` for OSINT collectors.
+**Installation options** include `pip install zettelforge` for the core library (Python 3.11+), `pip install zettelforge[local]` for in-process GGUF (`llama-cpp-python`), `pip install zettelforge[local-onnx]` for in-process ONNX (`onnxruntime-genai`), `pip install zettelforge[litellm]` for 100+ cloud providers, `pip install zettelforge[neo4j]` for opt-in Neo4j shortest-path queries and `pip install zettelforge[osint]` for OSINT collectors.
 
 **Provider configuration** via `config.yaml` `llm:` section:
 - `provider: ollama` -- requires running `ollama serve` at `http://localhost:11434` (default)

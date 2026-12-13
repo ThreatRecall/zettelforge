@@ -34,6 +34,23 @@ the recent-note index on open. Review historical supersession and graph
 links before relying on them. See the [upgrade guide](docs/how-to/upgrade.md)
 for TLP review and offline vector recovery.
 
+### Open the web dashboard
+
+From the root of a current source checkout, install the web dependencies
+and start the local server with Python 3.11 or later.
+
+```bash
+python -m pip install -e ".[web]"
+python web/app.py
+```
+
+Open [ZettelForge on port 8088](http://127.0.0.1:8088/). Follow the
+[illustrated walkthrough](docs/how-to/use-web-interface.md) to save a report,
+check its source in Recall and explore the knowledge graph. The screenshot
+uses fictional exercise data.
+
+[![ZettelForge dashboard with search, note entry, entity counts and recent activity](docs/assets/web-ui/dashboard.png)](docs/how-to/use-web-interface.md)
+
 ## Replay an analyst decision
 
 An analyst closes a case on Wednesday under a documented exception. On Friday

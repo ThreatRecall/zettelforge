@@ -8,6 +8,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Follow the [illustrated web walkthrough](docs/how-to/use-web-interface.md) to save a sourced note, review search results and inspect graph nodes on desktop or mobile.
+- Search from the dashboard, reopen queries from History and review retrieved passages alongside generated answers. Ingest keeps unsaved drafts while switching views and retains failed lines after a partial bulk write.
 - Give reviewers a [dedicated read-only MCP profile](docs/how-to/review-decisions-over-mcp.md) for replay, history, typed traversal and policy precedents. Keep the seven ordinary tools in their own profile.
 - Support `DecisionMemory(..., read_only=True)` on an existing journal and optional limits for Python history and traversal.
 - [Suggest directed relationships](docs/how-to/review-relationships.md) from English CTI prose and technique tables. Preserve source spans, distinguish capability statements and keep automatic candidates separate from reviewed evidence.
@@ -15,6 +17,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Load dashboard metrics, graph data and activity tables on first navigation. Share one API key prompt across concurrent requests and distinguish unchanged notes from successful writes.
 - Return current source markings on graph steps and suppress stale candidates after source edits, supersession or deletion.
 - Omit candidate-only names from Neo4j sync. Reject conflicting causal imports before writing the legacy graph.
 

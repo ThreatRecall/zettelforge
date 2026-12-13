@@ -4,6 +4,7 @@ window.ToastComponent = {
   init: function() {
     var el = document.createElement('div');
     el.id = 'toast-container';
+    el.setAttribute('role', 'status');
     el.style.cssText = 'position:fixed;top:16px;right:16px;z-index:9999;display:flex;flex-direction:column;gap:8px;';
     document.body.appendChild(el);
     this._el = el;

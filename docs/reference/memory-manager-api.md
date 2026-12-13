@@ -69,7 +69,8 @@ def remember(
     metadata: Metadata | None = None,
     *,
     tlp: str | None = None,
-) -> tuple[MemoryNote, str]
+    prefer_written: bool = False,
+) -> tuple[MemoryNote | None, str]
 ```
 
 | Parameter | Type | Default | Description |
@@ -82,8 +83,9 @@ def remember(
 | `sync` | `bool` | `False` | When `False` (default), causal enrichment and LLM NER are deferred to a background worker so the caller can continue after the synchronous write. When `True`, the call blocks until background enrichment completes. |
 | `metadata` | `Metadata \| None` | `None` | Optional structured `Metadata` template (e.g. `Metadata(detection=DetectionMeta(...))` for Sigma/YARA ingestion, or `Metadata(tlp="TLP:AMBER")`). Use `evolve=False` for structured templates. |
 | `tlp` | `str \| None` | `None` | Keyword-only source marking. The most restrictive marking from the content header, `tlp` and `metadata.tlp` wins. |
+| `prefer_written` | `bool` | `False` | With evolution enabled, return the first fact that produced a note, even if earlier facts were unchanged. The web interface enables this option. |
 
-Direct storage returns the note and `"created"`. With evolution enabled, the manager returns the first result from `remember_with_extraction()` if there is one. Check the returned status and whether a note is present before reading its ID.
+Direct storage returns the note and `"created"`. With evolution enabled, the default is the first result from `remember_with_extraction()` when available. If every fact was unchanged, both modes return `(None, "noop")`. Check the returned status and whether a note is present before reading its ID.
 
 New observations use the full UUID suffix in `note_YYYYMMDD_HHMMSS_<32 hex digits>`. SQLite retries a generated ID collision during insertion. Store IDs verbatim. Existing short IDs remain readable and citable. Allow space for longer IDs in downstream systems.
 
