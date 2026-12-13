@@ -64,6 +64,8 @@ class SynthesisGenerator:
         tier_filter: list[str] | None = None,
         max_tlp: str | None = None,
         domain: str | None = None,
+        *,
+        caller: str | None = None,
     ) -> dict:
         """
         Synthesize an answer from retrieved notes.
@@ -76,6 +78,7 @@ class SynthesisGenerator:
             tier_filter: Tier filter (A, B, C) - defaults to ["A", "B", "C"]
             max_tlp: Optional maximum TLP sensitivity allowed for retrieved source notes
             domain: Restrict every evidence source to this memory domain
+            caller: Attribute internal recall to the same caller as synthesis
 
         Returns:
             Synthesis result dictionary with answer, sources, metadata
@@ -87,7 +90,13 @@ class SynthesisGenerator:
 
         # Retrieve notes (respecting max_tlp when specified)
         notes = self._retrieve_notes(
-            query, memory_manager, min(10, k), tier_filter, max_tlp=max_tlp, domain=domain
+            query,
+            memory_manager,
+            min(10, k),
+            tier_filter,
+            max_tlp=max_tlp,
+            domain=domain,
+            caller=caller,
         )
 
         # The query itself can carry a marking even with zero retrieved notes.
@@ -139,6 +148,8 @@ class SynthesisGenerator:
         tier_filter: list[str],
         max_tlp: str | None = None,
         domain: str | None = None,
+        *,
+        caller: str | None = None,
     ) -> list[MemoryNote]:
         """Count only distinct, eligible sources towards the retrieval budget."""
         if memory_manager is None or k <= 0 or not tier_filter:
@@ -173,6 +184,10 @@ class SynthesisGenerator:
                 collect(memory_manager.recall_entity(etype, evalue, k=max(5, k), **filters))
                 if len(notes) == k:
                     return list(notes.values())
+
+        # Only recall records a telemetry context. Entity lookups take no caller.
+        if caller is not None:
+            filters["caller"] = caller
 
         # Widen the candidate set when a full page contains filtered tiers.
         limit = 2 * k

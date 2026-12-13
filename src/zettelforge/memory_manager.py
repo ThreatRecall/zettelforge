@@ -2480,6 +2480,7 @@ class MemoryManager:
             tier_filter=tier_filter,
             max_tlp=max_tlp,
             **({"domain": domain} if domain else {}),
+            **({"caller": telemetry_caller} if telemetry_caller is not None else {}),
         )
 
         duration_ms = (time.perf_counter() - start) * 1000

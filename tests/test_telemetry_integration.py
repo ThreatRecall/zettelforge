@@ -142,6 +142,43 @@ class TestTelemetryIntegration:
         assert len({recall["query_id"], synthesis["query_id"], later["query_id"]}) == 3
         assert "private text" not in json.dumps(synthesis)
 
+    @pytest.mark.parametrize("attribution", [{"caller": "analyst"}, {"actor": "analyst"}])
+    def test_internal_recall_keeps_synthesis_feedback(self, telem_data_dir, monkeypatch, attribution):
+        from zettelforge.note_schema import Content, Embedding, MemoryNote, Metadata, Semantic
+        from zettelforge.synthesis_generator import SynthesisGenerator
+
+        tc = TelemetryCollector(data_dir=telem_data_dir)
+        monkeypatch.setattr(tc, "_debug_enabled", lambda: True)
+        manager = MemoryManager.__new__(MemoryManager)
+        manager._telemetry = tc
+        manager._telemetry_query_id = None
+        generator = SynthesisGenerator()
+        monkeypatch.setattr("zettelforge.memory_manager.get_synthesis_generator", lambda: generator)
+        monkeypatch.setattr(generator, "_generate_synthesis", lambda *args: {"answer": "Monday"})
+        note = MemoryNote(
+            id="source-1",
+            created_at="2020-01-01",
+            updated_at="2020-01-01",
+            content=Content(raw="The meeting was Monday.", source_type="report", source_ref="test"),
+            semantic=Semantic(context=""),
+            embedding=Embedding(),
+            metadata=Metadata(domain="cti", tier="A", persistence_semantics="knowledge"),
+        )
+
+        def recall(query, *, k, caller=None, **filters):
+            manager._telemetry_query_id = tc.start_query(query, caller=caller)
+            tc.log_recall(manager._telemetry_query_id, [note], intent="factual")
+            return [note]
+
+        monkeypatch.setattr(manager, "recall", recall)
+        monkeypatch.setattr(manager, "recall_entity", lambda *args, **kwargs: [])
+        manager.synthesize("What day was the meeting?", **attribution)
+        events = _read_events(telem_data_dir)
+        assert [event["event_type"] for event in events] == ["recall", "synthesis", "feedback"]
+        assert all(event["caller"] == "analyst" for event in events)
+        assert events[2]["query_id"] == events[1]["query_id"]
+        assert (events[2]["note_id"], events[2]["utility"]) == (note.id, 4)
+
     def test_recall_emits_start_query_and_log_recall(self, telem_data_dir):
         """recall() must call start_query() and log_recall() with correct fields."""
         tc = _make_telem(telem_data_dir, "zettelforge.telemetry.integration.r1")
