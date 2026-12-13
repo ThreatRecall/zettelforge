@@ -50,10 +50,33 @@ def test_only_not_found_means_npm_version_missing(monkeypatch, status):
 
 def test_delayed_receipts_and_timeout(monkeypatch):
     monkeypatch.setattr(release.time, "sleep", lambda seconds: None)
-    states = iter([False, True])
-    release.wait_for("propagation", lambda: next(states))
+    states = iter([TimeoutError(), HTTPError(release.NPM, 429, "busy", None, None), False, True])
+
+    def check():
+        state = next(states)
+        if isinstance(state, Exception):
+            raise state
+        return state
+
+    release.wait_for("propagation", check)
     with pytest.raises(TimeoutError):
         release.wait_for("staged version", lambda: False, timeout=0)
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_ready_signals_whether_to_skip_upload(monkeypatch, tmp_path, exists):
+    version = "1.2.3"
+    output = tmp_path / "output"
+    (tmp_path / f"zettelforge-{version}.tgz").write_bytes(b"launcher")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setattr(release.sys, "argv", ["check_release.py", "ready", f"v{version}"])
+    monkeypatch.setattr(release, "check_identity", lambda source, tag: version)
+    monkeypatch.setattr(release, "verify_launcher", lambda data, source: None)
+    monkeypatch.setattr(release, "pypi_ready", lambda v: True)
+    monkeypatch.setattr(release, "npm_metadata", lambda v: {"version": v} if exists else None)
+    release.main()
+    assert output.read_text().strip() == f"exists={str(exists).lower()}"
 
 
 def test_verify_public_archive_against_registry_and_tag(monkeypatch, tmp_path):

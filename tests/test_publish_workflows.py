@@ -47,6 +47,9 @@ def test_pypi_publishes_the_tagged_build_through_oidc():
         s for s in job["steps"] if s.get("uses", "").startswith("pypa/gh-action-pypi-publish@")
     )
     assert "password" not in upload.get("with", {})
+    assert upload["with"]["skip-existing"] == "${{ github.event_name == 'workflow_dispatch' }}"
+    after = job["steps"][job["steps"].index(upload) + 1 :]
+    assert any('check_release.py pypi "$TAG"' in s.get("run", "") for s in after)
     assert any("-m build --outdir dist source" in s.get("run", "") for s in job["steps"])
 
 

@@ -70,8 +70,9 @@ def wait_for(label, check, *, timeout=600):
         except HTTPError as exc:
             if exc.code != 429 and exc.code < 500:
                 raise
-        except (URLError, TimeoutError):
-            pass
+            sys.stderr.write(f"Registry returned HTTP {exc.code} for {label}\n")
+        except (URLError, TimeoutError) as exc:
+            sys.stderr.write(f"Registry unavailable for {label} ({type(exc).__name__})\n")
         if time.monotonic() >= deadline:
             raise TimeoutError(f"Timed out waiting for {label}")
         sys.stderr.write(f"Waiting for {label}\n")
@@ -133,7 +134,7 @@ def npm_ready(version: str, source: Path) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("step", choices=["identity", "ready", "verify"])
+    parser.add_argument("step", choices=["identity", "pypi", "ready", "verify"])
     parser.add_argument("tag")
     args = parser.parse_args()
     source = Path("source")
@@ -141,7 +142,9 @@ def main() -> None:
     if args.step == "ready":
         packed = Path(os.environ["RUNNER_TEMP"]) / f"{NAME}-{version}.tgz"
         verify_launcher(packed.read_bytes(), source)
+    if args.step in {"pypi", "ready"}:
         wait_for(f"PyPI wheel and sdist {version}", lambda: pypi_ready(version))
+    if args.step == "ready":
         exists = npm_metadata(version) is not None
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf8") as out:
             print(f"exists={str(exists).lower()}", file=out)

@@ -54,3 +54,9 @@ jobs:
 
     - name: Publish to PyPI
       uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+      with:
+        # Recovery may have only one of the two distributions left to upload.
+        skip-existing: ${{ github.event_name == 'workflow_dispatch' }}
+
+    - name: Verify both public Python distributions
+      run: python scripts/check_release.py pypi "$TAG"

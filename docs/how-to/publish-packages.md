@@ -71,8 +71,10 @@ the current workflow. Re-running an old job uses its original revision.
 Replace `vX.Y.Z` with the existing release tag. Run only the command
 for the missing package.
 
-**If PyPI is missing**, restore the Python package first and confirm both
-files are public.
+**If either PyPI file is missing**, restore the Python package first.
+Manual recovery skips an already uploaded distribution and verifies
+that both the wheel and source archive are public. Automatic releases
+still fail on a duplicate upload.
 
 ```bash
 gh workflow run publish.yml --ref master -f tag=vX.Y.Z
