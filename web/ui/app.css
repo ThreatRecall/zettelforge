@@ -59,6 +59,8 @@ main:focus { outline: none; }
 .icon { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .page-title { font-size: clamp(24px, 2.3vw, 30px); line-height: 1.3; margin: 0; font-weight: 650; }
 .muted { color: var(--fg-2); }
+#knowledge-graph-view p a,
+#kg-empty a { text-decoration: underline; text-underline-offset: 0.16em; }
 .panel { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-5); min-width: 0; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
