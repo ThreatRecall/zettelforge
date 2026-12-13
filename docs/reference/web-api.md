@@ -263,7 +263,9 @@ The server lists fields requiring a restart in `pending_restart`. A change to `b
 
 ### `GET /api/graph/nodes`
 
-All knowledge graph entity nodes.
+Returns nodes from the web graph. In Community, this is the separate
+JSONL graph. The dashboard link count uses the same graph. New SQLite
+notes can appear in `/api/entities` while this graph is empty.
 
 **Response**
 
@@ -286,7 +288,9 @@ All knowledge graph entity nodes.
 
 ### `GET /api/graph/edges`
 
-All knowledge graph relationship edges.
+Returns edges from the same web graph. The payload omits review status,
+source bindings and evidence spans. Use the [relationship review guide](../how-to/review-relationships.md)
+to inspect SQLite candidates.
 
 **Response**
 

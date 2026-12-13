@@ -173,6 +173,63 @@ test('mobile disclosure, keyboard details, graph inspection and settings filter'
   }
 });
 
+test('the editors clear drafts only after the first confirmed write', async t => {
+  const {page} = await setup(t);
+  const noop = {status: 'noop', note_id: null};
+  const added = {status: 'added', note_id: 'note-A'};
+  await page.route('**/api/remember', route => route.fulfill({json: added}));
+  await page.route('**/api/remember', route => route.fulfill({json: noop}), {times: 1});
+  await page.click('#dash-add');
+  await page.fill('#ingest-textarea', 'Test report');
+  await page.click('#ingest-submit');
+  await page.waitForSelector('#ingest-result[data-tone=success]');
+  assert.equal(await page.inputValue('#ingest-textarea'), 'Test report');
+  await page.click('#ingest-submit');
+  await page.waitForSelector('#ingest-result:has-text("note-A")');
+  assert.match(await page.innerText('#ingest-result'), /Note added.*note-A/);
+  assert.equal(await page.inputValue('#ingest-textarea'), '');
+  await page.click('nav a[href="#search"]');
+  await page.click('[data-mode="remember"]');
+  await page.fill('#remember-textarea', 'Second report');
+  await page.click('#save-note');
+  await page.waitForSelector('#search-status:has-text("note-A")');
+  assert.match(await page.innerText('#search-status'), /Note added.*note-A/);
+  assert.equal(await page.inputValue('#remember-textarea'), '');
+});
+
+test('the separate web graph can be empty even with indexed SQLite entities', async t => {
+  const {page} = await setup(t);
+  await page.route('**/api/graph/nodes', route => route.fulfill({json: {nodes: [], count: 0}}));
+  await page.click('nav a[href="#entities"]');
+  await page.waitForSelector('#entities-body .record-toggle');
+  assert.equal(await page.locator('#entities-view input[type="checkbox"]').count(), 0);
+  assert.doesNotMatch(await page.innerText('#entities-table'), /\bTier\b/);
+  await page.click('nav a[href="#knowledge-graph"]');
+  await page.waitForSelector('#kg-empty');
+  assert.match(await page.innerText('#knowledge-graph-view'), /JSONL graph/);
+  await page.click('#kg-empty a[href="#search"]');
+  await page.waitForSelector('#search-input');
+});
+
+test('blocked browser storage still allows signing in for the current tab', async t => {
+  const {page} = await setup(t);
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() { throw new DOMException('Unavailable', 'SecurityError'); }
+    });
+  });
+  await page.route('**/api/*', route => route.request().headers()['x-api-key'] === 'temporary'
+    ? route.fallback() : route.fulfill({status:401,json:{detail:'Key required'}}));
+  await page.click('#dash-refresh');
+  await page.fill('dialog input[type=password]', 'temporary');
+  await page.check('dialog input[type=checkbox]');
+  await page.click('dialog button[value=connect]');
+  await page.waitForSelector('#dash-grid[aria-busy=false]');
+  assert.equal(await page.innerText('#dash-error'), '');
+  assert.match(await page.innerText('#toast-container'), /this tab/);
+  assert.equal(await page.evaluate(() => window.API.getApiKey()), 'temporary');
+});
+
 test('simultaneous authentication failures share a single, non-persistent key prompt', async t => {
   const {page} = await setup(t);
   await page.route('**/api/*', route => route.request().headers()['x-api-key'] === 'temporary'

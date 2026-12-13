@@ -6,16 +6,10 @@ window.EntitiesView = {
     view.id = 'entities-view';
     view.innerHTML = `
       <h2 class="page-title">Entities</h2>
-      <p class="muted">Filter and sort loaded entities. The index defaults to tier B when no tier is assigned.</p>
+      <p class="muted">Filter and sort loaded entities. Open a result in Recall to check source notes and their tiers.</p>
       <div class="record-filters">
-        <input id="entities-search" class="field" type="search" aria-label="Filter entities by name, ID or alias" placeholder="Filter by name, ID or alias">
+        <input id="entities-search" class="field" type="search" aria-label="Filter entities by name or ID" placeholder="Filter by name or ID">
         <label>Type <select class="field" id="entities-type"><option value="">All types</option></select></label>
-        <fieldset>
-          <legend>Tier</legend>
-          <label><input type="checkbox" value="A" checked>A</label>
-          <label><input type="checkbox" value="B" checked>B</label>
-          <label><input type="checkbox" value="C" checked>C</label>
-        </fieldset>
         <button class="btn" id="entities-reset">Reset filters</button>
       </div>
       <div class="record-filters">
@@ -34,7 +28,6 @@ window.EntitiesView = {
         { label: 'Name', value: e => e.name || e.entity_value || e.id },
         { label: 'Type', value: e => e.type || e.entity_type },
         { label: 'Notes', value: e => e.note_count ?? e.connected_count },
-        { label: 'Tier', value: e => e.tier?.toUpperCase() },
         { label: 'Confidence', available: () => this._allEntities.some(e => typeof e.confidence === 'number'),
           value: e => typeof e.confidence === 'number' ? Math.round(e.confidence * 100) + '%' : null },
         { label: 'Aliases', available: () => this._allEntities.some(e => e.aliases?.length),
@@ -75,14 +68,11 @@ window.EntitiesView = {
 
     var search = view.querySelector('#entities-search');
     var types = view.querySelector('#entities-type');
-    var tiers = view.querySelectorAll('input[type="checkbox"]');
     search.addEventListener('input', () => this.applyFilters());
     types.addEventListener('change', () => this.applyFilters());
-    tiers.forEach(box => box.addEventListener('change', () => this.applyFilters()));
     view.querySelector('#entities-reset').addEventListener('click', () => {
       search.value = '';
       types.value = '';
-      tiers.forEach(box => { box.checked = true; });
       this.applyFilters();
       search.focus();
     });
@@ -131,10 +121,8 @@ window.EntitiesView = {
   applyFilters: function(page) {
     var type = document.getElementById('entities-type').value;
     var query = document.getElementById('entities-search').value.trim().toLowerCase();
-    var tiers = Array.from(document.querySelectorAll('#entities-view input:checked'), box => box.value);
     this._filtered = this._allEntities.filter(function(entity) {
       if (type && (entity.type || entity.entity_type) !== type) return false;
-      if (tiers.length < 3 && !tiers.includes(entity.tier?.toUpperCase())) return false;
       var terms = [entity.name, entity.entity_value, entity.id].concat(entity.aliases || []);
       return !query || terms.some(term => term && term.toLowerCase().includes(query));
     });

@@ -5,13 +5,23 @@
   var tabKey = '';
 
   function getApiKey() {
-    return tabKey || localStorage.getItem('zettelforgeApiKey') || '';
+    if (tabKey) return tabKey;
+    try {
+      return localStorage.getItem('zettelforgeApiKey') || '';
+    } catch {
+      return '';
+    }
   }
 
-  function setApiKey(key) {
+  function setApiKey(key, persist = true) {
     if (key) {
       tabKey = key;
-      localStorage.setItem('zettelforgeApiKey', key);
+      try {
+        if (persist) localStorage.setItem('zettelforgeApiKey', key);
+        else localStorage.removeItem('zettelforgeApiKey');
+      } catch {
+        window.ToastComponent.show('Using the key in this tab. Browser storage could not be updated.', 'warning');
+      }
     }
   }
 
@@ -47,11 +57,7 @@
       });
       dialog.addEventListener('close', function() {
         var key = dialog.returnValue === 'connect' ? input.value.trim() : '';
-        if (key) {
-          tabKey = key;
-          if (dialog.querySelector('[type="checkbox"]').checked) setApiKey(key);
-          else localStorage.removeItem('zettelforgeApiKey');
-        }
+        if (key) setApiKey(key, dialog.querySelector('[type="checkbox"]').checked);
         dialog.remove();
         pendingKey = null;
         resolve(key);

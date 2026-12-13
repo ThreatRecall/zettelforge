@@ -36,7 +36,8 @@ If the port is busy, run `python web/app.py --port 9000` and open
 
 The default server listens on loopback. If you set `ZETTELFORGE_WEB_API_KEY`,
 enter it when the browser asks. New keys stay in page memory unless you select
-**Remember on this browser**, which saves the key in local storage. See
+**Remember on this browser**, which saves the key in local storage. If the
+browser blocks storage, the key still works in the current tab. See
 [API authentication](../reference/web-api.md#authentication) before enabling network access.
 
 Look for **API connected** in the sidebar. Use **Add note** to start a new
@@ -67,7 +68,7 @@ The exercise team used mail.example and portal.example as training labels. Both 
 1. Choose **Add note** on the dashboard or open **Ingest**.
 2. Paste text or choose **Load file**. A `.txt`, `.md` or `.json` file loads as text for review. **Append file** adds to an existing draft.
 3. Set **Domain** to **CTI** and **Source type** to **Report**. Enter `EX-1042 · Exercise report` in **Source reference** so you can trace the result later.
-4. Review **Auto-evolve**. When enabled, the configured model can extract facts and update related notes. Clear it for a direct write. Check [provider and enrichment settings](../reference/configuration.md) before handling marked material.
+4. Clear **Auto-evolve** for this walkthrough to store the original text. When enabled, the configured model can split the report into facts and update related notes. Check [provider and enrichment settings](../reference/configuration.md) before handling marked material.
 5. Select **Save note** and check the result for the note ID. If Auto-evolve writes several facts, the result identifies the first note written. A no-change response keeps your draft.
 
 [![Ingest form filled with the Silver Finch report, CTI domain, Report source type and EX-1042 source reference](../assets/web-ui/ingest.png)](../assets/web-ui/ingest.png)
@@ -106,14 +107,17 @@ editor. If the outcome is unconfirmed, check your notes before resubmitting.
 
 Open **History** to review up to 500 recent events from the last 30 days.
 Filter by date or query. Expand a row and select **Open in Recall** to search
-the recorded text again. Long queries may have been shortened. **Export JSON**
+the recorded text again. Long queries may have been shortened. Older
+synthesis records can contain a previous Recall question, so check the
+text before running it again. **Export JSON**
 downloads the filtered events.
 
 ## Explore entities and relationships
 
-Open **Entities** and filter by name, alias, type or tier. Filters and sorting
-apply to loaded records. Use **Load more** to fetch the next batch. The index
-can report a default tier B, so check the source note when the tier matters.
+Open **Entities** and filter by indexed name, ID or type. Filters and sorting
+apply to loaded records. Use **Load more** to fetch the next batch.
+Check note tiers in Recall. The entity index supplies a placeholder tier
+and no alias list.
 
 Open a row with **Enter** or **Space**. Select **Open in Recall** to find the
 related notes. **Esc** closes the details.
@@ -123,8 +127,11 @@ by keyboard, filter by label, alias, type or ID and press **Enter** for the firs
 match, or use **Inspect node** to choose among the matches.
 
 In the sample graph, selecting **Silver Finch** reveals the alias **SF-7**.
-Your graph depends on the entities and relationships extracted from your notes.
-If a name is missing, use **Recall** to check the original text.
+In Community, the graph view and dashboard link count read the separate
+JSONL graph. A new SQLite note can appear in **Recall** and **Entities**
+while this view remains empty. To check SQLite suggestions, follow
+[Review extracted relationships](review-relationships.md) using Python
+or the ordinary MCP graph tool.
 
 [![Knowledge Graph with Silver Finch selected and its SF-7 alias in the node details](../assets/web-ui/graph.png)](../assets/web-ui/graph.png)
 

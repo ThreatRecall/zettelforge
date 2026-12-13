@@ -190,7 +190,7 @@
     var data = request.data;
     var latency = Number.isFinite(data.latency_ms) ? ' · ' + data.latency_ms.toLocaleString() + ' ms' : '';
     if (saving) {
-      var labels = { created: 'Note saved', updated: 'Note updated', corrected: 'Note corrected', noop: 'No changes made' };
+      var labels = { added: 'Note added', created: 'Note saved', updated: 'Note updated', corrected: 'Note corrected', noop: 'No changes made' };
       status.textContent = (labels[data.status] || 'Note processed') + (data.note_id ? ' · ' + data.note_id : '');
       status.className = 'search-saved';
     } else if (mode === 'synthesize') {

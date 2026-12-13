@@ -14,9 +14,10 @@ window.KnowledgeGraphView = {
     view.id = 'knowledge-graph-view';
     view.innerHTML = `
       <h2 class="page-title">Knowledge graph</h2>
+      <p class="muted">In Community, this view reads the separate JSONL graph. For notes saved in SQLite, check <a href="#entities">Entities</a> or <a href="#search">Recall</a>.</p>
       <p id="kg-stats" class="muted" role="status" style="overflow-wrap:anywhere">Loading graph…</p>
       <div id="kg-empty" class="panel" hidden>
-        <a href="#ingest">Ingest a note or report</a> with named entities to start building the graph.
+        This graph has no nodes. Saved notes can still appear in <a href="#search">Recall</a>.
       </div>
       <button id="kg-retry" class="btn" hidden>Retry</button>
       <div id="kg-controls" hidden style="display:flex;flex-wrap:wrap;gap:16px;margin:20px 0">
@@ -93,7 +94,7 @@ window.KnowledgeGraphView = {
       return;
     }
     if (!this._nodes.length) {
-      status.textContent = 'No graph data yet.';
+      status.textContent = '0 nodes';
       document.getElementById('kg-empty').hidden = false;
       return;
     }
