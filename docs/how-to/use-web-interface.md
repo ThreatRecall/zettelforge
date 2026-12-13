@@ -1,177 +1,145 @@
 ---
 title: "Use the ZettelForge Web Management Interface"
-description: "Install, configure, and navigate the ZettelForge web GUI. Start the server, explore the dashboard, search threat intelligence, browse the knowledge graph, monitor logs and telemetry, and manage configuration from your browser."
+description: "Start the web app, add a note, search and check sources, inspect the graph, and manage settings."
 diataxis_type: "how-to"
 audience: "SOC Analyst / CTI Practitioner"
 tags: [how-to, web-ui, gui, dashboard, configuration]
-last_updated: "2026-04-25"
-version: "2.5.0"
+last_updated: "2026-12-12"
+version: "2.13.0"
 ---
 
 # Use the ZettelForge Web Management Interface
 
-ZettelForge ships with a full-featured web management interface served at `http://localhost:8088`. It replaces the old in-page HTML search with a single-page application covering system health monitoring, threat intelligence search and synthesis, knowledge graph exploration, log and telemetry streaming, bulk data ingestion, entity browsing, session history, and live configuration editing.
+Save a report, find it again and check where a result came from. The screenshots
+show a fictional **Silver Finch** exercise with sample data. A new store starts
+empty. Select any screenshot to open it at full size.
 
-**Prerequisites:**
+## Start the server
 
-- [ ] ZettelForge installed (`pip install zettelforge`)
-- [ ] Web dependencies installed (`pip install zettelforge[web]`)
-- [ ] At least one note stored (see [quickstart](../tutorials/01-quickstart.md))
-
----
-
-## Step 1: Start the Server
+The dashboard runs from the [source repository](https://github.com/ThreatRecall/zettelforge).
+The published Python package omits the `web/` directory. Before opening an
+existing store with newer source, stop writers, back up the store and follow
+the [upgrade guide](upgrade.md). For a fresh checkout, use Python 3.11 or
+later in a virtual environment and run the following commands.
+If you already have the current source, start at the install command in its root.
 
 ```bash
-# From the project root directory
+git clone https://github.com/ThreatRecall/zettelforge.git
+cd zettelforge
+python -m pip install -e ".[web]"
 python web/app.py
 ```
 
-Expected output:
+Leave the terminal running and open [the dashboard](http://127.0.0.1:8088/).
+If the port is busy, run `python web/app.py --port 9000` and open
+[port 9000](http://127.0.0.1:9000/). Press **Ctrl+C** in the terminal to stop the server.
 
-```
-ZettelForge v2.5.0 -- http://127.0.0.1:8088
-```
+The default server listens on loopback. If you set `ZETTELFORGE_WEB_API_KEY`,
+enter it when the browser asks. New keys stay in page memory unless you select
+**Remember on this browser**, which saves the key in local storage. See
+[API authentication](../reference/web-api.md#authentication) before enabling network access.
 
-> If you bind to `0.0.0.0` (making the server accessible on your network), you must set `ZETTELFORGE_WEB_API_KEY` first:
->
-> ```bash
-> ZETTELFORGE_WEB_API_KEY=my-secret-key python web/app.py --host 0.0.0.0
-> ```
+Look for **API connected** in the sidebar. Use **Add note** to start a new
+entry or **Search memory** to look up an existing one.
 
-Open `http://localhost:8088` in your browser. You should see the ZettelForge SPA with the shield-neuron mark in the header and a navigation sidebar on the left.
+[![Desktop dashboard with Search memory, Add note, four memory counts and activity panels](../assets/web-ui/dashboard.png)](../assets/web-ui/dashboard.png)
 
-### Custom port
+<details markdown="1">
+<summary>Find the menu and search on a narrow screen</summary>
 
-```bash
-python web/app.py --port 9000
-# or via config
-# Set ZETTELFORGE_WEB_PORT=9000 in your environment
-```
+On narrow screens, open the menu beside the ZettelForge logo. Press **Esc**
+to close it. The menu shows the connection status at the last statistics check.
 
-### Disable the web UI
+[![Mobile dashboard with the menu at the top left and Add note above the search field](../assets/web-ui/mobile.png)](../assets/web-ui/mobile.png)
 
-Set the following in your configuration:
+</details>
 
-```yaml
-web:
-  enabled: false
-```
+## Add your first note
 
-Or set `ZETTELFORGE_WEB_ENABLED=false` in your environment.
+For this exercise you can copy the following text into **Single note**.
 
----
+```text
+Silver Finch (SF-7) is the exercise actor for Blue Lantern.
 
-## Step 2: Navigate the Interface
-
-The SPA has three zones: a **header** (top bar with brand mark, version/edition badge, and operational stats), a **sidebar** (navigation links with Lucide icons), and a **content area** (the active view).
-
-Click any sidebar item to navigate. The active item is highlighted with a neon green (`#00FFA3`) left border and text color.
-
-| Sidebar Item | Icon | Description |
-|:-------------|:-----|:------------|
-| Dashboard | layout-dashboard | System health tiles, telemetry summary, quick actions |
-| Search | search | Threat intelligence recall, synthesis, and storage |
-| Knowledge Graph | git-graph | 2D force-directed entity graph with search and filters |
-| Logs & Telemetry | scroll-text | Log file tailing, telemetry charts, live SSE streaming |
-| Ingest | upload | Manual and bulk data ingestion with file upload |
-| Entities | database | Paginated entity browser with type/tier/text filters |
-| History | clock | Recent session activity with date filters and re-run |
-| Configuration | settings | Feature flag toggles and raw YAML editor |
-
----
-
-## Step 3: Explore Each View
-
-### Dashboard
-
-The dashboard shows system health at a glance. Four status tiles display:
-
-- **Storage** -- backend type (sqlite), total notes, total entities, data directory size
-- **LLM** -- provider (ollama/local/litellm), model name, local backend engine, uptime
-- **Embedding** -- provider (fastembed/ollama), model name, vector dimensions
-- **Queue** -- enrichment queue depth and operational status
-
-Below the tiles is a telemetry summary showing today's query volume, synthesis count, and average latency. A bar chart breaks down query intents (factual, temporal, relational, causal, exploratory). Quick action buttons let you run LanceDB compaction or force a config reload.
-
-### Search
-
-The search view replaces the old inline HTML search page. Three tabs:
-
-- **Recall** -- Enter a query (e.g., "What tools does APT28 use?"). Results appear as cards showing note ID, tier pill (A/B/C color-coded), domain, content, entity tags, confidence, and timestamp. Cards get a blue border on hover.
-- **Synthesize** -- Same query input but with a format selector (direct_answer, synthesized_brief, timeline_analysis, relationship_map). Results render as a synthesis block with source note IDs.
-- **Remember** -- Textarea for storing new CTI content. After submission, shows the note ID, status (ADD/UPDATE/DELETE/NOOP), latency, and extracted entities.
-
-### Knowledge Graph
-
-The knowledge graph view renders entity nodes and relationship edges as a 2D SVG force-directed layout (3D Three.js rendering is planned for a future release). Each node type has a distinct color:
-
-- **Threat actors**: blue (`#58A6FF`), hexagonal
-- **CVEs**: red (`#F85149`), diamond
-- **Tools**: purple (`#A371F7`), square
-- **Campaigns**: amber (`#D29922`), circle
-- **Other entities**: grey (`#8B949E`), small dot
-
-Node size varies by confidence score. Edges are colored by relationship type (uses, targets, attributed_to, temporal). Click any node to see a detail panel with the entity name, aliases, tier, confidence, and connected entities. Use the search input to highlight nodes by name or alias -- alias resolution works here too ("Fancy Bear" highlights the APT28 node). The filter panel lets you toggle labels, filter by entity type, or tier.
-
-### Logs & Telemetry
-
-Two-panel layout:
-
-- **Log panel** -- Filterable table of structlog events. Columns: timestamp, level badge (ERROR=red, WARNING=amber, INFO=default, DEBUG=dim), logger name, message. Use the level dropdown to filter by severity or the text input to search. Enable auto-refresh to poll every 3 seconds. Click any row to expand the full structured JSON context. The SSE stream endpoint provides live updates.
-- **Telemetry panel** -- Aggregated daily statistics: query volume, latency percentiles, intent distribution. Charts render with Chart.js (loaded from CDN).
-
-### Ingest
-
-Three input modes:
-
-- **Text area** -- Paste CTI content and submit. Configure source metadata (domain: cti/sigma/yara/report/general; source_type: manual/report/feed/api; evolve toggle). After submission, see the note ID, extracted entities, and latency.
-- **Bulk mode** -- Multi-line textarea (one item per line). Submits via the `/api/ingest` endpoint. Progress shows N/M stored, per-item success/failure status.
-- **File upload** -- Drag and drop `.txt`, `.md`, `.json` (STIX bundle), or `.csv` files. File content is read and populates the textarea for review before submission.
-
-### Entities
-
-A paginated table showing all entities in the knowledge graph. Columns: entity name, type badge, tier pill, confidence, aliases, first seen, last seen, connected count. Use the filter bar (type dropdown, tier checkboxes, text search) to narrow results. Click column headers to sort. Click any row to expand an inline detail panel showing the full entity data and a link to "View in Knowledge Graph".
-
-### History
-
-A chronological table of recent activity tracked by the TelemetryCollector. Columns: timestamp, type badge (recall=blue, synthesis=purple, remember=green), query text, latency (ms), result count, intent. Use the date range filter (today, 7 days, 30 days, all). Click any row to expand full details: note IDs retrieved, synthesis text, feedback events. The "Re-run query" button navigates to the Search view and pre-fills the query. The "Export JSON" button downloads a blob.
-
-### Configuration
-
-Two modes:
-
-- **Feature Flags** -- Grouped cards showing every config section (LLM, Embedding, Retrieval, Synthesis, Governance, etc.). Boolean fields render as toggle switches. Text/number fields are editable inputs. Secrets (API keys, passwords, tokens) show as `***` and are read-only. Click "Apply Changes" to send updates. Fields requiring a restart show an amber "Restart Required" badge.
-- **YAML Editor** -- Full `config.yaml` content in a monospace textarea. Edit directly, then click "Apply". A warning banner notes that some changes require a restart.
-
----
-
-## API Authentication
-
-All API endpoints (except `GET /`) require authentication. Two modes:
-
-- **Loopback** (default): When the server is bound to `127.0.0.1`, no API key is required. The testclient hostname is also in the loopback allowlist.
-- **API key**: When the server is bound to `0.0.0.0` or any non-loopback address, set `ZETTELFORGE_WEB_API_KEY` and pass it via the `X-API-Key` header or as a Bearer token in the `Authorization` header.
-
-```bash
-# Set the API key
-export ZETTELFORGE_WEB_API_KEY=my-secret-key
-
-# Use it in requests
-curl -H "X-API-Key: my-secret-key" http://your-host:8088/api/health
+The exercise team used mail.example and portal.example as training labels. Both appear in the scenario brief for Northwind Lab.
 ```
 
-The SPA reads the API key from `localStorage` key `zettelforgeApiKey`. Set it in browser developer tools or via a script:
+1. Choose **Add note** on the dashboard or open **Ingest**.
+2. Paste text or choose **Load file**. A `.txt`, `.md` or `.json` file loads as text for review. **Append file** adds to an existing draft.
+3. Set **Domain** to **CTI** and **Source type** to **Report**. Enter `EX-1042 · Exercise report` in **Source reference** so you can trace the result later.
+4. Review **Auto-evolve**. When enabled, the configured model can extract facts and update related notes. Clear it for a direct write. Check [provider and enrichment settings](../reference/configuration.md) before handling marked material.
+5. Select **Save note** and check the result for the note ID. A no-change response keeps your draft.
 
-```javascript
-localStorage.setItem('zettelforgeApiKey', 'my-secret-key');
+[![Ingest form filled with the Silver Finch report, CTI domain, Report source type and EX-1042 source reference](../assets/web-ui/ingest.png)](../assets/web-ui/ingest.png)
+
+Note drafts survive switching views in the current page. Reloading or closing the page clears unsaved drafts.
+
+### Process multiple notes
+
+In **Bulk ingest**, enter up to 100 nonblank lines. Plain text uses the General
+domain with auto-evolution enabled. For per-note settings, enter one JSON object
+per line.
+
+```json
+{"content":"Morning review completed.","source_ref":"Case 481","domain":"cti","evolve":false}
 ```
 
----
+Select **Process notes** and expand **Results by original line**. If the server
+returns a mix of successes and failures, only the failed lines remain in the
+editor. If the outcome is unconfirmed, check your notes before resubmitting.
 
-## Next Steps
+## Search and review evidence
 
-- [Web API Reference](../reference/web-api.md) -- Full endpoint documentation with request/response examples.
-- [Configuration Reference](../reference/configuration.md) -- All config keys including the `web:` section.
-- [Quickstart Tutorial](../tutorials/01-quickstart.md) -- Store your first CTI notes.
-- [Memory Manager API](../reference/memory-manager-api.md) -- Python API used under the hood.
+1. Return to **Dashboard** and press **/** to focus **Search memory**.
+2. Type `Silver Finch` and press **Enter**. The query opens in **Search** with **Recall** selected.
+3. Find **EX-1042 · Exercise report** and compare the passage with the text you saved. The screenshot also shows a second note from a separate analyst handoff.
+
+[![Recall results for Silver Finch with EX-1042 and EX-1038 shown above their respective passages](../assets/web-ui/recall.png)](../assets/web-ui/recall.png)
+
+### Choose a search mode
+
+- **Recall** shows matching notes. Check the source, timestamp and TLP marking when available. **Preview** marks text shortened to 500 characters. **Superseded** marks an earlier version. Select an entity to search for it.
+- **Synthesize** sends your question through the configured synthesis provider. Community returns a direct answer for all formats. Expand **Review sources** to compare the response with retrieved passages. A matching citation ID only establishes that the note was retrieved. Check the passage for support.
+- **Remember** lets you save a CTI note with an optional source reference and auto-evolution enabled.
+
+### Reopen a previous query
+
+Open **History** to review up to 500 recent events from the last 30 days.
+Filter by date or query. Expand a row and select **Open in Recall** to search
+the recorded text again. Long queries may have been shortened. **Export JSON**
+downloads the filtered events.
+
+## Explore entities and relationships
+
+Open **Entities** and filter by name, alias, type or tier. Filters and sorting
+apply to loaded records. Use **Load more** to fetch the next batch. The index
+can report a default tier B, so check the source note when the tier matters.
+
+Open a row with **Enter** or **Space**. Select **Open in Recall** to find the
+related notes. **Esc** closes the details.
+
+In **Knowledge Graph**, drag to rotate and scroll to zoom. To inspect a node
+by keyboard, filter by label, alias, type or ID and press **Enter** for the first
+match, or use **Inspect node** to choose among the matches.
+
+In the sample graph, selecting **Silver Finch** reveals the alias **SF-7**.
+Your graph depends on the entities and relationships extracted from your notes.
+If a name is missing, use **Recall** to check the original text.
+
+[![Knowledge Graph with Silver Finch selected and its SF-7 alias in the node details](../assets/web-ui/graph.png)](../assets/web-ui/graph.png)
+
+## Check activity and settings
+
+**Refresh dashboard** updates memory counts, entity types, daily activity
+and system information. Missing data appears as a dash or an error. Intent
+breakdowns appear when the telemetry records include intent labels.
+
+**Logs & Telemetry** shows up to 200 recent log lines. Filter by level,
+message or logger. Auto-refresh polls every three seconds and pauses when
+you inspect a row.
+
+In **Configuration**, use **Find a setting** to filter by name or description.
+Review the pending count before selecting **Apply changes**. **Revert** restores
+the last loaded values. The **YAML Editor** provides a second way to edit the
+running configuration. Applying changes updates server memory. To keep changes
+across restarts, update your [configuration file or environment](../reference/configuration.md).

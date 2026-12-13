@@ -4,7 +4,7 @@ description: "Complete inventory of all ZettelForge modules with purpose, key fu
 diataxis_type: "reference"
 audience: "Senior CTI Practitioner"
 tags: [reference, modules, inventory]
-last_updated: "2026-12-02"
+last_updated: "2026-12-12"
 version: "2.9.0"
 ---
 
@@ -414,27 +414,32 @@ final    = combined * (1.0 + (salience - 0.5) * salience_weight) * tier_multipli
 
 ### `web/ui/`
 
-**Purpose:** Vanilla JS single-page application (no React, no npm, no build step).
+The [web interface](../how-to/use-web-interface.md) runs directly from the source checkout. FastAPI serves its HTML, JavaScript and CSS without a build step.
 
-**Library layer:**
+**Library layer**
+
 - `js/lib/state.js` — Reactive pub/sub state store
-- `js/lib/api.js` — Fetch wrapper with auth headers
+- `js/lib/api.js` — API requests, shared key prompt and error handling
+- `js/lib/ui.js` — Local icons and branding
 
-**Components (6):**
-- `header.js` — Top bar with shield-neuron SVG mark, Neuropol wordmark, stats
-- `sidebar.js` — 220px nav with Lucide icons, active accent
-- `result-card.js` — Memory note row styled per design system
+**Components (7)**
+
+- `header.js` — Mobile menu and keyboard controls
+- `sidebar.js` — Navigation, active view and connection status
+- `result-card.js` — Note text, provenance and revision status
+- `record-table.js` — Expandable rows shared by History, Entities and Logs
 - `tabs.js`, `toast.js`, `spinner.js` — Reusable UI primitives
 
-**Views (8):**
-- `dashboard.js` — System health tiles, telemetry stats, intent bar chart
-- `search.js` — Recall/synthesize/remember with format selector
-- `knowledge-graph.js` — 2D SVG force-directed graph, color-coded by type
+**Views (8)**
+
+- `dashboard.js` — Search, note entry, memory counts, entity types and activity
+- `search.js` — Recall, Synthesize and Remember with source review
+- `knowledge-graph.js` — Interactive 3D graph with keyboard node inspection
 - `logs.js` — Filterable log table with auto-refresh and expandable detail
-- `ingest.js` — Manual/bulk ingestion with file upload
+- `ingest.js` — Single and bulk entry, local file previews and failed-line retries
 - `entities.js` — Paginated entity browser with filters and sort
-- `history.js` — Session activity timeline with re-run and export
-- `configuration.js` — Grouped settings form with enum dropdowns + YAML editor
+- `history.js` — Searchable query history with Recall and JSON export
+- `configuration.js` — Filterable settings, pending changes and YAML editor
 
 ## Memory Lifecycle, Defenses, Graph Seam & OSINT (v2.5 – v2.9)
 
@@ -533,4 +538,4 @@ memory_manager
 | Subpackages | 8 (`detection`, `integrations`, `llm_providers`, `mcp`, `osint`, `scripts`, `sigma`, `yara`) |
 | LLM provider modules | 6 (`base`, `local`, `ollama`, `litellm`, `mock`, `registry`) |
 | Web UI views | 8 |
-| Web UI components | 6 |
+| Web UI components | 7 |

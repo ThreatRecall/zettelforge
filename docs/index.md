@@ -4,7 +4,7 @@ description: ZettelForge documentation — tutorials, API reference, and archite
 diataxis_type: "navigation"
 audience: "all"
 tags: [overview, navigation]
-last_updated: "2026-12-11"
+last_updated: "2026-12-12"
 version: "2.10.0"
 ---
 
@@ -23,7 +23,10 @@ The Community backend uses SQLite, FTS5 and LanceDB. You can search locally afte
 
 **Upgrading to v2.10.0?** Python **3.11+** is required. See [Security Update 2.9.0](security-update-2.9.0.md) and the [Upgrade Guide](how-to/upgrade.md).
 
-**Prefer a GUI?** The [Web Management Interface](how-to/use-web-interface.md) provides a full browser-based dashboard with search, knowledge graph exploration, live logs and telemetry, bulk ingestion, and live configuration editing. Start it with `python web/app.py` (requires `pip install zettelforge[web]`).
+**Prefer a browser?** Follow the [illustrated web walkthrough](how-to/use-web-interface.md)
+to start the local dashboard, save a report, check its source and explore its
+connections. The web app runs from a source checkout. Install the dependencies
+with `python -m pip install -e ".[web]"` and start it with `python web/app.py`.
 
 ## Architecture Overview
 
@@ -113,7 +116,7 @@ Practical recipes for specific tasks you need to accomplish.
 | [Passive OSINT Enrichment](how-to/passive-osint-enrichment.md) | Run RFC-016 OSINT collectors into the knowledge graph (`zettelforge[osint]`). |
 | [Configure Sigma Ingestion](how-to/configure-sigma-ingestion.md) & [YARA Ingestion](how-to/configure-yara-ingestion.md) | Ingest and validate Sigma and CCCS YARA detection rules as memory notes. |
 | [Use Detection Rules](how-to/use-detection-rules.md) | Query and explain ingested Sigma/YARA rules. |
-| [Use Web Interface](how-to/use-web-interface.md) | Run and navigate the FastAPI + vanilla JS Web Management Interface (`zettelforge[web]`). |
+| [Use Web Interface](how-to/use-web-interface.md) | Follow a sample report from entry to source review and graph inspection, with desktop and mobile screenshots. |
 | [Configure PII Detection](how-to/configure-pii.md) | Enable Microsoft Presidio PII logging, redaction, or blocking (`zettelforge[pii]`). |
 | [Configure LanceDB](how-to/configure-lancedb.md) & [Maintain LanceDB](how-to/maintain-lancedb.md) | Recover vectors, evaluate optional IVF_FLAT, and compact versions. |
 | [Integrate with Your LLM Agent](how-to/integrate-llm-agent.md), [LangChain](how-to/integrate-with-langchain.md), & [CrewAI](how-to/integrate-with-crewai.md) | Wire ZettelForge into agent loops, LangChain retrievers, and CrewAI tools. |
@@ -166,7 +169,7 @@ Background context and design rationale for the system's architecture.
 - **Security, governance & citation defenses** -- GOV-003/007/011/012 enforcement, OCSF audit logs, CTI-calibrated AGE-127 prompt-injection guardrails, SEC-011/MemSAD write-time anomaly defense (`audit`/`block`/`quarantine`), optional Presidio PII detection, and opt-in synthesis citation grounding (`validate_synthesis()` / `SynthesisValidator.verify_citations()`).
 - **OSINT enrichment layer (RFC-016)** -- Passive and live opt-in collectors (`zettelforge[osint]`) persisting canonicalized nodes and edges into the knowledge graph.
 - **MCP server (Python + npm)** -- Launch via `npx --yes zettelforge` or `python -m zettelforge.mcp` for Claude Code, Claude Desktop, Cline, and OpenClaw.
-- **Multi-backend LLM & agent integrations** -- Four LLM providers (`ollama`, `local` GGUF/ONNX, `litellm`, `mock`), LangChain retriever (`zettelforge[langchain]`), CrewAI tools (`zettelforge[crewai]`), and Web Management Interface (`zettelforge[web]`).
+- **Multi-backend LLM & agent integrations** -- Four LLM providers (`ollama`, `local` GGUF/ONNX, `litellm`, `mock`), LangChain retriever (`zettelforge[langchain]`), CrewAI tools (`zettelforge[crewai]`), and the [web interface](how-to/use-web-interface.md) in the source repository.
 
 ## LLM Quick Reference
 
