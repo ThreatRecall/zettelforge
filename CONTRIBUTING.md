@@ -28,6 +28,9 @@ and Snyk SCA/SAST. The full active rule set is `{E, F, I, W, N, T20,
 B, UP, SIM, RUF, S}` per GOV-003 §"Tooling and Automation"; only ANN
 remains and is being ratcheted per-module.
 
+Maintainers can follow [Publish to PyPI and npm](docs/how-to/publish-packages.md)
+to verify a release, rotate credentials or recover a partial publication.
+
 ## Where to contribute
 
 All of `src/zettelforge/` is MIT-licensed and open to contributions.

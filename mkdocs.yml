@@ -67,6 +67,7 @@ nav:
     - Maintain LanceDB: how-to/maintain-lancedb.md
     - Migrate JSONL to SQLite: how-to/migrate-jsonl-to-sqlite.md
     - Passive OSINT Enrichment: how-to/passive-osint-enrichment.md
+    - Publish to PyPI and npm: how-to/publish-packages.md
     - Query APT Tools: how-to/query-apt-tools.md
     - Reproduce Benchmarks: how-to/reproduce-benchmarks.md
     - Resolve Aliases: how-to/resolve-aliases.md

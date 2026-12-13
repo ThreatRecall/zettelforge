@@ -6,44 +6,74 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing git tag to publish (e.g. v2.9.0)'
+        description: 'Published release tag to verify or recover (e.g. v2.13.0)'
         required: true
         type: string
+      publish:
+        description: 'Publish only if the npm version is missing'
+        type: boolean
+        default: false
 
-defaults:
-  run:
-    working-directory: packages/npm
+permissions:
+  contents: read
+  id-token: write  # npm provenance
+
+concurrency: npm-${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
   publish:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease)
     runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: read
-
+    timeout-minutes: 25
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        ref: ${{ github.event.release.tag_name || inputs.tag }}
-
-    - name: Set up Node.js
-      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-      with:
-        node-version: '22'
-        registry-url: 'https://registry.npmjs.org'
-
-    - name: Publish to npm
-      env:
-        NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        EVENT_NAME: ${{ github.event_name }}
-      run: |
-        if [ -z "${NODE_AUTH_TOKEN}" ]; then
-          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
-            echo "::error::NPM_TOKEN secret is required for manual npm publish."
+      # On manual recovery use today's checks, even for an older package tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'release' && github.sha || format('refs/tags/{0}', inputs.tag) }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Check release identity
+        run: python scripts/check_release.py identity "$TAG"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Pack the tagged launcher
+        working-directory: source/packages/npm
+        run: npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+      - name: Verify registry credentials
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_ACCESS_TOKEN }}
+        run: |
+          if [[ -z "$NODE_AUTH_TOKEN" ]]; then
+            echo "::error::Set the NPM_ACCESS_TOKEN repository secret before publishing."
             exit 1
           fi
-          echo "::warning::NPM_TOKEN secret is not configured; skipping npm publish."
-          exit 0
-        fi
-        npm publish --provenance --access public
+          npm whoami --registry=https://registry.npmjs.org/ > /dev/null
+      - name: Wait for PyPI and check the existing npm version
+        id: registry
+        run: python scripts/check_release.py ready "$TAG"
+      - name: Publish the packed launcher
+        if: >-
+          steps.registry.outputs.exists == 'false' &&
+          (github.event_name == 'release' || inputs.publish)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_ACCESS_TOKEN }}
+        working-directory: source/packages/npm
+        run: |
+          npm publish "$RUNNER_TEMP/zettelforge-${TAG#v}.tgz" \
+            --registry=https://registry.npmjs.org/ --provenance --access public --ignore-scripts
+      - name: Verify public npm metadata, integrity and launcher contents
+        run: python scripts/check_release.py verify "$TAG"
