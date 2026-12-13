@@ -5,7 +5,7 @@ diataxis_type: "how-to"
 audience: "Operator / Maintainer"
 tags: [upgrade, migration, release, breaking-changes]
 last_updated: "2026-12-12"
-version: "2.10.0"
+version: "2.13.0"
 ---
 
 # Upgrade ZettelForge
@@ -18,7 +18,8 @@ the full list of changes per release see
 
 | From -> To | Required action | Data migration? |
 |-----------|-----------------|-----------------|
-| 2.12.0 source -> 2.13.0 source | Pin the reader version and verify the visible tool list | SQLite adds a candidate index and an invalidation trigger. No journal migration. |
+| 2.10.0 -> 2.13.0 | [Upgrade directly on a copy](#evaluate-v2130-on-a-copy). Check historical evidence, access and citation clients. | SQLite adds a candidate index and an invalidation trigger on open. The decision journal is optional. |
+| 2.11.0 or 2.12.0 source -> 2.13.0 | Pin the reader version and verify the visible tool list | Same SQLite update. No migration of an existing 2.12.0 journal. |
 | 2.11.0 source -> 2.12.0 source | Choose a private directory and tenant ID for decision memory | Optional new journal on first use |
 | 2.10.0 -> 2.11.0 source | Evaluate on a copy and revisit citation clients | No automatic historical repair |
 | 2.9.x -> 2.10.0 | Upgrade and review the historical evidence below | SQLite adds an index on open |
@@ -34,25 +35,39 @@ the full list of changes per release see
 
 ## Evaluate v2.13.0 on a copy
 
-1. Back up the tenant's complete store with writers stopped. Install the
-   source checkout in a separate environment. The published v2.10.0 packages
-   predate both the journal and its reader.
-2. Start a separate [read-only MCP process](review-decisions-over-mcp.md).
-   Verify the exact four tools, an allowed case and a denied case. Earlier
-   servers ignore the decision settings and may expose ordinary tools.
-   An invalid restricted configuration on v2.13.0 exposes no tools.
-3. Ingest a new CTI report. [Check candidate edges](review-relationships.md)
+You can upgrade directly from v2.10.0 to v2.13.0. The package includes
+the evidence and retrieval changes from v2.11.0 and the optional decision
+journal from v2.12.0. Neither intermediate source version is required.
+
+1. Stop writers and back up the tenant's complete data directory, including
+   SQLite sidecars, LanceDB, configuration, indexes and any journal. Keep
+   the original environment. Point `AMEM_DATA_DIR` at a disposable copy
+   before opening a store with the new version.
+2. In a separate Python 3.11+ environment, run
+   `python -m pip install zettelforge==2.13.0`. Check the interpreter with
+   `python -c "import sys, zettelforge; print(sys.executable, zettelforge.__version__)"`.
+   For ordinary MCP clients using npm, pin `npx --yes zettelforge@2.13.0`
+   and [verify the running server](set-up-mcp-server.md#2-verify-discovery).
+3. Complete the [evidence checks](#evaluate-the-2110-evidence-and-retrieval-changes).
+   Ingest a new CTI report. [Check candidate edges](review-relationships.md)
    and their spans. Existing notes remain unchanged. Review clients must
    handle `edge_type="candidate"` separately from explicit assertions.
-4. Before rolling back, disconnect review clients, stop writers and restore
+4. If using decision memory, [prepare the journal](#evaluate-v2120-decision-memory)
+   before starting a separate [read-only MCP process](review-decisions-over-mcp.md).
+   Verify v2.13.0, the exact four tools, an allowed case and a denied case.
+   Earlier servers ignore the decision settings and may expose ordinary tools.
+   An invalid restricted configuration on v2.13.0 exposes no tools.
+5. After verification, stop writers again, preserve any intervening
+   changes and switch the approved environment to the intended store.
+   Repeat the count and access checks before reconnecting clients.
+6. For rollback, disconnect review clients, stop writers and restore
    the matching environment and backup. Keep subsequent evidence securely
    for reconciliation. Older clients may interpret candidate edges incorrectly.
 
 ## Evaluate v2.12.0 decision memory
 
-Use a fresh environment and a disposable copy of each tenant's data. Install
-the reviewed source checkout with `python -m pip install -e .`. If coming from
-v2.10.0, follow the evidence checks below as well.
+These checks apply to the journal introduced in v2.12.0 and included in
+v2.13.0. Use the separate environment and disposable store prepared above.
 
 1. Choose a stable tenant ID and a private directory. Keep all notes, vector
    indexes, configuration, clock, logs and backups separate per tenant. The
@@ -61,8 +76,8 @@ v2.10.0, follow the evidence checks below as well.
    real feed. Verify both an allowed and a denied read after reopening the
    store. Existing mutable edges have no trustworthy knowledge timestamps.
    Start recording reviews now and preserve earlier source archives separately.
-3. The first call to `DecisionMemory` or `manager.decision_memory` creates
-   `decisions.sqlite3`. Stop writers before copying or restoring the whole
+3. Opening a writable journal for the first time creates `decisions.sqlite3`.
+   A read-only client requires an existing journal. Stop writers before copying or restoring the whole
    data directory. Include the journal and any SQLite companion files.
    Verify the original tenant binding and evidence access after restoration.
 4. For rollback, stop clients and restore the matching environment and data
@@ -79,9 +94,9 @@ The default skips promotion when this capability is absent.
 
 ## Evaluate the 2.11.0 evidence and retrieval changes
 
-The published package remains 2.10.0. Review the [qualification results](../reference/qualification.md) before deciding whether to switch.
+These checks cover changes introduced in v2.11.0. Review the [qualification results](../reference/qualification.md) before deciding whether to switch.
 
-1. Stop writers and back up the entire data directory. In a separate environment, install the reviewed source checkout with `python -m pip install -e .`. Point `AMEM_DATA_DIR` at a disposable copy before opening the store. On Windows, use a local NTFS volume for LanceDB. Verify FTS5 and vector readback independently.
+1. Confirm that `AMEM_DATA_DIR` points at the disposable copy. On Windows, use a local NTFS volume for LanceDB. Verify FTS5 and vector readback independently.
 2. Treat note IDs as opaque strings. Existing short IDs remain readable. New generated IDs carry the full UUID. Supplying an existing ID explicitly still updates its row. Compare counts, original source references, handling labels and relationships against the source archive.
 3. Review past collisions, missing relationships and prior deletions manually. An earlier overwrite may require recovery from the original sources. An edge without a local note can refer to external evidence. Deletion cleanup applies to new operations. Do not purge all such edges.
 4. For new aliases, dates, spans and explicit relationships, reprocess original documents into an empty evaluation store. A [vector rebuild](maintain-lancedb.md) only restores the derived vector index. It cannot recover missing text or generate new entity mappings.

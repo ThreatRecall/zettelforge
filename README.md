@@ -4,7 +4,7 @@
 
 **Local, source-linked memory for cyber threat intelligence.**
 
-Store analyst notes and reports, look up an actor by alias, and trace an answer back to the evidence behind it. Python applications and MCP clients can share a local note store. With the v2.13.0 source, a Python application records reviewed decisions and a restricted MCP client can replay their evidence.
+Store analyst notes and reports, look up an actor by alias, and trace an answer back to the evidence behind it. Python applications and MCP clients can share a local note store. Record reviewed decisions in Python and replay their evidence through a restricted MCP client.
 
 ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes text and embeddings, and keeps a graph of observations and relationships. Local retrieval requires no API key. Preload models for offline use and review provider settings before handling marked content.
 
@@ -17,9 +17,9 @@ ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes tex
 [![Open Issues](https://img.shields.io/github/issues/ThreatRecall/zettelforge?color=blue)](https://github.com/ThreatRecall/zettelforge/issues)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/ThreatRecall/zettelforge)
 
-**[Star](https://github.com/ThreatRecall/zettelforge) · [`pip install zettelforge`](https://pypi.org/project/zettelforge/) · [Docs](https://docs.threatrecall.ai/) · [ThreatRecall (hosted)](https://threatrecall.ai) · [Changelog](CHANGELOG.md)**
+**[Star](https://github.com/ThreatRecall/zettelforge) · [`pip install zettelforge`](https://pypi.org/project/zettelforge/) · [Docs](https://docs.threatrecall.ai/) · [ThreatRecall (hosted)](https://threatrecall.ai) · [Changelog](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/CHANGELOG.md)**
 
-> **Release status**  Package installs use [v2.10.0](https://github.com/ThreatRecall/zettelforge/releases/tag/v2.10.0). The **v2.13.0 source candidate** adds [read-only decision review over MCP](docs/how-to/review-decisions-over-mcp.md) and [directed relationship suggestions](docs/how-to/review-relationships.md). See the [benchmark comparison and qualification limits](docs/reference/qualification.md).
+> **[ZettelForge v2.13.0](https://github.com/ThreatRecall/zettelforge/releases/tag/v2.13.0)** adds [read-only decision review over MCP](https://docs.threatrecall.ai/how-to/review-decisions-over-mcp/) and [directed relationship suggestions](https://docs.threatrecall.ai/how-to/review-relationships/). Review the [benchmark results and limitations](https://docs.threatrecall.ai/reference/qualification/) before relying on automated suggestions.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ThreatRecall/zettelforge/master/docs/assets/demo.gif" width="720" alt="ZettelForge demo -- CTI agentic memory in action">
@@ -29,14 +29,19 @@ ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes tex
 
 ## Install and upgrade
 
-Use Python 3.11+ and run `python -m pip install -U zettelforge`. SQLite adds
-the recent-note index on open. Review historical supersession and graph
-links before relying on them. See the [upgrade guide](docs/how-to/upgrade.md)
-for TLP review and offline vector recovery.
+| What you need | How to start |
+|---|---|
+| [Python library and MCP server](https://pypi.org/project/zettelforge/2.13.0/) | Use Python 3.11+ and run `python -m pip install zettelforge==2.13.0`. |
+| [npm launcher for ordinary MCP tools](https://www.npmjs.com/package/zettelforge/v/2.13.0) | With Node.js 18+ and [uv](https://docs.astral.sh/uv/), run `npx --yes zettelforge@2.13.0`. |
+| Web dashboard | Follow the [source installation](https://docs.threatrecall.ai/how-to/use-web-interface/) below. |
+
+Upgrading from 2.10.0? Stop writers and back up the complete store first.
+Follow the [upgrade guide](https://docs.threatrecall.ai/how-to/upgrade/) to check evidence, source
+restrictions and retrieval on a disposable copy.
 
 ### Open the web dashboard
 
-From the root of a current source checkout, install the web dependencies
+From the root of the [v2.13.0 source](https://github.com/ThreatRecall/zettelforge/tree/v2.13.0), install the web dependencies
 and start the local server with Python 3.11 or later.
 
 ```bash
@@ -45,11 +50,11 @@ python web/app.py
 ```
 
 Open [ZettelForge on port 8088](http://127.0.0.1:8088/). Follow the
-[illustrated walkthrough](docs/how-to/use-web-interface.md) to save a report,
+[illustrated walkthrough](https://docs.threatrecall.ai/how-to/use-web-interface/) to save a report,
 check its source in Recall and explore the knowledge graph. The screenshot
 uses fictional exercise data.
 
-[![ZettelForge dashboard with search, note entry, entity counts and recent activity](docs/assets/web-ui/dashboard.png)](docs/how-to/use-web-interface.md)
+[![ZettelForge dashboard with search, note entry, entity counts and recent activity](https://raw.githubusercontent.com/ThreatRecall/zettelforge/v2.13.0/docs/assets/web-ui/dashboard.png)](https://docs.threatrecall.ai/how-to/use-web-interface/)
 
 ## Replay an analyst decision
 
@@ -62,10 +67,10 @@ version and exact evidence revisions. Compare the facts known at each review
 time, follow typed relationships and find precedents that are still eligible
 under the same policy. A prior verdict never authorizes a new exception.
 
-Install the source checkout with `python -m pip install -e .` and
-[run the example](docs/how-to/replay-a-decision.md). The journal is local to a
-tenant's directory. A trusted writer uses the [Python API](docs/reference/decision-memory.md).
-A [dedicated MCP reader](docs/how-to/review-decisions-over-mcp.md) can replay a case,
+With the Python package installed, [run the example](https://docs.threatrecall.ai/how-to/replay-a-decision/).
+The journal is local to a
+tenant's directory. A trusted writer uses the [Python API](https://docs.threatrecall.ai/reference/decision-memory/).
+A [dedicated MCP reader](https://docs.threatrecall.ai/how-to/review-decisions-over-mcp/) can replay a case,
 read revision history, follow evidence links and look up precedents under a
 specific policy. Its launcher fixes the tenant, domain, clearance and optional
 source list. Verify the server version and four decision tools before sending
@@ -86,7 +91,7 @@ print(text[edge.start:edge.end])
 ```
 
 New `cti` and `threat_intel` notes can carry these suggestions in the
-ordinary graph. [Inspect the evidence](docs/how-to/review-relationships.md)
+ordinary graph. [Inspect the evidence](https://docs.threatrecall.ai/how-to/review-relationships/)
 before using it. Candidates stay out of ranked graph recall and never enter
 the decision journal automatically.
 
@@ -98,12 +103,12 @@ decide whether a previous exception still applies.
 
 | Analyst question | Where to start |
 |---|---|
-| Which reports mention an actor under another name? | [Resolve aliases](docs/how-to/resolve-aliases.md) |
-| How are exact technique IDs and passages ranked? | [Retrieval policies](docs/reference/retrieval-policies.md) |
-| Which source supports a generated answer? | [Inspect citations and excerpts](docs/reference/memory-manager-api.md) |
-| What could the original reviewer see? | [Replay a decision](docs/how-to/replay-a-decision.md) |
-| What works through MCP? | [Tools and handling filters](docs/reference/mcp-protocol.md) |
-| How well does it work on public reports? | [Paired results and limits](benchmarks/qualification/results-2.13/README.md) |
+| Which reports mention an actor under another name? | [Resolve aliases](https://docs.threatrecall.ai/how-to/resolve-aliases/) |
+| How are exact technique IDs and passages ranked? | [Retrieval policies](https://docs.threatrecall.ai/reference/retrieval-policies/) |
+| Which source supports a generated answer? | [Inspect citations and excerpts](https://docs.threatrecall.ai/reference/memory-manager-api/) |
+| What could the original reviewer see? | [Replay a decision](https://docs.threatrecall.ai/how-to/replay-a-decision/) |
+| What works through MCP? | [Tools and handling filters](https://docs.threatrecall.ai/reference/mcp-protocol/) |
+| How well does it work on public reports? | [Paired results and limits](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/benchmarks/qualification/results-2.13/README.md) |
 
 ## Data Pipeline
 <p align="center">
@@ -123,7 +128,7 @@ decide whether a previous exception still applies.
 
 **Knowledge Graph, Temporal Validity & Opt-in Neo4j Path-Finding** -- Entities become nodes, co-occurrence becomes edges, and non-routable IP/CIDR ranges (RFC 1918, loopback, link-local, documentation) are suppressed so internal addresses never become cross-incident hubs. Edges carry TLP provenance and enforce temporal validity (`valid_from`, `valid_until`, `revoked`) across standard and causal traversals. SQLite is the zero-config system of record; optionally enable Neo4j (`pip install zettelforge[neo4j]`, `ZETTELFORGE_NEO4J_PATHFINDING=true`) with the standalone sync job (`python -m zettelforge.scripts.neo4j_sync`) for ~20x faster undirected shortest-path queries.
 
-**Offline CTI vocabulary.** Existing aliases and local overrides take precedence. The source candidate adds a pinned Enterprise ATT&CK name index and recognizes calendar mentions. It records a directional relation only for a narrow set of explicit statements. Co-mentions remain discovery links. See [vocabulary provenance and limitations](docs/how-to/resolve-aliases.md).
+**Offline CTI vocabulary.** Existing aliases and local overrides take precedence. The package includes a pinned Enterprise ATT&CK name index and recognizes calendar mentions. It records a directional relation only for a narrow set of explicit statements. Co-mentions remain discovery links. See [vocabulary provenance and limitations](https://docs.threatrecall.ai/how-to/resolve-aliases/).
 
 **3-Way Hybrid Retrieval + Salience, Spacing & Tiered Decay (RFC-008)** -- Fuses three retrieval channels weighted by 5-type intent classification (factual, temporal, relational, causal, exploratory): 768-dim fastembed vector similarity (ONNX), BFS knowledge-graph traversal, and a synchronized CTI-friendly SQLite FTS5 BM25 index (`unicode61 tokenchars '._-:/\'` preserving Windows registry paths, mutexes, CLI flags, filenames, and hashes, with automatic local FTS5 fallback when vector retrieval stalls or errors). Results are ranked with Von Restorff salience scoring, spacing-effect reinforcement (`reinforce_note()`), HOT/WARM/COLD/FROZEN lifecycle tiers (`refresh_memory_tiers()`), and cross-encoder reranking. Authoritative/durable CTI notes (Tier A, CISA KEV, detection rules, and `knowledge` semantics) are capped at `COLD` and never auto-frozen.
 
@@ -135,7 +140,7 @@ decide whether a previous exception still applies.
 
 **Passive & Live OSINT Enrichment** -- Opt-in RFC-016 OSINT executor (`pip install zettelforge[osint]`) enriches domains, IPs, ASNs, netblocks, emails, aliases, and crypto wallets into the knowledge graph with canonical entity resolution.
 
-**Synthesis with evidence.** Request a direct answer, brief, timeline or relationship map. In v2.11.0 source, each quote includes character offsets into the stored note. A verified citation means its ID belongs to the independently retrieved source set. Claim support still needs review. See [synthesis and citation validation](docs/reference/memory-manager-api.md).
+**Synthesis with evidence.** Community returns direct answers. Briefs, timelines and relationship maps require the enterprise extension. Each quote includes character offsets into the stored note. A verified citation means its ID belongs to the independently retrieved source set. Claim support still needs review. See [synthesis and citation validation](https://docs.threatrecall.ai/reference/memory-manager-api/).
 
 **In-process by architecture** -- fastembed (ONNX) for embeddings, llama-cpp-python or onnxruntime-genai for optional local LLM inference, SQLite (WAL + FTS5) + LanceDB for storage, and Ollama on localhost by default (or 100+ providers via `pip install zettelforge[litellm]`). No external API keys are required. Outbound network access may occur on first run when embedding/LLM models are downloaded; after models are preloaded, it can run fully offline (including on air-gapped hosts).
 
@@ -173,7 +178,7 @@ for note in mm.recall(r"Global\CobaltMutex_9f2", k=3):
     print(note.content.raw)
 ```
 
-That works on a fresh `pip install` with no external services. Embeddings run in-process via fastembed (~80MB ONNX model downloaded on first call). `MemoryManager()` writes to `~/.amem/` by default; override with `AMEM_DATA_DIR` or via config. A runnable copy lives at [`examples/quickstart.py`](examples/quickstart.py).
+That works on a fresh `pip install` with no external services. Embeddings run in-process via fastembed (~80MB ONNX model downloaded on first call). `MemoryManager()` writes to `~/.amem/` by default; override with `AMEM_DATA_DIR` or via config. A runnable copy lives at [`examples/quickstart.py`](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/examples/quickstart.py).
 
 ### Add an LLM for synthesis and richer extraction
 
@@ -222,27 +227,31 @@ Every `recall()` call blends three retrieval channels:
 5. **Salience, Spacing & Tiered Decay (RFC-008)** -- post-fusion salience boost, spacing-effect memory strength, and HOT/WARM/COLD/FROZEN tier multipliers (frozen notes excluded; durable CTI notes capped at COLD)
 6. **Cross-encoder reranking & governance filtering** -- ms-marco-MiniLM reorders top candidates, with superseded-note exclusion (`exclude_superseded=True`) and TLP 2.0 ceiling enforcement (`max_tlp`)
 
-## Use ZettelForge in Claude Desktop / Claude Code in 60 seconds
+## Connect an MCP client
 
-### Option A: Zero-config via npm (`npx`)
+### Option A · npm launcher
 
-Requires [uv](https://docs.astral.sh/uv/) (recommended) or Python 3.11+ with `zettelforge` installed. Add to your MCP client configuration (`.claude.json`, `~/.claude/.claude.json`, or Claude Desktop config):
+Use Node.js 18+ with [uv](https://docs.astral.sh/uv/). If the launcher cannot
+start `uvx`, it tries an installed Python server whose version may differ.
+Check the running server version before using the ordinary profile. For
+[restricted review](https://docs.threatrecall.ai/how-to/review-decisions-over-mcp/), configure
+an absolute path to a verified Python interpreter in a dedicated environment.
 
 ```json
 {
   "mcpServers": {
     "zettelforge": {
       "command": "npx",
-      "args": ["--yes", "zettelforge"]
+      "args": ["--yes", "zettelforge@2.13.0"]
     }
   }
 }
 ```
 
-### Option B: Direct Python entrypoint (`pip install zettelforge`)
+### Option B · Python entrypoint
 
 ```bash
-pip install zettelforge
+python -m pip install zettelforge==2.13.0
 ```
 
 Create or edit `.claude.json` in your project root (or `~/.claude/.claude.json` for global access):
@@ -278,12 +287,13 @@ claude
 # Inside the session, ask: "What tools do you have available from zettelforge?"
 ```
 
-The default profile exposes seven tools. These are `zettelforge_remember`, `zettelforge_recall` (excludes superseded notes by default and returns full provenance metadata), `zettelforge_synthesize` (returns source references, citation ID checks and high-water-mark `tlp`), `zettelforge_entity` (21 entity types with alias-aware actor routing), `zettelforge_graph`, `zettelforge_stats`, and `zettelforge_sync` (requires enterprise package). All read and graph tools (`zettelforge_recall`, `zettelforge_entity`, `zettelforge_synthesize`, `zettelforge_graph`) accept an optional `max_tlp` ceiling. See the [MCP protocol reference](docs/reference/mcp-protocol.md) for full schemas, JSON-RPC request/response examples, error codes, and the lazy-singleton lifecycle. For troubleshooting, virtualenv paths, and manual tool testing, see [set-up-mcp-server](docs/how-to/set-up-mcp-server.md).
+The default profile exposes seven tools. These are `zettelforge_remember`, `zettelforge_recall` (excludes superseded notes by default and returns full provenance metadata), `zettelforge_synthesize` (returns source references, citation ID checks and high-water-mark `tlp`), `zettelforge_entity` (21 entity types with alias-aware actor routing), `zettelforge_graph`, `zettelforge_stats`, and `zettelforge_sync` (requires enterprise package). All read and graph tools (`zettelforge_recall`, `zettelforge_entity`, `zettelforge_synthesize`, `zettelforge_graph`) accept an optional `max_tlp` ceiling. See the [MCP protocol reference](https://docs.threatrecall.ai/reference/mcp-protocol/) for full schemas, JSON-RPC request/response examples, error codes, and the lazy-singleton lifecycle. For troubleshooting, virtualenv paths, and manual tool testing, see [set-up-mcp-server](https://docs.threatrecall.ai/how-to/set-up-mcp-server/).
 
 ## Benchmarks
 
-[Spec 007](specs/007-decision-mcp-relations/spec.md) compares
-[v2.13.0 with v2.12.0](benchmarks/qualification/results-2.13/README.md).
+[Spec 007](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/specs/007-decision-mcp-relations/spec.md) compares
+[v2.13.0 with v2.12.0](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/benchmarks/qualification/results-2.13/README.md)
+on source snapshots taken before the web and telemetry fixes.
 The restricted MCP reader passed **19 of 19** controlled checks. On 158
 ATT&CK descriptions with published group-to-software links, matching rose
 from **2 to 84**. The product shares ATT&CK vocabulary. This positive-only
@@ -298,17 +308,17 @@ The 14 common workloads showed no change in retrieval quality. Both versions
 passed the 32 controls and 100 access decisions. CTI-Rationale and blinded
 analyst judgments remain unverified.
 
-[Spec 008](specs/008-entity-resolution-precision/spec.md) proposes the next
+[Spec 008](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/specs/008-entity-resolution-precision/spec.md) proposes the next
 three priorities. First, recognize each named entity in the source. Then
 resolve both endpoints to the right identities and types. Finally, measure
 how often independent reviewers agree that the passage supports the
 complete relationship. Only **4 of 243** AZERG triples had both names in
-the v2.13.0 mention index. The [review guide and worksheet](docs/how-to/judge-relationship-precision.md)
+the v2.13.0 mention index. The [review guide and worksheet](https://docs.threatrecall.ai/how-to/judge-relationship-precision/)
 explain how to measure precision and missed claims. The study is pending.
 
-[Spec 006](specs/006-decision-memory/spec.md) tests late corrections, competing
+[Spec 006](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/specs/006-decision-memory/spec.md) tests late corrections, competing
 writers, stale feeds, restricted evidence and policy-scoped precedent search.
-The [v2.12.0 comparison](benchmarks/qualification/results-2.12/README.md)
+The [v2.12.0 comparison](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/benchmarks/qualification/results-2.12/README.md)
 found all 49 time pairs exact and all 20 replay checks passing. The 14
 shared tracks matched across 263 non-timing values, including full-report
 technique ID Recall@10 of 18.87% and chunked Recall@10 of 20.80%. A separate
@@ -317,9 +327,9 @@ edits and deletions that occur during background consolidation.
 
 In the earlier comparison of **v2.10.0 and v2.11.0**, across 306 technique-ID queries on 182 CyberThreat-Eval reports, reranked Recall@10 rose from **5.49% to 18.87%**. The corresponding first-run p95 went from **127 to 160 ms**. Known labels are a search proxy. That comparison recovered **0 of 243** mapped AZERG triples.
 
-The [Spec 004 baseline](benchmarks/qualification/README.md) found three controlled failures on v2.10.0. The [Spec 005 candidate](specs/005-evidence-integrity/spec.md) passed all 32 controlled checks and the 100 allowed or denied source decisions. **Production qualification remains open.** Blinded analyst judgments, independently reviewed claim support, a later confirmation set and target-host budgets are still missing. See the [results](benchmarks/qualification/results-2.11/README.md) and [reproduction protocol](benchmarks/qualification/PROTOCOL.md).
+The [Spec 004 baseline](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/benchmarks/qualification/README.md) found three controlled failures on v2.10.0. The [Spec 005 candidate](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/specs/005-evidence-integrity/spec.md) passed all 32 controlled checks and the 100 allowed or denied source decisions. **Production qualification remains open.** Blinded analyst judgments, independently reviewed claim support, a later confirmation set and target-host budgets are still missing. See the [results](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/benchmarks/qualification/results-2.11/README.md) and [reproduction protocol](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/benchmarks/qualification/PROTOCOL.md).
 
-In the [v2.10.0 source retrieval comparison](benchmarks/cti-2.10.md), the expected report ranked first on 20 of 20 fixture questions, up from 17. Median latency increased from 6.88 ms to 7.56 ms. The fixture covers eight reports and measures source retrieval only.
+In the [v2.10.0 source retrieval comparison](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/benchmarks/cti-2.10.md), the expected report ranked first on 20 of 20 fixture questions, up from 17. Median latency increased from 6.88 ms to 7.56 ms. The fixture covers eight reports and measures source retrieval only.
 
 The following historical results use different metrics and configurations.
 
@@ -329,7 +339,7 @@ The following historical results use different metrics and configurations.
 | **RAGAS** | Retrieval quality (keyword presence) | **78.1%** |
 | **LOCOMO** (ACL 2024) | Conversational memory recall | **22.0%** |
 
-The **Score** column reports ZettelForge measurements run with Ollama-hosted models, with one exception: the LOCOMO row was re-measured at v2.1.1 using an Ollama cloud judge for evaluation grading (not local generation). See the [full benchmark report](benchmarks/BENCHMARK_REPORT.md) for benchmark-specific methodology, version history, and per-suite judge configuration.
+The **Score** column reports ZettelForge measurements run with Ollama-hosted models, with one exception: the LOCOMO row was re-measured at v2.1.1 using an Ollama cloud judge for evaluation grading (not local generation). See the [full benchmark report](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/benchmarks/BENCHMARK_REPORT.md) for benchmark-specific methodology, version history, and per-suite judge configuration.
 
 ## Detection Rules as Memory (Sigma + YARA)
 
@@ -372,7 +382,7 @@ python examples/athf_bridge.py /path/to/hunts/
 # Ingested 12/12 hunts into ZettelForge
 ```
 
-See [examples/athf_bridge.py](examples/athf_bridge.py).
+See [examples/athf_bridge.py](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/examples/athf_bridge.py).
 
 
 ## ThreatRecall (Hosted)
@@ -399,15 +409,15 @@ SaaS deploys in minutes with no infrastructure to maintain. Self-hosted ships as
 | `ZETTELFORGE_ENRICHMENT_ENABLED` | `true` | Enable/disable background enrichment worker and startup replay of orphaned ledger jobs |
 | `ZETTELFORGE_NEO4J_PATHFINDING` | `false` | Route `find_shortest_path()` to Neo4j (`pip install zettelforge[neo4j]`); storage stays SQLite |
 
-See [config.default.yaml](config.default.yaml) and the [Configuration Reference](docs/reference/configuration.md) for all options.
+See [config.default.yaml](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/config.default.yaml) and the [Configuration Reference](https://docs.threatrecall.ai/reference/configuration/) for all options.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup.
+See [CONTRIBUTING.md](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/CONTRIBUTING.md) for development setup.
 
 ## License
 
-MIT -- See [LICENSE](LICENSE).
+MIT -- See [LICENSE](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/LICENSE).
 
 Built by **Patrick Roland** -- [LinkedIn](https://www.linkedin.com/in/patrickgroland/) | Director of SOC Services, Summit 7 Systems | Navy nuclear veteran | CISSP, CCP (CMMC 2.0 Professional)
 

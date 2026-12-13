@@ -15,15 +15,13 @@ record. The exception actually ended on Tuesday.
 The reviewer needs two answers. Was the original decision supported by the
 evidence available on Wednesday? Does the corrected evidence still support it?
 
-Use the **v2.13.0 source** in a clean Python 3.11+ environment. The public
-v2.10.0 packages predate decision memory. This walkthrough records and
-reviews a case locally in Python without an embedding service. The
+Use **ZettelForge v2.13.0** in a clean Python 3.11+ environment.
+This walkthrough records and reviews a case locally in Python without an
+embedding service. The
 [MCP reader](review-decisions-over-mcp.md) can inspect the same journal.
 
 ```bash
-git clone https://github.com/ThreatRecall/zettelforge.git
-cd zettelforge
-python -m pip install -e .
+python -m pip install zettelforge==2.13.0
 python -c "import zettelforge; print(zettelforge.__version__)"
 ```
 

@@ -12,13 +12,13 @@ version: "2.13.0"
 
 This guide connects an MCP client to the **seven ordinary tools** over
 standard input and output. Use it for note storage, search, synthesis and
-graph inspection. The public **v2.10.0** packages and **v2.13.0 source**
-provide the same seven names. Check the running server's input schemas
-before relying on newer features.
+graph inspection. **v2.13.0** keeps the same seven ordinary tool names
+as v2.10.0. Check the running version and input schemas before relying
+on newer features.
 
 !!! warning "For read-only case review, use a dedicated server"
     Follow [Review decisions over MCP](review-decisions-over-mcp.md) with
-    the v2.13.0 source. Older servers ignore the decision environment
+    a pinned v2.13.0 Python environment. Older servers ignore the decision environment
     settings and can expose ordinary tools. The trusted host must control
     the launcher and verify the version and [four decision tools](../reference/mcp-protocol.md#decision-tools)
     before a reviewer connects. Do not give that client ordinary access
@@ -29,13 +29,10 @@ before relying on newer features.
 For Python 3.11 or later, install the public package into a virtual environment.
 
 ```bash
-python -m pip install zettelforge==2.10.0
+python -m pip install zettelforge==2.13.0
 ```
 
-To evaluate v2.13.0 source features such as relationship candidates,
-install from a reviewed checkout in a separate environment with
-`python -m pip install -e .`. Check which executable and version the client
-will use.
+Check which Python executable and ZettelForge version the client will use.
 
 ```bash
 python -c "import sys, zettelforge; print(sys.executable, zettelforge.__version__)"
@@ -44,13 +41,13 @@ python -c "import sys, zettelforge; print(sys.executable, zettelforge.__version_
 The public npm wrapper requires Node.js 18+ and either [uv](https://docs.astral.sh/uv/)
 or a Python environment containing ZettelForge. It tries `uvx` with a matching
 Python package version first. If it cannot launch `uvx`, it tries `python3`
-and then `python`. Check the running Python version through MCP even when
-you pin the wrapper.
+and then `python`. Those interpreters may load an older package. Check
+the server version through MCP even when you pin the wrapper.
 
 ## 2. Verify discovery
 
 Run the handshake using the same Python environment as your client.
-To use the public npm wrapper, substitute `npx --yes zettelforge@2.10.0`
+To use the public npm wrapper, substitute `npx --yes zettelforge@2.13.0`
 for `python -m zettelforge.mcp`.
 
 ```bash
@@ -61,7 +58,7 @@ python -m zettelforge.mcp <<'EOF'
 EOF
 ```
 
-Expect two response lines. The first contains `result.serverInfo.version`.
+Expect two response lines. Check that the first reports `2.13.0` in `result.serverInfo.version`.
 The second contains `result.tools`. The notification produces no response.
 Ordinary discovery opens no memory manager. The first ordinary tool call
 can take longer while the manager initializes models and storage.
@@ -102,7 +99,7 @@ directory for the first test. Escape Windows backslashes in JSON.
 ```
 
 For the public npm wrapper, use `"command": "npx"` and
-`"args": ["--yes", "zettelforge@2.10.0"]`. Community stores ordinary notes in
+`"args": ["--yes", "zettelforge@2.13.0"]`. Community stores ordinary notes in
 SQLite and uses LanceDB for vectors. `AMEM_DATA_DIR` defaults to `~/.amem`.
 Only allow authorized clients to use this profile. Caller-selected filters
 such as `max_tlp` cannot enforce a server-side access policy.

@@ -9,13 +9,13 @@ version: "2.13.0"
 # Review extracted relationships
 
 A report says that a program was used by a group. The group belongs on the
-left of `USES`, even though its name occurs last. The v2.13.0 source can
+left of `USES`, even though its name occurs last. ZettelForge v2.13.0 can
 suggest that direction and show which passage it used. A reviewer still
 needs to check the report, actor, policy and dates.
 
 ## 1. Inspect a passage without storing anything
 
-Install the source checkout with `python -m pip install -e .`. This example
+Run `python -m pip install zettelforge==2.13.0` with Python 3.11+. This example
 uses fictional names. No database or model is required.
 
 ```python

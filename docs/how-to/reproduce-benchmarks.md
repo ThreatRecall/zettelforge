@@ -33,8 +33,10 @@ pip install -e .[dev]
 
 ## Independent public benchmarks
 
-The [qualification report](../reference/qualification.md) compares the 2.13.0 source candidate
-with a fresh 2.12.0 run. The earlier 2.10.0 comparison remains available. Run from a clean checkout with Git tags, the editable
+The [qualification report](../reference/qualification.md) compares the
+[Spec 007 snapshot](https://github.com/ThreatRecall/zettelforge/commit/005c8e104ef4d8dcfd56a80ca9e85551bde6ea06)
+with a fresh 2.12.0 run. The v2.13.0 tag also contains later web and telemetry
+changes. Record the exact commit for a new comparison. Run from a clean checkout with Git tags, the editable
 package and the dependencies in the [protocol](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/PROTOCOL.md).
 Keep the input directory outside the repository. A minimal controlled run is available without research corpora.
 

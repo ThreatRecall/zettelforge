@@ -10,19 +10,20 @@ version: "2.13.0"
 
 # Troubleshoot ZettelForge
 
-Start by checking the version in the affected environment. The public
-v2.10.0 packages provide ordinary MCP tools. The separate decision reader
-and directed relationship candidates require **v2.13.0 source**.
+Start by checking the version in the affected environment. **v2.13.0**
+includes the separate decision reader and directed relationship candidates.
+Older servers can ignore the decision settings and expose ordinary tools.
+Check [discovery](set-up-mcp-server.md#2-verify-discovery) before sharing case IDs.
 
 ## Install / first run
 
 ### `ModuleNotFoundError: No module named 'zettelforge.mcp'`
 
-You installed a version older than v2.2.0. The MCP server only became
-importable as `zettelforge.mcp` starting in v2.2.0. Upgrade:
+The client may be launching the wrong Python interpreter or a package
+older than v2.2.0. Install the package in the client's Python environment.
 
 ```bash
-pip install -U 'zettelforge>=2.2.0'
+python -m pip install zettelforge==2.13.0
 python -m zettelforge.mcp   # should now start the stdio server
 ```
 
@@ -120,7 +121,7 @@ email). Conversational types (`person`, `location`, `organization`,
 
 ### A relationship candidate is missing
 
-1. Verify the source version and note domain. The v2.13.0 extractor runs
+1. Verify the installed version and note domain. The v2.13.0 extractor runs
    during ordinary `cti` and `threat_intel` ingestion. Upgrading alone
    leaves existing notes unchanged.
 2. Inspect `get_entity_relationships` on the relationship's source entity.

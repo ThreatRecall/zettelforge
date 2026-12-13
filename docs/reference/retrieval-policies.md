@@ -9,13 +9,15 @@ tags:
   - vector-search
   - graph-traversal
   - blended-retriever
-last_updated: "2026-12-11"
-version: "2.11.0"
+last_updated: "2026-12-12"
+version: "2.13.0"
 ---
 
 # Retrieval Policies Reference
 
-This page covers **v2.11.0 source**. The published **v2.10.0** release predates the technique expansion, chunk selection and passage ranking described here. For the measured effect on each workload and open limitations, see [qualification](qualification.md).
+**ZettelForge v2.13.0** includes the technique expansion, chunk selection
+and passage ranking introduced in v2.11.0. For measured effects and open
+limitations, see [qualification](qualification.md).
 
 ## Choosing a lookup
 

@@ -1,12 +1,21 @@
 # ZettelForge Roadmap
 
-Last updated: 2026-12-11
+Last updated 2026-12-12
 
 This document communicates what the maintainer is building, what is on hold, and what is out of scope. It is updated when priorities shift.
 
 ---
 
-## Current release: v2.10.0
+## Current release · v2.13.0
+
+The [upgrade from v2.10.0](docs/how-to/upgrade.md) includes evidence and
+retrieval fixes, an optional decision journal, read-only case review over
+MCP and relationship suggestions with source spans. The tagged source
+includes the [web workspace](docs/how-to/use-web-interface.md).
+See the [qualification report](docs/reference/qualification.md) for the
+remaining gaps.
+
+### Shipped in v2.10.0
 
 [Spec 003](specs/003-cti-memory-integrity/spec.md) covers evidence retention, TLP propagation, graph attribution, citation checks, provider recovery and [index benchmarks](benchmarks/cti-2.10.md).
 
@@ -26,9 +35,11 @@ See [CHANGELOG.md](CHANGELOG.md) for the complete release history.
 
 ---
 
-## Next targets (post-v2.10.0)
+## Next targets after v2.13.0
 
 ### Active priorities
+
+- [ ] **[Spec 008](specs/008-entity-resolution-precision/spec.md)** Improve entity recognition and endpoint resolution, then measure relationship precision with independent reviewers.
 
 - [ ] **RFC-008 Phase 6: Web UI salience/spacing/decay settings panel.** Expose preset controls (`Cognitive Science Purist`, `Conservative`, `Minimal`, `Off`) and HOT/WARM/COLD/FROZEN health stats in `/config`.
 - [ ] **RFC-018 Phases 1+:** Continue enrichment durability, parser safety, metadata policy, and operator health improvements building on the SQLite job ledger and startup replay.

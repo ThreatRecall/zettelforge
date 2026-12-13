@@ -7,26 +7,36 @@ ZettelForge provides agentic memory for cyber threat intelligence — STIX graph
 ## Quick Start
 
 ```bash
-npx zettelforge
+npx --yes zettelforge@2.13.0
 ```
 
 ## Requirements
 
-One of the following:
+Use Node.js 18+ and one of the following options.
 
 - **[uv](https://docs.astral.sh/uv/)** (recommended) — the wrapper invokes `uvx --from zettelforge==<version> zettelforge-mcp` automatically.
-- **Python 3.11+** with the `zettelforge` package installed (`pip install zettelforge`).
+- **Python 3.11+** with the matching package installed (`python -m pip install zettelforge==2.13.0`).
+
+If the wrapper cannot start `uvx`, it tries `python3` and then `python` on
+your path. The fallback can run a different version. Verify
+`serverInfo.version` and the [seven ordinary tools](https://docs.threatrecall.ai/how-to/set-up-mcp-server/)
+before using this connection.
+
+For [read-only decision review](https://docs.threatrecall.ai/how-to/review-decisions-over-mcp/),
+point the trusted launcher at an absolute Python path in a dedicated
+2.13.0 environment. Check that only the four decision tools appear.
+Older servers can ignore the restrictions and expose ordinary tools.
 
 ## Configuration
 
-Add to your MCP client configuration (e.g. Claude Desktop):
+Use this configuration for an ordinary MCP connection.
 
 ```json
 {
   "mcpServers": {
     "zettelforge": {
       "command": "npx",
-      "args": ["--yes", "zettelforge"]
+      "args": ["--yes", "zettelforge@2.13.0"]
     }
   }
 }
