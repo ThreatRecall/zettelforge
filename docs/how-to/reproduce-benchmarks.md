@@ -63,6 +63,14 @@ separate from the AZERG requirement.
 python -m benchmarks.qualification.attack_relations --expect-version 2.13.0 --data ../zf-attack --output ../attack-relations.json
 ```
 
+### Independent relationship judgments in Spec 008
+
+The two public probes cannot estimate precision across all displayed
+suggestions. The [manual review guide](judge-relationship-precision.md)
+describes the proposed study and includes a blank worksheet. Keep completed
+votes private. The current runner has no importer for these votes. Its
+`pilot` track measures analyst search relevance and citation support.
+
 ## Decision replay and MCP in v2.13.0 source
 
 Run the controlled scenario with synthetic evidence. It uses temporary stores,

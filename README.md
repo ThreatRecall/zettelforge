@@ -298,6 +298,14 @@ The 14 common workloads showed no change in retrieval quality. Both versions
 passed the 32 controls and 100 access decisions. CTI-Rationale and blinded
 analyst judgments remain unverified.
 
+[Spec 008](specs/008-entity-resolution-precision/spec.md) proposes the next
+three priorities. First, recognize each named entity in the source. Then
+resolve both endpoints to the right identities and types. Finally, measure
+how often independent reviewers agree that the passage supports the
+complete relationship. Only **4 of 243** AZERG triples had both names in
+the v2.13.0 mention index. The [review guide and worksheet](docs/how-to/judge-relationship-precision.md)
+explain how to measure precision and missed claims. The study is pending.
+
 [Spec 006](specs/006-decision-memory/spec.md) tests late corrections, competing
 writers, stale feeds, restricted evidence and policy-scoped precedent search.
 The [v2.12.0 comparison](benchmarks/qualification/results-2.12/README.md)

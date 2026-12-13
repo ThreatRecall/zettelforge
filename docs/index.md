@@ -28,6 +28,11 @@ to start the local dashboard, save a report, check its source and explore its
 connections. The web app runs from a source checkout. Install the dependencies
 with `python -m pip install -e ".[web]"` and start it with `python web/app.py`.
 
+**Evaluating relationship quality?** [Spec 008](https://github.com/ThreatRecall/zettelforge/blob/master/specs/008-entity-resolution-precision/spec.md)
+proposes better entity recognition, endpoint resolution and a blinded study.
+Use the [review guide and worksheet](how-to/judge-relationship-precision.md)
+to plan an independent assessment.
+
 ## Architecture Overview
 
 For the research foundation and design rationale behind ZettelForge's dual-hemisphere (symbolic ontology plus GraphRAG) memory model, including the Cognitive Data Model basis and the evidence-and-provenance approach, see [Design philosophy: dual-hemisphere CTI memory](explanation/design-philosophy-dual-hemisphere.md).
