@@ -307,7 +307,7 @@ def test_recall_actor_resolves_alias_and_exclude_superseded_does_not_crowd_out(
 
 def test_mcp_phase2_max_tlp_and_expanded_ioc_enum(monkeypatch):
     """Spec 002 Phase 2: MCP forwards max_tlp and exposes ipv6/cidr/asn/yara_rule."""
-    from zettelforge.mcp import server
+    import zettelforge.mcp.server as server
     from zettelforge.note_schema import Content, MemoryNote, Metadata
 
     entity_tool = next(t for t in server.TOOLS if t["name"] == "zettelforge_entity")
@@ -376,7 +376,7 @@ def test_mcp_phase2_max_tlp_and_expanded_ioc_enum(monkeypatch):
     [(["note_real"], "verified", []), (["note_missing"], "invalid", ["note_missing"]), ([], "uncited", [])],
 )
 def test_mcp_synthesis_evidence(monkeypatch, citations, status, unknown):
-    from zettelforge.mcp import server
+    import zettelforge.mcp.server as server
 
     sources = [{"note_id": "note_real", "source_ref": "meeting-minutes", "tlp": "TLP:GREEN"}]
 
@@ -398,7 +398,7 @@ def test_mcp_synthesis_evidence(monkeypatch, citations, status, unknown):
 
 def test_mcp_stdio_marked_round_trip(tmp_path, monkeypatch, reset_mcp_singleton):
     from zettelforge import MemoryManager
-    from zettelforge.mcp import server
+    import zettelforge.mcp.server as server
 
     monkeypatch.setenv("ZETTELFORGE_EMBEDDING_PROVIDER", "mock")
     from zettelforge.config import get_config

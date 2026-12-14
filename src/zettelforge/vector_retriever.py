@@ -6,7 +6,7 @@ Retrieves relevant notes based on embedding similarity with domain filtering.
 """
 
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Literal, cast, overload
+from typing import Literal, overload
 
 import numpy as np
 
@@ -17,9 +17,6 @@ from zettelforge.memory_store import MemoryStore, lance_table_names
 from zettelforge.note_schema import MemoryNote
 from zettelforge.prompt_injection_guard import inspect_prompt_injection
 from zettelforge.vector_memory import get_embedding, is_valid_embedding
-
-if TYPE_CHECKING:
-    from lancedb.query import LanceVectorQueryBuilder
 
 _logger = get_logger("zettelforge.retriever")
 
@@ -230,8 +227,9 @@ class VectorRetriever:
                 seen: set[str] = set()
                 matched = 0
                 while True:
-                    # Table.search is typed as the base query builder even for a vector.
-                    search = cast("LanceVectorQueryBuilder", table.search(query_vector))
+                    search = table.search(query_vector)
+                    if not hasattr(search, "distance_type"):
+                        raise TypeError("LanceDB did not return a vector query builder")
                     rows = (
                         search.distance_type("cosine")
                         .select(["id", "content"])
