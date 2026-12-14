@@ -53,7 +53,7 @@ def candidate(tmp_path):
 
 def test_judged_precision_excludes_unjudged_predictions_and_preserves_null(candidate):
     result = compare.compare(BASE, candidate)
-    assert result["baseline"] == "2.12.0" and result["candidate"] == "2.13.0"
+    assert result["baseline"] == "2.12.0" and result["candidate"] == "2.13.1"
     assert result["baseline_commit"] == common.PREVIOUS_COMMIT
     assert result["baseline_source_sha256"] == common.PREVIOUS_SHA256
     assert result["unverified"] == ["pilot", "rationale"] and not result["failed_checks"]
@@ -80,14 +80,15 @@ def test_judged_precision_excludes_unjudged_predictions_and_preserves_null(candi
 def test_evidence_gates_only_apply_to_candidate(candidate, key, value, failure):
     receipt = json.loads((candidate / "azerg.json").read_bytes())
     receipt["metrics"]["candidate_evidence"][key] = value
-    assert list(run.failures("2.13.0", "azerg", receipt)) == [failure]
+    for version in common.SPEC007_CANDIDATES:
+        assert list(run.failures(version, "azerg", receipt)) == [failure]
     assert list(run.failures("2.12.0", "azerg", receipt)) == []
 
 
 def test_relation_receipts_reject_false_precision_and_missing_provenance(candidate):
     receipt = json.loads((candidate / "azerg.json").read_bytes())
     del receipt["metrics"]["candidate_evidence"]
-    assert list(run.failures("2.13.0", "azerg", receipt)) == ["missing_candidate_evidence"]
+    assert list(run.failures(common.CANDIDATE, "azerg", receipt)) == ["missing_candidate_evidence"]
     receipt["metrics"]["mapped_directed_triples"]["precision"] = 1.0
     common.write_result(candidate / "azerg.json", receipt)
     common.write_result(candidate / "inventory.json", run.inventory(candidate, run.TRACKS))
@@ -99,7 +100,7 @@ def test_ingestion_and_negative_controls(candidate):
     receipt = json.loads((candidate / "azerg.json").read_bytes())
     receipt["ingestion"]["stored_notes"] -= 1
     receipt["metrics"]["explicit_negative_pairs"]["asserted"] = 1
-    assert set(run.failures("2.13.0", "azerg", receipt)) == {
+    assert set(run.failures(common.CANDIDATE, "azerg", receipt)) == {
         "asserted_negative_pair",
         "azerg_readback",
     }

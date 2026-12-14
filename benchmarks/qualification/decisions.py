@@ -16,9 +16,9 @@ from threading import Barrier
 from unittest.mock import patch
 
 from .common import (
-    CANDIDATE,
     COMMITS,
     PREVIOUS,
+    SPEC007_CANDIDATES,
     product_digest,
     timing,
     verify_digest,
@@ -388,7 +388,10 @@ def identity(expected):
     version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf8"))["project"][
         "version"
     ]
-    if version not in ("2.11.0", PREVIOUS, CANDIDATE) or version != zettelforge.__version__:
+    if (
+        version not in ("2.11.0", PREVIOUS, *SPEC007_CANDIDATES)
+        or version != zettelforge.__version__
+    ):
         raise ValueError("Expected a matching source checkout")
     digest = product_digest(root)
     verify_digest(version, digest)
@@ -428,7 +431,7 @@ def measure(root, expected=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--expect-version", choices=("2.11.0", PREVIOUS, CANDIDATE))
+    parser.add_argument("--expect-version", choices=("2.11.0", PREVIOUS, *SPEC007_CANDIDATES))
     args = parser.parse_args()
     with (
         tempfile.TemporaryDirectory(prefix="zf006-") as tmp,

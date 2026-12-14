@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from benchmarks.qualification import attack_relations as attack
+from benchmarks.qualification import common
 
 DESCRIPTION = (
     "[North Group](https://example.com/sensitive) uses "
@@ -116,11 +117,11 @@ def test_pin_matches_bundled_vocabulary_and_rejects_tampered_cache(tmp_path):
     ) == (attack.VERSION, attack.SOURCE, attack.SHA256)
     (tmp_path / attack.SOURCE.rsplit("/", 1)[-1]).write_bytes(b"altered")
     with pytest.raises(ValueError, match="Hash mismatch"):
-        attack.measure(tmp_path, attack.CANDIDATE)
+        attack.measure(tmp_path, common.CANDIDATE)
 
 
 def test_product_component_uses_local_names_and_assertion_priority(tmp_path):
-    predict = attack.extractor(attack.CANDIDATE, tmp_path)
+    predict = attack.extractor(common.CANDIDATE, tmp_path)
     results = list(predict("APT28 uses Mimikatz."))
     assert ("apt28", "USES", "mimikatz", "asserted") in results
     assert not list(tmp_path.iterdir())

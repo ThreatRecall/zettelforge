@@ -13,8 +13,8 @@ from pathlib import Path
 from .common import (
     BASELINE,
     BASELINES,
-    CANDIDATE,
     COMMITS,
+    SPEC007_CANDIDATES,
     archived,
     product_digest,
     verify_digest,
@@ -183,7 +183,7 @@ def relationship_failures(row):
 def failures(release, name, row):
     if release != "2.10.0":
         yield from candidate_failures(name, row)
-    if release == CANDIDATE and name == "azerg":
+    if release in SPEC007_CANDIDATES and name == "azerg":
         yield from relationship_failures(row)
     if name == "invariants":
         yield from row["failed_checks"]
