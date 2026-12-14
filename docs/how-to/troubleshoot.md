@@ -4,18 +4,24 @@ description: "Diagnose ZettelForge installation, ingestion, recall, relationship
 diataxis_type: "how-to"
 audience: "Operator / Developer"
 tags: [troubleshooting, debugging, errors, performance]
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # Troubleshoot ZettelForge
 
-Start by checking the version in the affected environment. **v2.13.0**
+Start by checking the version in the affected environment. **v2.13.1**
 includes the separate decision reader and directed relationship candidates.
-Older servers can ignore the decision settings and expose ordinary tools.
+Servers through v2.12.0 can ignore the decision settings and expose ordinary tools.
 Check [discovery](set-up-mcp-server.md#2-verify-discovery) before sharing case IDs.
 
 ## Install / first run
+
+### Web dashboard cannot connect
+
+Start the [v2.13.1 web app](use-web-interface.md#start-the-server) from its source checkout.
+Set `ZETTELFORGE_WEB_API_KEY` in the server environment before starting it.
+Enter the same key when prompted in the browser. See [authentication and HTTP status codes](../reference/web-api.md#authentication).
 
 ### `ModuleNotFoundError: No module named 'zettelforge.mcp'`
 
@@ -23,7 +29,7 @@ The client may be launching the wrong Python interpreter or a package
 older than v2.2.0. Install the package in the client's Python environment.
 
 ```bash
-python -m pip install zettelforge==2.13.0
+python -m pip install zettelforge==2.13.1
 python -m zettelforge.mcp   # should now start the stdio server
 ```
 
@@ -121,7 +127,7 @@ email). Conversational types (`person`, `location`, `organization`,
 
 ### A relationship candidate is missing
 
-1. Verify the installed version and note domain. The v2.13.0 extractor runs
+1. Verify the installed version and note domain. The v2.13.1 extractor runs
    during ordinary `cti` and `threat_intel` ingestion. Upgrading alone
    leaves existing notes unchanged.
 2. Inspect `get_entity_relationships` on the relationship's source entity.
@@ -256,7 +262,7 @@ sending case IDs or evidence.
 | What appears | What to check |
 |---|---|
 | Seven ordinary tools | Expected for note access. **Stop if you intended decision review.** Check for an older server or a missing environment prefix. Earlier versions ignore the restricted settings. |
-| Four `zettelforge_decision_*` tools | Expected for the v2.13.0 reader. Verify the exact [names and schemas](../reference/mcp-protocol.md#decision-tools). Use a separate process for ordinary tools. |
+| Four `zettelforge_decision_*` tools | Expected for the v2.13.1 reader. Verify the exact [names and schemas](../reference/mcp-protocol.md#decision-tools). Use a separate process for ordinary tools. |
 | Empty list | Check for partial or misspelled `ZETTELFORGE_MCP_DECISION_` settings, a relative path, an absent journal, wrong tenant, permissions or a server clock earlier than the latest entry. |
 | No response | Check the interpreter path, package import, newline-delimited JSON and stderr. Ordinary discovery does not start the manager. The decision reader checks the existing journal at startup. |
 

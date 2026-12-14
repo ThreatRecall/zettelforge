@@ -4,8 +4,8 @@ description: ZettelForge documentation — tutorials, API reference, and archite
 diataxis_type: "navigation"
 audience: "all"
 tags: [overview, navigation]
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # ZettelForge Documentation
@@ -16,14 +16,15 @@ Use ZettelForge to store reports and investigation notes, search them by text or
 
 The Community backend uses SQLite, FTS5 and LanceDB. You can search locally after downloading the models. Set a handling ceiling when reading marked content and check provider settings before enabling cloud synthesis.
 
-!!! info "ZettelForge 2.13.0"
+!!! info "ZettelForge 2.13.1"
+    The [web dashboard](how-to/use-web-interface.md) requires `ZETTELFORGE_WEB_API_KEY`.
     Record an analyst decision, [replay it over a read-only MCP connection](how-to/review-decisions-over-mcp.md)
     or [inspect a suggested relationship](how-to/review-relationships.md).
     Check the [benchmark limitations](reference/qualification.md) before relying on automated suggestions.
 
 **New here?** Start with the [5-minute Quickstart](tutorials/01-quickstart.md).
-Use `python -m pip install zettelforge==2.13.0` for the [Python package](https://pypi.org/project/zettelforge/2.13.0/)
-or `npx --yes zettelforge@2.13.0` for the [npm MCP launcher](https://www.npmjs.com/package/zettelforge/v/2.13.0).
+Use `python -m pip install zettelforge==2.13.1` for the [Python package](https://pypi.org/project/zettelforge/2.13.1/)
+or `npx --yes zettelforge@2.13.1` for the [npm MCP launcher](https://www.npmjs.com/package/zettelforge/v/2.13.1).
 
 **Upgrading from v2.10.0?** Stop writers and back up the entire store.
 Use Python **3.11+** and follow the [upgrade guide](how-to/upgrade.md).
@@ -183,7 +184,7 @@ Background context and design rationale for the system's architecture.
 
 ## LLM Quick Reference
 
-ZettelForge (v2.13.0, MIT license) is an agentic memory system for cyber threat intelligence. It requires **Python 3.11+**. By default, storage uses SQLite (WAL mode + CTI-friendly FTS5 BM25 index) together with LanceDB for vector-indexed notes; an opt-in Neo4j path-query seam (`zettelforge[neo4j]`, `ZETTELFORGE_NEO4J_PATHFINDING=true`) accelerates undirected shortest-path queries via a derived read-replica synced by `python -m zettelforge.scripts.neo4j_sync`; TypeDB 3.x via Docker on port 1729 is an optional enterprise graph backend. Embeddings run in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768-dim, ONNX). The default LLM provider is Ollama (`provider: ollama`, `model: qwen3.5:9b`).
+ZettelForge (v2.13.1, MIT license) is an agentic memory system for cyber threat intelligence. It requires **Python 3.11+**. By default, storage uses SQLite (WAL mode + CTI-friendly FTS5 BM25 index) together with LanceDB for vector-indexed notes; an opt-in Neo4j path-query seam (`zettelforge[neo4j]`, `ZETTELFORGE_NEO4J_PATHFINDING=true`) accelerates undirected shortest-path queries via a derived read-replica synced by `python -m zettelforge.scripts.neo4j_sync`; TypeDB 3.x via Docker on port 1729 is an optional enterprise graph backend. Embeddings run in-process via fastembed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768-dim, ONNX). The default LLM provider is Ollama (`provider: ollama`, `model: qwen3.5:9b`).
 
 Three additional LLM providers are available as optional extras:
 

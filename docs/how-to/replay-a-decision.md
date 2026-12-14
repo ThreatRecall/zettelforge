@@ -2,8 +2,8 @@
 title: Replay an analyst decision
 description: Record a reviewed exception, replay an earlier verdict and assess the impact of a late correction.
 diataxis_type: how-to
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # Replay an analyst decision
@@ -15,13 +15,13 @@ record. The exception actually ended on Tuesday.
 The reviewer needs two answers. Was the original decision supported by the
 evidence available on Wednesday? Does the corrected evidence still support it?
 
-Use **ZettelForge v2.13.0** in a clean Python 3.11+ environment.
+Use **ZettelForge v2.13.1** in a clean Python 3.11+ environment.
 This walkthrough records and reviews a case locally in Python without an
 embedding service. The
 [MCP reader](review-decisions-over-mcp.md) can inspect the same journal.
 
 ```bash
-python -m pip install zettelforge==2.13.0
+python -m pip install zettelforge==2.13.1
 python -c "import zettelforge; print(zettelforge.__version__)"
 ```
 

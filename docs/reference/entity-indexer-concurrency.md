@@ -9,8 +9,8 @@ tags:
   - thread-safety
   - atomicity
   - locking
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # Entity Indexer Concurrency Reference
@@ -37,7 +37,7 @@ The first mutation starts a five-second daemon timer. Further changes share the 
 
 `save()` writes a temporary file in the destination directory, flushes it, calls `os.fsync()`, closes it and publishes it with `os.replace()`. On filesystems supporting atomic replacement, readers see the previous or new complete file.
 
-**ZettelForge v2.13.0** includes the retry introduced in v2.11.0 for `PermissionError` during replacement. This error can occur on Windows when a reader holds the destination open. The indexer reuses the same temporary file and waits 10, 20, 40 and 80 milliseconds between attempts. After five failed attempts, or on a different error, it tries to remove the temporary file and propagates the error. A failed replacement leaves the previous file in place.
+**ZettelForge v2.13.1** includes the retry introduced in v2.11.0 for `PermissionError` during replacement. This error can occur on Windows when a reader holds the destination open. The indexer reuses the same temporary file and waits 10, 20, 40 and 80 milliseconds between attempts. After five failed attempts, or on a different error, it tries to remove the temporary file and propagates the error. A failed replacement leaves the previous file in place.
 
 ## Testing Concurrency
 

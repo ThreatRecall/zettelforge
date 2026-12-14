@@ -5,7 +5,7 @@ diataxis_type: "reference"
 audience: "Developer / Integrator"
 tags: [reference, api, rest, endpoints, web-ui]
 last_updated: "2026-12-14"
-version: "2.13.0"
+version: "2.13.1"
 ---
 
 # Web API Reference
@@ -148,7 +148,7 @@ Memory counts and entity index statistics grouped by type.
 
 ```json
 {
-  "version": "2.13.0",
+  "version": "2.13.1",
   "edition": "community",
   "edition_name": "ZettelForge",
   "total_notes": 4060,
@@ -189,7 +189,7 @@ If the queue is unavailable, the depth is `null` and the status is `unknown`.
 ```json
 {
   "status": "ok",
-  "version": "2.13.0",
+  "version": "2.13.1",
   "edition": "community",
   "edition_name": "ZettelForge",
   "storage_backend": "sqlite",

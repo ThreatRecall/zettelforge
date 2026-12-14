@@ -1,17 +1,18 @@
 # ZettelForge Roadmap
 
-Last updated 2026-12-12
+Last updated 2026-12-14
 
 This document communicates what the maintainer is building, what is on hold, and what is out of scope. It is updated when priorities shift.
 
 ---
 
-## Current release · v2.13.0
+## Current release · v2.13.1
 
 The [upgrade from v2.10.0](docs/how-to/upgrade.md) includes evidence and
 retrieval fixes, an optional decision journal, read-only case review over
 MCP and relationship suggestions with source spans. The tagged source
-includes the [web workspace](docs/how-to/use-web-interface.md).
+includes the [web workspace](docs/how-to/use-web-interface.md), which requires
+a web API key as of v2.13.1.
 See the [qualification report](docs/reference/qualification.md) for the
 remaining gaps.
 
@@ -35,7 +36,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the complete release history.
 
 ---
 
-## Next targets after v2.13.0
+## Next targets after v2.13.1
 
 ### Active priorities
 

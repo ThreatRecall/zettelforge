@@ -9,13 +9,13 @@ tags:
   - memorynote
   - schema
   - python
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # MemoryManager API Reference
 
-This page covers **ZettelForge v2.13.0**.
+This page covers **ZettelForge v2.13.1**.
 See the [qualification results and limitations](qualification.md).
 
 ## Reviewed decisions

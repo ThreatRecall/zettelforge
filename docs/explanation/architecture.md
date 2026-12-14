@@ -4,8 +4,8 @@ description: "ZettelForge architecture: SQLite + LanceDB hybrid storage, dual-st
 diataxis_type: explanation
 audience: "Senior CTI Practitioner"
 tags: [architecture, sqlite, lancedb, design-decisions]
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # Why SQLite + LanceDB (Not One or the Other)
@@ -28,7 +28,7 @@ a vector search or a model call. The journal checks current permissions before
 returning any past record. It remains local SQLite storage even when ordinary
 graph queries use another backend.
 
-In v2.13.0 the [decision reader](../how-to/review-decisions-over-mcp.md)
+In v2.13.1 the [decision reader](../how-to/review-decisions-over-mcp.md)
 binds a tenant and scope at process startup. It opens the journal read-only
 and checks linked note eligibility in the sibling SQLite store. It never
 constructs the ordinary manager or exposes the seven note tools. A client

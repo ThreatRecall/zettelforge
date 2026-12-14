@@ -4,21 +4,21 @@ description: "Connect an MCP client to the ordinary note tools, verify the activ
 diataxis_type: "how-to"
 audience: "AI agent developers, security engineers integrating ZettelForge with LLM agents"
 tags: [mcp, claude-code, claude-desktop, npx, model-context-protocol, integration, stdio]
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # Set Up the MCP Server
 
 This guide connects an MCP client to the **seven ordinary tools** over
 standard input and output. Use it for note storage, search, synthesis and
-graph inspection. **v2.13.0** keeps the same seven ordinary tool names
+graph inspection. **v2.13.1** keeps the same seven ordinary tool names
 as v2.10.0. Check the running version and input schemas before relying
 on newer features.
 
 !!! warning "For read-only case review, use a dedicated server"
     Follow [Review decisions over MCP](review-decisions-over-mcp.md) with
-    a pinned v2.13.0 Python environment. Older servers ignore the decision environment
+    a pinned v2.13.1 Python environment. Servers through v2.12.0 ignore the decision
     settings and can expose ordinary tools. The trusted host must control
     the launcher and verify the version and [four decision tools](../reference/mcp-protocol.md#decision-tools)
     before a reviewer connects. Do not give that client ordinary access
@@ -29,7 +29,7 @@ on newer features.
 For Python 3.11 or later, install the public package into a virtual environment.
 
 ```bash
-python -m pip install zettelforge==2.13.0
+python -m pip install zettelforge==2.13.1
 ```
 
 Check which Python executable and ZettelForge version the client will use.
@@ -47,7 +47,7 @@ the server version through MCP even when you pin the wrapper.
 ## 2. Verify discovery
 
 Run the handshake using the same Python environment as your client.
-To use the public npm wrapper, substitute `npx --yes zettelforge@2.13.0`
+To use the public npm wrapper, substitute `npx --yes zettelforge@2.13.1`
 for `python -m zettelforge.mcp`.
 
 ```bash
@@ -58,7 +58,7 @@ python -m zettelforge.mcp <<'EOF'
 EOF
 ```
 
-Expect two response lines. Check that the first reports `2.13.0` in `result.serverInfo.version`.
+Expect two response lines. Check that the first reports `2.13.1` in `result.serverInfo.version`.
 The second contains `result.tools`. The notification produces no response.
 Ordinary discovery opens no memory manager. The first ordinary tool call
 can take longer while the manager initializes models and storage.
@@ -73,7 +73,7 @@ can take longer while the manager initializes models and storage.
 | `zettelforge_stats` | Check counts and the installed version. |
 | `zettelforge_sync` | Trigger OpenCTI synchronization with the enterprise extension. |
 
-Four decision tools or an empty list on v2.13.0 can indicate a restricted
+Four decision tools or an empty list on v2.13.1 can indicate a restricted
 profile. Check the trusted launcher for variables beginning with
 `ZETTELFORGE_MCP_DECISION_`. Keep the two profiles in separate processes.
 
@@ -99,7 +99,7 @@ directory for the first test. Escape Windows backslashes in JSON.
 ```
 
 For the public npm wrapper, use `"command": "npx"` and
-`"args": ["--yes", "zettelforge@2.13.0"]`. Community stores ordinary notes in
+`"args": ["--yes", "zettelforge@2.13.1"]`. Community stores ordinary notes in
 SQLite and uses LanceDB for vectors. `AMEM_DATA_DIR` defaults to `~/.amem`.
 Only allow authorized clients to use this profile. Caller-selected filters
 such as `max_tlp` cannot enforce a server-side access policy.
