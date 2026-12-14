@@ -10,12 +10,11 @@ import json
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import yaml
 
 # Core entity types from ontology skill
-ENTITY_TYPES = {
+ENTITY_TYPES: dict[str, dict] = {
     # Agents & People
     "Person": {
         "required": ["name"],
@@ -247,7 +246,7 @@ ENTITY_TYPES = {
 
 
 # Relation definitions with constraints
-RELATION_TYPES = {
+RELATION_TYPES: dict[str, dict] = {
     "has_owner": {
         "from_types": ["Project", "Task", "Event", "Document"],
         "to_types": ["Person", "Organization"],
@@ -367,16 +366,18 @@ class OntologyValidator:
     Validates entity and relation operations against type constraints.
     """
 
-    def __init__(self, schema_path: str | None = None):
+    def __init__(self, schema_path: str | None = None) -> None:
         self.schema_path = schema_path
-        self.custom_types = {}
-        self.custom_relations = {}
+        self.custom_types: dict[str, dict] = {}
+        self.custom_relations: dict[str, dict] = {}
 
         if schema_path and Path(schema_path).exists():
             self._load_schema()
 
-    def _load_schema(self):
+    def _load_schema(self) -> None:
         """Load custom schema from YAML."""
+        if self.schema_path is None:
+            return
         with open(self.schema_path) as f:
             schema = yaml.safe_load(f)
             self.custom_types = schema.get("types", {})
@@ -460,7 +461,7 @@ class TypedEntityStore:
     Integrates with ZettelForge KnowledgeGraph.
     """
 
-    def __init__(self, data_dir: str, validator: OntologyValidator | None = None):
+    def __init__(self, data_dir: str, validator: OntologyValidator | None = None) -> None:
         self.data_dir = Path(data_dir)
         self.entities_file = self.data_dir / "ontology_entities.jsonl"
         self.relations_file = self.data_dir / "ontology_relations.jsonl"
@@ -472,7 +473,7 @@ class TypedEntityStore:
 
         self._load()
 
-    def _load(self):
+    def _load(self) -> None:
         """Load entities and relations from JSONL."""
         if self.entities_file.exists():
             with open(self.entities_file) as f:
@@ -488,13 +489,13 @@ class TypedEntityStore:
                         rel = json.loads(line)
                         self._relations.append(rel)
 
-    def _save_entity(self, entity: dict):
+    def _save_entity(self, entity: dict) -> None:
         """Append entity to JSONL."""
         self.data_dir.mkdir(parents=True, exist_ok=True)
         with open(self.entities_file, "a") as f:
             f.write(json.dumps(entity) + "\n")
 
-    def _save_relation(self, relation: dict):
+    def _save_relation(self, relation: dict) -> None:
         """Append relation to JSONL."""
         self.data_dir.mkdir(parents=True, exist_ok=True)
         with open(self.relations_file, "a") as f:
@@ -600,7 +601,7 @@ class TypedEntityStore:
         """Query all entities of a type."""
         return [e for e in self._entities.values() if e["type"] == entity_type]
 
-    def query_by_property(self, entity_type: str, property_name: str, value: Any) -> list[dict]:
+    def query_by_property(self, entity_type: str, property_name: str, value: object) -> list[dict]:
         """Query entities by property value."""
         results = []
         for entity in self._entities.values():

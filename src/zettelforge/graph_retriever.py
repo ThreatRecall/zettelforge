@@ -6,6 +6,7 @@ reachable within max_depth hops, and scores them by proximity.
 Score formula: 1 / (1 + hop_distance)
 """
 
+from abc import abstractmethod
 from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
@@ -17,11 +18,17 @@ if TYPE_CHECKING:
 class GraphSource(Protocol):
     """Read interface the traversal needs from any graph store."""
 
-    def get_node(self, entity_type: str, entity_value: str) -> dict | None: ...
+    @abstractmethod
+    def get_node(self, entity_type: str, entity_value: str) -> dict | None:
+        """Find the starting node for a query entity."""
 
-    def get_node_by_id(self, node_id: str) -> dict | None: ...
+    @abstractmethod
+    def get_node_by_id(self, node_id: str) -> dict | None:
+        """Look up a node along a traversal path."""
 
-    def get_outgoing_edges(self, node_id: str) -> list[dict]: ...
+    @abstractmethod
+    def get_outgoing_edges(self, node_id: str) -> list[dict]:
+        """Return outgoing edges visible to this graph source."""
 
 
 class StoreGraphSource:
@@ -79,7 +86,7 @@ class ScoredResult:
 class GraphRetriever:
     """Retrieve notes by traversing the knowledge graph from query entities."""
 
-    def __init__(self, knowledge_graph: GraphSource):
+    def __init__(self, knowledge_graph: GraphSource) -> None:
         self.kg = knowledge_graph
 
     def retrieve_note_ids(

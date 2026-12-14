@@ -17,7 +17,6 @@ import pytest
 
 # Importing the osint package runs merge_into_global_ontology() as a side
 # effect, registering the gap types into the global ontology.
-from zettelforge import osint as _osint  # noqa: F401
 from zettelforge.knowledge_graph import KnowledgeGraph
 from zettelforge.ontology import ENTITY_TYPES, OntologyValidator
 from zettelforge.osint.ontology import (

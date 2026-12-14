@@ -1,10 +1,7 @@
 name: Code Quality
 
-# Non-blocking code-quality signals that complement the hard gates in
-# ci.yml (ruff lint + format, pip-audit, tests, coverage). This surfaces
-# the static-typing (mypy) and ruff annotation (ANN) backlogs so they can
-# be ratcheted down, and feeds ruff findings to the code-scanning
-# dashboard. Everything here is report-only: it never fails the build.
+# Type-check the package and upload the same Ruff rules CI enforces
+# to the code scanning dashboard.
 
 on:
   push:
@@ -36,12 +33,7 @@ jobs:
         # extra can't resolve. Type checking wants the deps importable.
         pip install -e ".[dev]" || (pip install -e "." && pip install mypy)
 
-    - name: Run mypy (report-only)
-      # Report-only: the codebase has a known static-typing backlog
-      # (audit finding H-3) being ratcheted per-module, so surface type
-      # findings without failing the build. Drop continue-on-error to make
-      # mypy a hard gate once it is clean. Config lives in [tool.mypy].
-      continue-on-error: true
+    - name: Run mypy
       run: mypy src/zettelforge/
 
   ruff-scan:
@@ -62,15 +54,8 @@ jobs:
       run: pip install ruff
 
     - name: Ruff check -> SARIF
-      # ci.yml already hard-gates the active ruff rule set (so master is
-      # clean against it). Here we also --extend-select the deferred ANN
-      # (type-annotation) rules and emit SARIF so the ratchet backlog is
-      # visible in the code-scanning dashboard. The `|| true` is required:
-      # findings are expected and must not fail the job — they surface as
-      # code-scanning alerts instead.
-      run: |
-        ruff check --extend-select ANN --output-format sarif \
-          src/zettelforge/ > ruff.sarif || true
+      # Upload findings even when lint fails in CI. Surface scanner errors.
+      run: ruff check --exit-zero --output-format sarif src/zettelforge/ > ruff.sarif
 
     - name: Upload SARIF to code scanning
       uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5

@@ -7,11 +7,8 @@ Tests performance, scalability, and correctness at various scales.
 import os
 import time
 import pytest
-from typing import List
-import statistics
 
 from zettelforge import MemoryManager
-from zettelforge.note_schema import MemoryNote, Content, Semantic, Embedding, Metadata
 
 # Performance tests are sensitive to runner hardware and persistent local
 # configuration. Keep them opt-in so the default regression suite is bounded.

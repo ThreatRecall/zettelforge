@@ -79,7 +79,7 @@ def lance_table_names(db: "DBConnection") -> list[str]:
         return list(db.table_names())
     listing = db.list_tables()
     if isinstance(listing, dict):
-        return listing.get("tables", [])
+        return list(listing.get("tables", []))
     if hasattr(listing, "tables") and not getattr(listing, "page_token", None):
         return listing.tables
     return list(listing)
@@ -93,7 +93,7 @@ class MemoryStore:
         jsonl_path: str | None = None,
         lance_path: str | None = None,
         embedding_dim: int | None = None,
-    ):
+    ) -> None:
         data_dir = get_default_data_dir()
 
         self.jsonl_path = Path(jsonl_path) if jsonl_path else data_dir / "notes.jsonl"
@@ -113,7 +113,7 @@ class MemoryStore:
 
         self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)
         self.lance_path.mkdir(parents=True, exist_ok=True)
-        self._lancedb = None
+        self._lancedb: DBConnection | None = None
         self._note_cache: dict[str, MemoryNote] | None = None
         self._source_ref_index: dict[str, str] | None = None  # source_ref -> note_id
 
@@ -155,14 +155,12 @@ class MemoryStore:
 
         # Clean orphaned temp files from crashed _rewrite_note() calls
         for tmp in glob.glob(str(self.jsonl_path.parent / "tmp*.jsonl")):
-            try:
+            with contextlib.suppress(OSError):
                 if Path(tmp).stat().st_mtime < time.time() - 3600:  # older than 1 hour
                     os.unlink(tmp)
-            except OSError:
-                pass
 
     @property
-    def lancedb(self):
+    def lancedb(self) -> "DBConnection | None":
         """Lazy-load LanceDB"""
         if self._lancedb is None:
             try:
@@ -189,14 +187,14 @@ class MemoryStore:
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         return f"note_{ts}_{uuid.uuid4().hex}"
 
-    def _ensure_cache(self):
-        """Load all notes into memory cache on first access."""
-        if self._note_cache is not None:
-            return
+    def _ensure_cache(self) -> tuple[dict[str, MemoryNote], dict[str, str]]:
+        """Return the note and source indexes, loading them on first access."""
+        if self._note_cache is not None and self._source_ref_index is not None:
+            return self._note_cache, self._source_ref_index
         self._note_cache = {}
         self._source_ref_index = {}
         if not self.jsonl_path.exists():
-            return
+            return self._note_cache, self._source_ref_index
         with open(self.jsonl_path) as f:
             for line in f:
                 if line.strip():
@@ -208,6 +206,7 @@ class MemoryStore:
                             self._source_ref_index[note.content.source_ref] = note.id
                     except Exception:
                         _logger.debug("note_cache_warmup_skipped", exc_info=True)
+        return self._note_cache, self._source_ref_index
 
     def write_note(self, note: MemoryNote) -> None:
         """Append a note to the JSONL store"""
@@ -279,6 +278,9 @@ class MemoryStore:
 
     def _index_in_lance(self, note: MemoryNote) -> None:
         """Index note in LanceDB vector store"""
+        db = self.lancedb
+        if db is None:
+            return
         start = time.perf_counter()
         table_name = f"notes_{note.metadata.domain}"
         # RFC-009 Phase 1.5: bind the maintenance daemon to this lancedb
@@ -300,25 +302,25 @@ class MemoryStore:
                 return
 
             exists = (
-                self.lancedb.table_exists([table_name])
-                if hasattr(self.lancedb, "table_exists")
-                else table_name in lance_table_names(self.lancedb)
+                db.table_exists([table_name])
+                if hasattr(db, "table_exists")
+                else table_name in lance_table_names(db)
             )
 
             if not vec:
                 # An edit during an outage invalidates any previous vector.
                 if exists:
                     escaped_id = note.id.replace("'", "''")
-                    self.lancedb.open_table(table_name).delete(f"id = '{escaped_id}'")
+                    db.open_table(table_name).delete(f"id = '{escaped_id}'")
                 return
             note_data = lance_note_row(note)
             if not exists:
-                self.lancedb.create_table(
+                db.create_table(
                     table_name, data=[note_data], schema=lance_note_schema(self.embedding_dim)
                 )
                 activity = "Create"
             else:
-                tbl = self.lancedb.open_table(table_name)
+                tbl = db.open_table(table_name)
                 # One Lance transaction, so readers never observe a delete/add gap.
                 tbl.merge_insert(
                     "id"
@@ -355,7 +357,7 @@ class MemoryStore:
 
     def read_all_notes(self) -> list[MemoryNote]:
         """Read all notes from JSONL store"""
-        notes = []
+        notes: list[MemoryNote] = []
         if not self.jsonl_path.exists():
             return notes
 
@@ -371,33 +373,21 @@ class MemoryStore:
 
     def iterate_notes(self) -> Iterator[MemoryNote]:
         """Iterate through notes. Uses in-memory cache after first load."""
-        self._ensure_cache()
-        yield from self._note_cache.values()
-        return
-        # Dead code below — kept for reference of old disk-based path
-        if not self.jsonl_path.exists():
-            return
-        with open(self.jsonl_path) as f:
-            for line in f:
-                if line.strip():
-                    try:
-                        data = json.loads(line)
-                        yield MemoryNote(**data)
-                    except Exception as e:
-                        _logger.warning("note_parse_failed", error=str(e))
+        notes, _ = self._ensure_cache()
+        yield from notes.values()
 
     def get_note_by_id(self, note_id: str) -> MemoryNote | None:
         """Retrieve a specific note by ID. O(1) via cache."""
-        self._ensure_cache()
-        return self._note_cache.get(note_id)
+        notes, _ = self._ensure_cache()
+        return notes.get(note_id)
 
     def get_note_by_source_ref(self, source_ref: str) -> MemoryNote | None:
         """Find a note by its source_ref field. O(1) via index. Returns None if not found."""
-        self._ensure_cache()
-        note_id = self._source_ref_index.get(source_ref)
+        notes, sources = self._ensure_cache()
+        note_id = sources.get(source_ref)
         if note_id is None:
             return None
-        return self._note_cache.get(note_id)
+        return notes.get(note_id)
 
     def get_notes_by_domain(self, domain: str) -> list[MemoryNote]:
         """Retrieve all notes for a specific domain"""

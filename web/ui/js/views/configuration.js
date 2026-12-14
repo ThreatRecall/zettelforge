@@ -708,7 +708,7 @@ window.ConfigurationView = (function() {
         if (!editor || !editor.isConnected) return;
         self._config = config;
         self._editorContent = self.configToYaml(config);
-        if (editor) editor.value = self._editorContent;
+        editor.value = self._editorContent;
         if (resultArea) {
           resultArea.innerHTML = '';
           resultArea.appendChild(el('div', 'padding:12px;color:var(--success,#3FB950);font-size:var(--text-xs,11px);font-family:var(--font-mono);', 'Configuration reset to current server state'));

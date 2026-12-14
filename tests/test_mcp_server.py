@@ -28,19 +28,40 @@ def reset_mcp_singleton():
 
 def _exchange(payloads: list[dict]) -> list[dict]:
     """Run run_stdio() with the given messages and return parsed responses."""
-    from zettelforge.mcp import run_stdio
+    import zettelforge.mcp as pkg
 
     stdin_data = "".join(json.dumps(p) + "\n" for p in payloads)
     saved_stdin, saved_stdout = sys.stdin, sys.stdout
     try:
         sys.stdin = io.StringIO(stdin_data)
         sys.stdout = io.StringIO()
-        run_stdio()
+        pkg.run_stdio()
         raw = sys.stdout.getvalue()
     finally:
         sys.stdin, sys.stdout = saved_stdin, saved_stdout
 
     return [json.loads(line) for line in raw.splitlines() if line.strip()]
+
+
+def test_sync_returns_only_valid_results(monkeypatch):
+    from types import ModuleType
+
+    import zettelforge.mcp.server as server
+
+    monkeypatch.setattr(server, "get_mm", object)
+    monkeypatch.setattr("zettelforge.edition.is_enterprise", lambda: True)
+    integration = ModuleType("zettelforge_enterprise.opencti_sync")
+    monkeypatch.setitem(sys.modules, integration.__name__, integration)
+
+    def sync(*args, **kwargs):
+        raise RuntimeError("private upstream detail")
+
+    integration.sync_opencti = sync
+    assert server._dispatch("zettelforge_sync", {}, None) == {"error": "OpenCTI sync failed."}
+    integration.sync_opencti = lambda *args, **kwargs: None
+    assert "error" in server._dispatch("zettelforge_sync", {}, None)
+    integration.sync_opencti = lambda *args, **kwargs: {"count": 4}
+    assert server._dispatch("zettelforge_sync", {}, None) == {"count": 4}
 
 
 def test_import_does_not_instantiate_memory_manager():
@@ -286,7 +307,7 @@ def test_recall_actor_resolves_alias_and_exclude_superseded_does_not_crowd_out(
 
 def test_mcp_phase2_max_tlp_and_expanded_ioc_enum(monkeypatch):
     """Spec 002 Phase 2: MCP forwards max_tlp and exposes ipv6/cidr/asn/yara_rule."""
-    from zettelforge.mcp import server
+    import zettelforge.mcp.server as server
     from zettelforge.note_schema import Content, MemoryNote, Metadata
 
     entity_tool = next(t for t in server.TOOLS if t["name"] == "zettelforge_entity")
@@ -355,7 +376,7 @@ def test_mcp_phase2_max_tlp_and_expanded_ioc_enum(monkeypatch):
     [(["note_real"], "verified", []), (["note_missing"], "invalid", ["note_missing"]), ([], "uncited", [])],
 )
 def test_mcp_synthesis_evidence(monkeypatch, citations, status, unknown):
-    from zettelforge.mcp import server
+    import zettelforge.mcp.server as server
 
     sources = [{"note_id": "note_real", "source_ref": "meeting-minutes", "tlp": "TLP:GREEN"}]
 
@@ -377,7 +398,7 @@ def test_mcp_synthesis_evidence(monkeypatch, citations, status, unknown):
 
 def test_mcp_stdio_marked_round_trip(tmp_path, monkeypatch, reset_mcp_singleton):
     from zettelforge import MemoryManager
-    from zettelforge.mcp import server
+    import zettelforge.mcp.server as server
 
     monkeypatch.setenv("ZETTELFORGE_EMBEDDING_PROVIDER", "mock")
     from zettelforge.config import get_config

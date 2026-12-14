@@ -20,6 +20,7 @@ from collections import defaultdict, deque
 from collections.abc import Iterator
 from dataclasses import asdict
 from datetime import UTC, datetime
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
@@ -271,7 +272,7 @@ def _row_to_note(row: sqlite3.Row) -> MemoryNote:
             access_count=r.get("access_count") or 0,
             last_accessed=r.get("last_accessed"),
             evolution_count=r.get("evolution_count") or 0,
-            confidence=r.get("confidence") if r.get("confidence") is not None else 1.0,
+            confidence=r["confidence"] if r.get("confidence") is not None else 1.0,
             ttl=r.get("ttl"),
             domain=r.get("domain") or "general",
             persistence_semantics=r.get("persistence_semantics") or "memory",
@@ -279,9 +280,7 @@ def _row_to_note(row: sqlite3.Row) -> MemoryNote:
             tier=r.get("tier") or "B",
             importance=int(r.get("importance") or 5),
             tlp=r.get("tlp") or "",
-            stix_confidence=r.get("stix_confidence")
-            if r.get("stix_confidence") is not None
-            else -1,
+            stix_confidence=r["stix_confidence"] if r.get("stix_confidence") is not None else -1,
             vuln=VulnerabilityMeta(**json.loads(r["vuln_meta"])) if r.get("vuln_meta") else None,
             detection=(
                 DetectionMeta(**json.loads(r["detection_meta"]))
@@ -373,7 +372,7 @@ class SQLiteBackend(StorageBackend):
         self,
         db_path: str | None = None,
         data_dir: str | Path | None = None,
-    ):
+    ) -> None:
         from zettelforge.memory_store import get_default_data_dir
 
         if data_dir is not None:
@@ -385,11 +384,12 @@ class SQLiteBackend(StorageBackend):
         self._write_lock = threading.RLock()
         self._writing = False
 
-    def _check_open(self) -> None:
+    def _check_open(self) -> sqlite3.Connection:
         # Call inside _write_lock. Surfaces close()/never-initialized as a
         # clean BackendClosedError instead of AttributeError on None.
         if self._conn is None:
             raise BackendClosedError(f"SQLiteBackend({self.db_path}) is closed")
+        return self._conn
 
     _FTS_SCHEMA_VERSION = "2"
     # Strip trailing prose delimiters (e.g., sentence-ending periods or single
@@ -602,12 +602,12 @@ class SQLiteBackend(StorageBackend):
     def write_transaction(self) -> Iterator[None]:
         """Serialize writers and roll back the whole batch if any projection fails."""
         with self._write_lock:
-            self._check_open()
+            conn = self._check_open()
             if self._writing:
                 yield
                 return
-            with self._conn:
-                self._conn.execute("BEGIN IMMEDIATE")
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
                 self._writing = True
                 try:
                     yield
@@ -624,18 +624,19 @@ class SQLiteBackend(StorageBackend):
 
         row = _note_to_row(note)
         with self.write_transaction():
+            conn = self._check_open()
             if note.id:
                 # Explicit IDs are used for imports and intentional updates.
-                self._conn.execute(_UPSERT_NOTE_SQL, row)
+                conn.execute(_UPSERT_NOTE_SQL, row)
             else:
                 # Never allow a generated ID to overwrite another observation.
                 for _ in range(5):
                     row["id"] = f"note_{now:%Y%m%d_%H%M%S}_{uuid.uuid4().hex}"
-                    if self._conn.execute(_CREATE_NOTE_SQL, row).rowcount == 1:
+                    if conn.execute(_CREATE_NOTE_SQL, row).rowcount == 1:
                         break
                 else:
                     raise sqlite3.IntegrityError("Unable to allocate a unique note ID")
-            self._sync_fts_row(self._conn, row)
+            self._sync_fts_row(conn, row)
         note.id = row["id"]
         log_file_activity(self.db_path, "Create", actor="SQLiteBackend.write_note", note_id=note.id)
 
@@ -643,16 +644,17 @@ class SQLiteBackend(StorageBackend):
         note.updated_at = datetime.now(UTC).replace(tzinfo=None).isoformat()
         row = _note_to_row(note)
         with self.write_transaction():
-            self._conn.execute(_UPSERT_NOTE_SQL, row)
-            self._sync_fts_row(self._conn, row)
+            conn = self._check_open()
+            conn.execute(_UPSERT_NOTE_SQL, row)
+            self._sync_fts_row(conn, row)
         log_file_activity(
             self.db_path, "Update", actor="SQLiteBackend.rewrite_note", note_id=note.id
         )
 
     def get_note_by_id(self, note_id: str) -> MemoryNote | None:
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute("SELECT * FROM notes WHERE id = ?", (note_id,))
+            conn = self._check_open()
+            cur = conn.execute("SELECT * FROM notes WHERE id = ?", (note_id,))
             row = cur.fetchone()
         if row is None:
             return None
@@ -660,8 +662,8 @@ class SQLiteBackend(StorageBackend):
 
     def get_note_by_source_ref(self, source_ref: str) -> MemoryNote | None:
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT * FROM notes WHERE content_source_ref = ? LIMIT 1",
                 (source_ref,),
             )
@@ -672,8 +674,8 @@ class SQLiteBackend(StorageBackend):
 
     def iterate_notes(self) -> Iterator[MemoryNote]:
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute("SELECT * FROM notes")
+            conn = self._check_open()
+            cur = conn.execute("SELECT * FROM notes")
         while True:
             with self._write_lock:
                 self._check_open()
@@ -685,24 +687,22 @@ class SQLiteBackend(StorageBackend):
 
     def get_notes_by_domain(self, domain: str) -> list[MemoryNote]:
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute("SELECT * FROM notes WHERE domain = ?", (domain,))
+            conn = self._check_open()
+            cur = conn.execute("SELECT * FROM notes WHERE domain = ?", (domain,))
             rows = cur.fetchall()
         return [_row_to_note(r) for r in rows]
 
     def get_recent_notes(self, limit: int = 10) -> list[MemoryNote]:
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
-                "SELECT * FROM notes ORDER BY created_at DESC LIMIT ?", (limit,)
-            )
+            conn = self._check_open()
+            cur = conn.execute("SELECT * FROM notes ORDER BY created_at DESC LIMIT ?", (limit,))
             rows = cur.fetchall()
         return [_row_to_note(r) for r in rows]
 
     def get_recent_notes_by_domain(self, domain: str, limit: int) -> list[MemoryNote]:
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT * FROM notes WHERE domain = ? ORDER BY created_at DESC LIMIT ?",
                 (domain, limit),
             )
@@ -711,9 +711,9 @@ class SQLiteBackend(StorageBackend):
 
     def count_notes(self) -> int:
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute("SELECT COUNT(*) FROM notes")
-            return cur.fetchone()[0]
+            conn = self._check_open()
+            cur = conn.execute("SELECT COUNT(*) FROM notes")
+            return int(cur.fetchone()[0])
 
     def search_lexical(
         self,
@@ -745,9 +745,9 @@ class SQLiteBackend(StorageBackend):
         safe_k = max(1, int(k))
 
         with self._write_lock:
-            self._check_open()
+            conn = self._check_open()
             try:
-                cur = self._conn.execute(
+                cur = conn.execute(
                     """
                     SELECT n.*, bm25(notes_fts) AS rank_score
                     FROM notes_fts
@@ -784,24 +784,25 @@ class SQLiteBackend(StorageBackend):
 
     def delete_note(self, note_id: str) -> bool:
         with self.write_transaction():
-            cur = self._conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+            conn = self._check_open()
+            cur = conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
             if not cur.rowcount:
                 # Structured claims may refer to an external source identifier
                 # with no corresponding local note.
                 return False
-            self._conn.execute(
+            conn.execute(
                 "WITH target AS (SELECT node_id FROM kg_nodes "
                 "WHERE entity_type = 'note' AND entity_value = :note_id) "
                 "DELETE FROM kg_edges WHERE note_id = :note_id "
                 "OR from_node_id IN target OR to_node_id IN target",
                 {"note_id": note_id},
             )
-            self._conn.execute(
+            conn.execute(
                 "DELETE FROM kg_nodes WHERE entity_type = 'note' AND entity_value = ?",
                 (note_id,),
             )
             self.remove_entity_mappings_for_note(note_id)
-            self._delete_fts_row(self._conn, note_id)
+            self._delete_fts_row(conn, note_id)
         log_file_activity(
             self.db_path, "Delete", actor="SQLiteBackend.delete_note", note_id=note_id
         )
@@ -815,7 +816,8 @@ class SQLiteBackend(StorageBackend):
         """
         meta = candidate.metadata
         with self.write_transaction():
-            changed = self._conn.execute(
+            conn = self._check_open()
+            changed = conn.execute(
                 """UPDATE notes SET tier = 'A'
                    WHERE id = ? AND version = ? AND created_at = ? AND updated_at IS ?
                    AND content_raw = ? AND domain = ? AND tlp IS ? AND tier = ?
@@ -839,13 +841,15 @@ class SQLiteBackend(StorageBackend):
 
     def update_memory_tier(self, note_id: str, tier: str) -> None:
         with self.write_transaction():
-            self._conn.execute("UPDATE notes SET memory_tier = ? WHERE id = ?", (tier, note_id))
+            conn = self._check_open()
+            conn.execute("UPDATE notes SET memory_tier = ? WHERE id = ?", (tier, note_id))
 
     def mark_access_dirty(self, note_id: str) -> None:
         """Targeted UPDATE for access tracking — avoids full note rewrite."""
         now = datetime.now(UTC).replace(tzinfo=None).isoformat()
         with self.write_transaction():
-            self._conn.execute(
+            conn = self._check_open()
+            conn.execute(
                 "UPDATE notes SET access_count = access_count + 1, last_accessed = ? WHERE id = ?",
                 (now, note_id),
             )
@@ -864,8 +868,8 @@ class SQLiteBackend(StorageBackend):
         in-process queue for this RFC-018 foundation slice.
         """
         with self._write_lock:
-            self._check_open()
-            self._conn.execute(
+            conn = self._check_open()
+            conn.execute(
                 """
                 INSERT INTO enrichment_jobs
                 (job_id, note_id, job_type, state, attempt_count, last_error_code,
@@ -888,7 +892,7 @@ class SQLiteBackend(StorageBackend):
                     owner_id,
                 ),
             )
-            self._conn.commit()
+            conn.commit()
 
     @staticmethod
     def _is_owner_alive(owner_id: str, active_owners: set[str] | None = None) -> bool:
@@ -931,8 +935,8 @@ class SQLiteBackend(StorageBackend):
         claimed: list[dict[str, Any]] = []
         has_more = False
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 """
                 SELECT * FROM enrichment_jobs
                 WHERE state IN ('queued', 'running')
@@ -947,7 +951,7 @@ class SQLiteBackend(StorageBackend):
                 if len(claimed) >= safe_limit:
                     has_more = True
                     break
-                upd = self._conn.execute(
+                upd = conn.execute(
                     """
                     UPDATE enrichment_jobs
                     SET owner_id = ?
@@ -962,14 +966,14 @@ class SQLiteBackend(StorageBackend):
                     row_dict["owner_id"] = owner_id
                     claimed.append(row_dict)
             if claimed:
-                self._conn.commit()
+                conn.commit()
         return claimed, has_more
 
     def release_enrichment_job_claim(self, job_id: str, *, owner_id: str) -> None:
         """Release a claimed job back to unclaimed when the local queue is full."""
         with self._write_lock:
-            self._check_open()
-            self._conn.execute(
+            conn = self._check_open()
+            conn.execute(
                 """
                 UPDATE enrichment_jobs
                 SET owner_id = ''
@@ -977,7 +981,7 @@ class SQLiteBackend(StorageBackend):
                 """,
                 (job_id, owner_id),
             )
-            self._conn.commit()
+            conn.commit()
 
     def mark_enrichment_job_running(
         self,
@@ -993,15 +997,15 @@ class SQLiteBackend(StorageBackend):
         """
         now = datetime.now(UTC).isoformat()
         with self._write_lock:
-            self._check_open()
+            conn = self._check_open()
             if owner_id is not None:
-                exists = self._conn.execute(
+                exists = conn.execute(
                     "SELECT 1 FROM enrichment_jobs WHERE job_id = ?",
                     (job_id,),
                 ).fetchone()
                 if exists is None:
                     return True
-                cur = self._conn.execute(
+                cur = conn.execute(
                     """
                     UPDATE enrichment_jobs
                     SET state = 'running', started_at = COALESCE(started_at, ?),
@@ -1013,7 +1017,7 @@ class SQLiteBackend(StorageBackend):
                     (now, owner_id, job_id, owner_id),
                 )
             else:
-                cur = self._conn.execute(
+                cur = conn.execute(
                     """
                     UPDATE enrichment_jobs
                     SET state = 'running', started_at = COALESCE(started_at, ?),
@@ -1022,7 +1026,7 @@ class SQLiteBackend(StorageBackend):
                     """,
                     (now, job_id),
                 )
-            self._conn.commit()
+            conn.commit()
             return cur.rowcount > 0
 
     def mark_enrichment_job_terminal(
@@ -1041,8 +1045,8 @@ class SQLiteBackend(StorageBackend):
             raise ValueError(f"Invalid terminal enrichment job state: {state}")
         now = datetime.now(UTC).isoformat()
         with self._write_lock:
-            self._check_open()
-            self._conn.execute(
+            conn = self._check_open()
+            conn.execute(
                 """
                 UPDATE enrichment_jobs
                 SET state = ?, finished_at = ?, last_error_code = ?
@@ -1050,7 +1054,7 @@ class SQLiteBackend(StorageBackend):
                 """,
                 (state, now, error_code, job_id),
             )
-            self._conn.commit()
+            conn.commit()
 
     def list_enrichment_jobs(
         self,
@@ -1061,9 +1065,9 @@ class SQLiteBackend(StorageBackend):
         """Return recent enrichment job metadata, newest first."""
         safe_limit = max(1, min(int(limit), 1000))
         with self._write_lock:
-            self._check_open()
+            conn = self._check_open()
             if state is None:
-                cur = self._conn.execute(
+                cur = conn.execute(
                     """
                     SELECT * FROM enrichment_jobs
                     ORDER BY created_at DESC
@@ -1072,7 +1076,7 @@ class SQLiteBackend(StorageBackend):
                     (safe_limit,),
                 )
             else:
-                cur = self._conn.execute(
+                cur = conn.execute(
                     """
                     SELECT * FROM enrichment_jobs
                     WHERE state = ?
@@ -1087,8 +1091,8 @@ class SQLiteBackend(StorageBackend):
     def count_enrichment_jobs_by_state(self) -> dict[str, int]:
         """Return ledger counts grouped by state."""
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT state, COUNT(*) AS count FROM enrichment_jobs GROUP BY state"
             )
             rows = cur.fetchall()
@@ -1106,12 +1110,12 @@ class SQLiteBackend(StorageBackend):
         vec_json = json.dumps(vector)
         now = datetime.now().isoformat()
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "UPDATE notes SET embedding_vector = ?, updated_at = ? WHERE id = ?",
                 (vec_json, now, note_id),
             )
-            self._conn.commit()
+            conn.commit()
             rowcount = cur.rowcount
         if rowcount == 0:
             raise ValueError(f"Note {note_id} not found")
@@ -1130,27 +1134,28 @@ class SQLiteBackend(StorageBackend):
         props_json = _CANDIDATE_NODE if _candidate_only else json.dumps(properties or {})
 
         with self.write_transaction():
+            conn = self._check_open()
             # Try to find existing node
-            cur = self._conn.execute(
+            cur = conn.execute(
                 "SELECT node_id, properties FROM kg_nodes WHERE entity_type = ? AND entity_value = ?",
                 (entity_type, entity_value),
             )
             existing = cur.fetchone()
             if existing:
-                node_id = existing["node_id"]
+                node_id: str = existing["node_id"]
                 # A candidate never changes an established node. An independent
                 # mention, assertion or explicit node write permits normal export.
                 if properties or (
                     not _candidate_only and existing["properties"] == _CANDIDATE_NODE
                 ):
-                    self._conn.execute(
+                    conn.execute(
                         "UPDATE kg_nodes SET properties = ?, updated_at = ? WHERE node_id = ?",
                         (props_json, now, node_id),
                     )
                 return node_id
 
             node_id = f"node_{uuid.uuid4().hex[:12]}"
-            self._conn.execute(
+            conn.execute(
                 "INSERT INTO kg_nodes (node_id, entity_type, entity_value, properties, created_at, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (node_id, entity_type, entity_value, props_json, now, now),
@@ -1159,8 +1164,8 @@ class SQLiteBackend(StorageBackend):
 
     def get_kg_node(self, entity_type: str, entity_value: str) -> dict | None:
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT * FROM kg_nodes WHERE entity_type = ? AND entity_value = ?",
                 (entity_type, entity_value),
             )
@@ -1189,6 +1194,7 @@ class SQLiteBackend(StorageBackend):
         properties: dict | None = None,
     ) -> str:
         with self.write_transaction():
+            conn = self._check_open()
             suggestion = (properties or {}).get("edge_type") == "candidate"
             from_node_id = self.add_kg_node(from_type, from_value, _candidate_only=suggestion)
             to_node_id = self.add_kg_node(to_type, to_value, _candidate_only=suggestion)
@@ -1200,17 +1206,18 @@ class SQLiteBackend(StorageBackend):
             effective_note_id = note_id or embedded_note_id or ""
 
             # Check for existing edge with same provenance
-            cur = self._conn.execute(
+            cur = conn.execute(
                 "SELECT edge_id, edge_type, properties FROM kg_edges "
                 "WHERE from_node_id = ? AND to_node_id = ? AND relationship = ? AND note_id = ?",
                 (from_node_id, to_node_id, relationship, effective_note_id),
             )
             existing = cur.fetchone()
             if existing:
+                edge_id: str = existing["edge_id"]
                 # A suggestion must not rewrite another edge's provenance. If an
                 # importer asserts the same triple, replace the suggestion in full.
                 if edge_type == "candidate" and existing["edge_type"] != "candidate":
-                    return existing["edge_id"]
+                    return edge_id
                 if existing["edge_type"] == "candidate":
                     if edge_type not in {"candidate", "asserted"}:
                         raise ValueError(
@@ -1223,14 +1230,14 @@ class SQLiteBackend(StorageBackend):
                     if existing["edge_type"] != "heuristic":
                         edge_type = existing["edge_type"]
                 if props or edge_type != existing["edge_type"]:
-                    self._conn.execute(
+                    conn.execute(
                         "UPDATE kg_edges SET properties = ?, edge_type = ?, updated_at = ? WHERE edge_id = ?",
-                        (json.dumps(merged), edge_type, now, existing["edge_id"]),
+                        (json.dumps(merged), edge_type, now, edge_id),
                     )
-                return existing["edge_id"]
+                return edge_id
 
             edge_id = f"edge_{uuid.uuid4().hex[:12]}"
-            self._conn.execute(
+            conn.execute(
                 "INSERT INTO kg_edges "
                 "(edge_id, from_node_id, to_node_id, relationship, edge_type, note_id, properties, created_at, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1261,8 +1268,8 @@ class SQLiteBackend(StorageBackend):
         from zettelforge.governance_validator import max_tlp_marking, tlp_allowed
 
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT edge_id, from_node_id, to_node_id, relationship, edge_type, "
                 "note_id, properties, n.tlp AS source_tlp FROM kg_edges "
                 "LEFT JOIN notes n ON n.id = kg_edges.note_id WHERE from_node_id = :node_id "
@@ -1307,8 +1314,8 @@ class SQLiteBackend(StorageBackend):
         ``scripts.neo4j_sync`` population job, not the recall hot path.
         """
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT node_id, entity_type, entity_value, properties, "
                 "created_at, updated_at FROM kg_nodes"
             )
@@ -1337,8 +1344,8 @@ class SQLiteBackend(StorageBackend):
         from zettelforge.knowledge_graph import is_edge_temporally_valid
 
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT e.edge_id, e.relationship, e.edge_type, e.note_id, e.properties, "
                 "nf.entity_type AS from_type, nf.entity_value AS from_value, "
                 "nt.entity_type AS to_type, nt.entity_value AS to_value "
@@ -1372,9 +1379,9 @@ class SQLiteBackend(StorageBackend):
     def count_kg(self) -> tuple[int, int]:
         """Return ``(node_count, edge_count)`` for the KG (sync parity check)."""
         with self._write_lock:
-            self._check_open()
-            n = self._conn.execute("SELECT count(*) AS c FROM kg_nodes").fetchone()["c"]
-            e = self._conn.execute("SELECT count(*) AS c FROM kg_edges").fetchone()["c"]
+            conn = self._check_open()
+            n = conn.execute("SELECT count(*) AS c FROM kg_nodes").fetchone()["c"]
+            e = conn.execute("SELECT count(*) AS c FROM kg_edges").fetchone()["c"]
         return int(n), int(e)
 
     def _edge_source_allowed(
@@ -1410,10 +1417,10 @@ class SQLiteBackend(StorageBackend):
             ids.add(to_value)
         for ref_note_id in ids - {""}:
             with self._write_lock:
-                self._check_open()
+                conn = self._check_open()
                 # A source edit can invalidate a selected candidate between path
                 # expansion and this access check. A candidate is always local.
-                row = self._conn.execute(
+                row = conn.execute(
                     "SELECT tlp, superseded_by, persistence_semantics, ttl_anchor, created_at, updated_at "
                     "FROM notes WHERE id = ? AND (? IS NULL OR EXISTS ("
                     "SELECT 1 FROM kg_edges WHERE edge_id = ? AND note_id = notes.id "
@@ -1467,9 +1474,9 @@ class SQLiteBackend(StorageBackend):
         max_tlp: str | None = None,
     ) -> list[dict]:
         with self._write_lock:
-            self._check_open()
+            conn = self._check_open()
             # Resolve node_id
-            cur = self._conn.execute(
+            cur = conn.execute(
                 "SELECT node_id FROM kg_nodes WHERE entity_type = ? AND entity_value = ?",
                 (entity_type, entity_value),
             )
@@ -1479,14 +1486,14 @@ class SQLiteBackend(StorageBackend):
             node_id = row["node_id"]
 
             if relationship:
-                edges_cur = self._conn.execute(
+                edges_cur = conn.execute(
                     "SELECT e.*, n.entity_type AS to_type, n.entity_value AS to_value, n.properties AS to_props "
                     "FROM kg_edges e JOIN kg_nodes n ON e.to_node_id = n.node_id "
                     "WHERE e.from_node_id = ? AND e.relationship = ?",
                     (node_id, relationship),
                 )
             else:
-                edges_cur = self._conn.execute(
+                edges_cur = conn.execute(
                     "SELECT e.*, n.entity_type AS to_type, n.entity_value AS to_value, n.properties AS to_props "
                     "FROM kg_edges e JOIN kg_nodes n ON e.to_node_id = n.node_id "
                     "WHERE e.from_node_id = ?",
@@ -1545,8 +1552,8 @@ class SQLiteBackend(StorageBackend):
         """BFS/DFS traversal up to max_depth.  Returns list of paths."""
 
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT node_id FROM kg_nodes WHERE entity_type = ? AND entity_value = ?",
                 (start_type, start_value),
             )
@@ -1564,8 +1571,8 @@ class SQLiteBackend(StorageBackend):
             visited.add(current_id)
 
             with self._write_lock:
-                self._check_open()
-                edges_cur = self._conn.execute(
+                conn = self._check_open()
+                edges_cur = conn.execute(
                     "SELECT e.edge_id, e.to_node_id, e.relationship, e.edge_type, e.note_id, e.properties, "
                     "nf.entity_type AS from_type, nf.entity_value AS from_value, "
                     "nt.entity_type AS to_type, nt.entity_value AS to_value "
@@ -1640,8 +1647,8 @@ class SQLiteBackend(StorageBackend):
     def get_entity_timeline(self, entity_type: str, entity_value: str) -> list[dict]:
         """Get temporal timeline of states for an entity via temporal edges."""
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT node_id FROM kg_nodes WHERE entity_type = ? AND entity_value = ?",
                 (entity_type, entity_value),
             )
@@ -1650,7 +1657,7 @@ class SQLiteBackend(StorageBackend):
                 return []
             node_id = row["node_id"]
 
-            edges_cur = self._conn.execute(
+            edges_cur = conn.execute(
                 "SELECT e.*, nt.entity_type AS to_type, nt.entity_value AS to_value "
                 "FROM kg_edges e JOIN kg_nodes nt ON e.to_node_id = nt.node_id "
                 "WHERE e.from_node_id = ? AND "
@@ -1670,14 +1677,14 @@ class SQLiteBackend(StorageBackend):
                     "to_entity": f"{erow['to_type']}:{erow['to_value']}",
                 }
             )
-        timeline.sort(key=lambda x: x["timestamp"] or "")
+        timeline.sort(key=itemgetter("timestamp"))
         return timeline
 
     def get_changes_since(self, timestamp: str) -> list[dict]:
         """Get all temporal edge changes since a given ISO-8601 timestamp."""
         with self._write_lock:
-            self._check_open()
-            edges_cur = self._conn.execute(
+            conn = self._check_open()
+            edges_cur = conn.execute(
                 "SELECT e.*, "
                 "nf.entity_type AS from_type, nf.entity_value AS from_value, "
                 "nt.entity_type AS to_type, nt.entity_value AS to_value "
@@ -1705,8 +1712,8 @@ class SQLiteBackend(StorageBackend):
     def get_kg_node_by_id(self, node_id: str) -> dict | None:
         """Lookup a KG node by its internal node_id."""
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute("SELECT * FROM kg_nodes WHERE node_id = ?", (node_id,))
+            conn = self._check_open()
+            cur = conn.execute("SELECT * FROM kg_nodes WHERE node_id = ?", (node_id,))
             row = cur.fetchone()
         if row is None:
             return None
@@ -1733,8 +1740,8 @@ class SQLiteBackend(StorageBackend):
         """BFS over outgoing causal edges — traces forward from cause to effects."""
 
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT node_id FROM kg_nodes WHERE entity_type = ? AND entity_value = ?",
                 (entity_type, entity_value),
             )
@@ -1754,8 +1761,8 @@ class SQLiteBackend(StorageBackend):
             visited.add(current_id)
 
             with self._write_lock:
-                self._check_open()
-                edges_cur = self._conn.execute(
+                conn = self._check_open()
+                edges_cur = conn.execute(
                     "SELECT * FROM kg_edges WHERE from_node_id = ? AND edge_type = 'causal'",
                     (current_id,),
                 )
@@ -1793,8 +1800,8 @@ class SQLiteBackend(StorageBackend):
         """BFS over incoming causal edges — traces back to root causes."""
 
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT node_id FROM kg_nodes WHERE entity_type = ? AND entity_value = ?",
                 (entity_type, entity_value),
             )
@@ -1814,8 +1821,8 @@ class SQLiteBackend(StorageBackend):
             visited.add(current_id)
 
             with self._write_lock:
-                self._check_open()
-                edges_cur = self._conn.execute(
+                conn = self._check_open()
+                edges_cur = conn.execute(
                     "SELECT * FROM kg_edges WHERE to_node_id = ? AND edge_type = 'causal'",
                     (current_id,),
                 )
@@ -1843,7 +1850,8 @@ class SQLiteBackend(StorageBackend):
 
     def add_entity_mapping(self, entity_type: str, entity_value: str, note_id: str) -> None:
         with self.write_transaction():
-            self._conn.execute(
+            conn = self._check_open()
+            conn.execute(
                 "INSERT OR IGNORE INTO entity_index (entity_type, entity_value, note_id) "
                 "VALUES (?, ?, ?)",
                 (entity_type, entity_value, note_id),
@@ -1851,17 +1859,18 @@ class SQLiteBackend(StorageBackend):
 
     def remove_entity_mappings_for_note(self, note_id: str) -> None:
         with self.write_transaction():
-            self._conn.execute("DELETE FROM entity_index WHERE note_id = ?", (note_id,))
+            conn = self._check_open()
+            conn.execute("DELETE FROM entity_index WHERE note_id = ?", (note_id,))
 
     def existing_note_ids(self, ids: list[str]) -> set[str]:
         """Resolve legacy index entries in batches against this store."""
-        found = set()
+        found: set[str] = set()
         with self._write_lock:
-            self._check_open()
+            conn = self._check_open()
             for offset in range(0, len(ids), 500):
                 batch = ids[offset : offset + 500]
                 placeholders = ",".join("?" for _ in batch)
-                rows = self._conn.execute(
+                rows = conn.execute(
                     f"SELECT id FROM notes WHERE id IN ({placeholders})",  # noqa: S608
                     batch,
                 )
@@ -1870,8 +1879,8 @@ class SQLiteBackend(StorageBackend):
 
     def get_note_ids_for_entity(self, entity_type: str, entity_value: str) -> list[str]:
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT note_id FROM entity_index WHERE entity_type = ? AND entity_value = ?",
                 (entity_type, entity_value),
             )
@@ -1881,8 +1890,8 @@ class SQLiteBackend(StorageBackend):
     def search_entities(self, query: str, limit: int = 10) -> dict[str, list[str]]:
         """Prefix search across entity types."""
         with self._write_lock:
-            self._check_open()
-            cur = self._conn.execute(
+            conn = self._check_open()
+            cur = conn.execute(
                 "SELECT DISTINCT entity_type, entity_value FROM entity_index "
                 "WHERE entity_value LIKE ? LIMIT ?",
                 (f"{query}%", limit),
@@ -1905,10 +1914,10 @@ class SQLiteBackend(StorageBackend):
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         dest = f"{output_path}/zettelforge_{ts}.db"
         with self._write_lock:
-            self._check_open()
+            conn = self._check_open()
             dst = sqlite3.connect(dest)
             try:
-                self._conn.backup(dst)
+                conn.backup(dst)
             finally:
                 dst.close()
         log_file_activity(dest, "Create", actor="SQLiteBackend.export_snapshot")

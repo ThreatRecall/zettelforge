@@ -43,7 +43,7 @@ class GovernanceValidator:
         governance_dir: Path | None = None,
         pii_config: PIIConfig | None = None,
         limits_config: LimitsConfig | None = None,
-    ):
+    ) -> None:
         self.governance_dir = governance_dir
         self.rules = self._load_governance_rules()
         self._pii = None
@@ -85,7 +85,7 @@ class GovernanceValidator:
         }
         return rules
 
-    def validate_operation(self, operation: str, data: Any = None) -> tuple[bool, list[str]]:
+    def validate_operation(self, operation: str, data: object = None) -> tuple[bool, list[str]]:
         """
         Validate an operation against governance rules.
 
@@ -169,7 +169,7 @@ class GovernanceValidator:
 
         return content
 
-    def enforce(self, operation: str, data: Any = None) -> str:
+    def enforce(self, operation: str, data: object = None) -> str:
         """Enforce governance.
 
         For ``remember`` operations, returns (possibly redacted) content.

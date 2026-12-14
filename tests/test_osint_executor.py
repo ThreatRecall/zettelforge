@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from zettelforge import osint as _osint  # noqa: F401 -- side effects
 from zettelforge.knowledge_graph import KnowledgeGraph
 from zettelforge.osint import entity_resolver
 from zettelforge.osint.collectors.infrastructure import bgp_collector

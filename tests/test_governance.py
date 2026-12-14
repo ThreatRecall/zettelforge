@@ -4,7 +4,6 @@ Test suite for ZettelForge governance validation (GOV-007, GOV-011 compliant)
 
 import pytest
 from zettelforge.governance_validator import GovernanceValidator, GovernanceViolationError
-from zettelforge.note_schema import MemoryNote, Content, Semantic, Embedding, Metadata
 
 
 def test_governance_validation():
@@ -104,7 +103,7 @@ def test_recall_timeout_returns_empty_on_timeout():
     """When recall times out, return empty list instead of hanging."""
     import os
 
-    from zettelforge.config import get_config, reload_config
+    from zettelforge.config import reload_config
     from zettelforge import MemoryManager
 
     # Set an extremely short timeout

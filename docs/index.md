@@ -31,7 +31,7 @@ Use Python **3.11+** and follow the [upgrade guide](how-to/upgrade.md).
 **Prefer a browser?** Follow the [illustrated web walkthrough](how-to/use-web-interface.md)
 to start the local dashboard, save a report, check its source and explore its
 connections. The web app runs from a source checkout. Install the dependencies
-with `python -m pip install -e ".[web]"` and start it with `python web/app.py`.
+with `python -m pip install -e ".[web]"`, set `ZETTELFORGE_WEB_API_KEY` and start it with `python web/app.py`.
 
 **Evaluating relationship quality?** [Spec 008](https://github.com/ThreatRecall/zettelforge/blob/master/specs/008-entity-resolution-precision/spec.md)
 proposes better entity recognition, endpoint resolution and a blinded study.

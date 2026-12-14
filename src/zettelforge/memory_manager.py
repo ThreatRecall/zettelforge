@@ -21,7 +21,7 @@ import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 import structlog
 
@@ -63,8 +63,13 @@ from zettelforge.telemetry import get_telemetry
 from zettelforge.vector_memory import preload_embedding_model
 from zettelforge.vector_retriever import VectorRetriever
 
+if TYPE_CHECKING:
+    from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+_EdgeIdentity = tuple[str, str, str, str, str]
+
 # ── Reranker singletons (one per configured model) ──────────────────────────
-_rerankers: dict[str, object] = {}
+_rerankers: dict[str, "TextCrossEncoder"] = {}
 _reranker_lock = threading.Lock()
 
 # Process-wide registry of live MemoryManager enrichment worker IDs so concurrent
@@ -88,7 +93,7 @@ def _get_active_worker_ids() -> set[str]:
         return set(_ACTIVE_WORKER_IDS)
 
 
-def _has_valid_memory_defense_vector(note: Any) -> bool:
+def _has_valid_memory_defense_vector(note: MemoryNote) -> bool:
     embedding = getattr(note, "embedding", None)
     vector = getattr(embedding, "vector", None)
     if not isinstance(vector, list) or not vector:
@@ -135,7 +140,7 @@ def _distinct_passages(notes: list[MemoryNote]) -> list[MemoryNote]:
     return first + others
 
 
-def _get_reranker():
+def _get_reranker() -> "TextCrossEncoder":
     """Get or create the configured cross-encoder reranker (loads once per model)."""
     retrieval_cfg = get_config().retrieval
     model = retrieval_cfg.rerank_model
@@ -179,7 +184,7 @@ class MemoryManager:
             note_lookup=self.store.get_note_by_id,
         )
 
-    def __init__(self, jsonl_path: str | None = None, lance_path: str | None = None):
+    def __init__(self, jsonl_path: str | None = None, lance_path: str | None = None) -> None:
         # Derive data_dir from jsonl_path if provided (tests pass custom paths)
         _data_dir = None
         if jsonl_path:
@@ -190,11 +195,6 @@ class MemoryManager:
         # Primary storage: SQLite backend for notes, KG, and entities
         self.store = get_storage_backend(data_dir=_data_dir)
         self.store.initialize()
-
-        # Backward-compat alias: callers (evolver, updater, consolidation) use
-        # store._rewrite_note() -- delegate to the public rewrite_note() method.
-        if not hasattr(self.store, "_rewrite_note"):
-            self.store._rewrite_note = self.store.rewrite_note
 
         # LanceDB access: keep a MemoryStore for vector indexing only
         self._chunk_buffer = threading.local()
@@ -268,6 +268,38 @@ class MemoryManager:
         # leaves enrichment ledger rows non-terminal after a clean exit.
         atexit.register(self.store.close)
         atexit.register(self._drain_enrichment_queue)
+
+    @overload
+    def remember(
+        self,
+        content: str,
+        source_type: str = ...,
+        source_ref: str = ...,
+        domain: str = ...,
+        evolve: Literal[False] = False,
+        sync: bool = ...,
+        metadata: Metadata | None = ...,
+        *,
+        tlp: str | None = ...,
+        prefer_written: bool = ...,
+    ) -> tuple[MemoryNote, str]:
+        """Return the stored note for a direct write."""
+
+    @overload
+    def remember(
+        self,
+        content: str,
+        source_type: str = ...,
+        source_ref: str = ...,
+        domain: str = ...,
+        evolve: bool = ...,
+        sync: bool = ...,
+        metadata: Metadata | None = ...,
+        *,
+        tlp: str | None = ...,
+        prefer_written: bool = ...,
+    ) -> tuple[MemoryNote | None, str]:
+        """Evolution can finish without writing a note."""
 
     def remember(
         self,
@@ -748,9 +780,9 @@ class MemoryManager:
                 # Rehydrate after commit to include any simultaneous corrections.
                 self._lance_store.index_chunks(
                     [
-                        current
+                        stored_note
                         for nid in pending
-                        if (current := self.store.get_note_by_id(nid)) is not None
+                        if (stored_note := self.store.get_note_by_id(nid)) is not None
                     ]
                 )
         return notes
@@ -1288,6 +1320,8 @@ class MemoryManager:
                             node = self.store.get_kg_node_by_id(edge.get(endpoint, ""))
                             if node and node.get("entity_type") == "note":
                                 nid = node.get("entity_value")
+                                if not isinstance(nid, str):
+                                    continue
                                 note = self.store.get_note_by_id(nid)
                                 if (
                                     note
@@ -1684,9 +1718,6 @@ class MemoryManager:
         summary = {"replayed": 0, "dead_lettered": 0, "cancelled": 0}
         claim_jobs = getattr(self.store, "claim_enrichment_jobs", None)
         list_jobs = getattr(self.store, "list_enrichment_jobs", None)
-        if not callable(claim_jobs) and not callable(list_jobs):
-            self._has_unreplayed_orphans = False
-            return summary
 
         mark_terminal = getattr(self.store, "mark_enrichment_job_terminal", None)
         release_claim = getattr(self.store, "release_enrichment_job_claim", None)
@@ -1708,7 +1739,7 @@ class MemoryManager:
                     except Exception:
                         self._logger.debug("enrichment_replay_claim_failed", exc_info=True)
                         return summary
-                else:
+                elif callable(list_jobs):
                     batch = []
                     has_more = False
                     for state in ("queued", "running"):
@@ -1719,6 +1750,9 @@ class MemoryManager:
                                 "enrichment_replay_list_failed", state=state, exc_info=True
                             )
                             return summary
+                else:
+                    self._has_unreplayed_orphans = False
+                    return summary
 
                 if not batch:
                     self._has_unreplayed_orphans = False
@@ -1781,14 +1815,14 @@ class MemoryManager:
             self._logger.info("enrichment_jobs_replayed", **summary)
         return summary
 
-    def _source_relationships(self, note: MemoryNote) -> dict[tuple[str, ...], dict]:
+    def _source_relationships(self, note: MemoryNote) -> dict[_EdgeIdentity, dict]:
         """Resolve source claims before the writer lock. A strict claim takes priority."""
         if note.metadata.domain not in {"cti", "threat_intel"}:
             return {}
         from zettelforge.relationship_extractor import extract_relationships
 
         text = note.content.raw
-        claims: dict[tuple[str, ...], dict] = {}
+        claims: dict[_EdgeIdentity, dict] = {}
         for ft, fv, tt, tv, rel, start, end in explicit_relations(text, self.resolver):
             claims[ft, fv, tt, tv, rel] = {
                 "edge_type": "asserted",
@@ -1819,7 +1853,7 @@ class MemoryManager:
         self,
         note: MemoryNote,
         resolved_entities: dict[str, list[str]],
-        relationships: dict[tuple[str, ...], dict],
+        relationships: dict[_EdgeIdentity, dict],
     ) -> None:
         from zettelforge.entity_indexer import EntityExtractor
 

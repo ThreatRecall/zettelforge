@@ -6,10 +6,8 @@ All structured-output call sites delegate here instead of inline regex+json.load
 """
 
 import json
-import logging
 import re
-
-_logger = logging.getLogger("zettelforge.json_parse")
+from typing import Literal, overload
 
 _parse_stats = {"success": 0, "failure": 0}
 _THINKING_TAG_RE = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
@@ -18,6 +16,21 @@ _THINKING_TAG_RE = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL |
 def strip_thinking_tags(raw: str) -> str:
     """Remove reasoning-model thinking blocks before JSON extraction."""
     return _THINKING_TAG_RE.sub("", raw)
+
+
+@overload
+def extract_json(raw: str | None, expect: Literal["object"] = "object") -> dict | None:
+    """Extract a JSON object."""
+
+
+@overload
+def extract_json(raw: str | None, expect: Literal["array"]) -> list | None:
+    """Extract a JSON array."""
+
+
+@overload
+def extract_json(raw: str | None, expect: str) -> dict | list | None:
+    """Select the expected shape at runtime."""
 
 
 def extract_json(raw: str | None, expect: str = "object") -> dict | list | None:
@@ -51,10 +64,8 @@ def extract_json(raw: str | None, expect: str = "object") -> dict | list | None:
 
     try:
         result = json.loads(match.group(0))
-        if expect == "array" and not isinstance(result, list):
-            _parse_stats["failure"] += 1
-            return None
-        if expect == "object" and not isinstance(result, dict):
+        expected_type = list if expect == "array" else dict
+        if not isinstance(result, expected_type):
             _parse_stats["failure"] += 1
             return None
         _parse_stats["success"] += 1

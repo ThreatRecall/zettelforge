@@ -7,6 +7,7 @@ unreranked tail.
 
 import pytest
 
+import zettelforge.memory_manager as mmod
 from zettelforge.config import get_config, reload_config
 
 
@@ -29,9 +30,7 @@ class _FakeReranker:
 
 
 def _corpus_manager(tmp_path):
-    from zettelforge.memory_manager import MemoryManager
-
-    mm = MemoryManager(
+    mm = mmod.MemoryManager(
         jsonl_path=str(tmp_path / 'notes.jsonl'),
         lance_path=str(tmp_path / 'vec'),
     )
@@ -46,8 +45,6 @@ def _corpus_manager(tmp_path):
 
 
 def test_rerank_receives_bounded_candidates_and_doc_chars(tmp_path, monkeypatch):
-    import zettelforge.memory_manager as mmod
-
     fake = _FakeReranker()
     monkeypatch.setattr(mmod, '_get_reranker', lambda: fake)
     cfg = get_config()
@@ -64,8 +61,6 @@ def test_rerank_receives_bounded_candidates_and_doc_chars(tmp_path, monkeypatch)
 
 
 def test_rerank_disabled_skips_reranker(tmp_path, monkeypatch):
-    import zettelforge.memory_manager as mmod
-
     fake = _FakeReranker()
     monkeypatch.setattr(mmod, '_get_reranker', lambda: fake)
     monkeypatch.setattr(get_config().retrieval, 'rerank_enabled', False)
@@ -78,8 +73,6 @@ def test_rerank_disabled_skips_reranker(tmp_path, monkeypatch):
 
 
 def test_rerank_tail_preserves_blended_order(tmp_path, monkeypatch):
-    import zettelforge.memory_manager as mmod
-
     fake = _FakeReranker()
     monkeypatch.setattr(mmod, '_get_reranker', lambda: fake)
     cfg = get_config()

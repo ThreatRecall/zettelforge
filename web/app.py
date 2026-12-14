@@ -3,7 +3,7 @@ ZettelForge Web UI — FastAPI backend + RFC-015 management SPA.
 
 A management interface for ZettelForge's CTI memory system.
 
-Usage:
+Usage (set ZETTELFORGE_WEB_API_KEY first):
     python web/app.py                    # Start on port 8088
     python web/app.py --port 9000        # Custom port
     uvicorn web.app:app --reload         # Dev mode
@@ -27,7 +27,7 @@ import secrets
 import sys
 import threading
 import time
-from collections import defaultdict, deque
+from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, List, Optional
@@ -47,7 +47,7 @@ sys.path.insert(0, str(_repo_root / "src"))
 os.environ.setdefault("ZETTELFORGE_BACKEND", "sqlite")
 
 from zettelforge import MemoryManager, __version__  # noqa: E402
-from zettelforge.config import get_config, reload_config, _apply_yaml  # noqa: E402
+from zettelforge.config import get_config, _apply_yaml  # noqa: E402
 from zettelforge.edition import edition_name, is_enterprise  # noqa: E402
 from zettelforge.knowledge_graph import get_knowledge_graph  # noqa: E402
 from zettelforge.note_schema import MemoryNote
@@ -84,7 +84,7 @@ RECALL_PREVIEW_CHARS = 500
 MAX_CONTENT_CHARS = int(os.environ.get("ZETTELFORGE_WEB_MAX_CONTENT_CHARS", "50000"))
 MAX_K = int(os.environ.get("ZETTELFORGE_WEB_MAX_K", "50"))
 MAX_SYNC_LIMIT = int(os.environ.get("ZETTELFORGE_WEB_MAX_SYNC_LIMIT", "200"))
-API_KEY = os.environ.get("ZETTELFORGE_WEB_API_KEY", "")
+API_KEY = os.environ.get("ZETTELFORGE_WEB_API_KEY", "").strip()
 RATE_LIMIT_PER_MINUTE = int(os.environ.get("ZETTELFORGE_WEB_RATE_LIMIT_PER_MINUTE", "60"))
 WRITE_CONCURRENCY = int(os.environ.get("ZETTELFORGE_WEB_WRITE_CONCURRENCY", "2"))
 SYNTHESIS_FORMATS = {
@@ -95,7 +95,7 @@ SYNTHESIS_FORMATS = {
 }
 
 _rate_lock = threading.Lock()
-_rate_windows = defaultdict(deque)
+_rate_window: deque[float] = deque()
 _write_slots = threading.BoundedSemaphore(max(1, WRITE_CONCURRENCY))
 
 
@@ -130,21 +130,11 @@ class SyncRequest(BaseModel):
 # ── API endpoints ────────────────────────────────────────────────────────────
 
 
-def _client_ip(request: Request) -> str:
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
-
-
-def _is_loopback(host: str) -> bool:
-    return host in {"127.0.0.1", "::1", "localhost", "testclient"}
-
-
-def _check_rate_limit(key: str) -> None:
+def _check_rate_limit() -> None:
     now = time.monotonic()
     window_start = now - 60
     with _rate_lock:
-        hits = _rate_windows[key]
+        hits = _rate_window
         while hits and hits[0] < window_start:
             hits.popleft()
         if len(hits) >= RATE_LIMIT_PER_MINUTE:
@@ -156,30 +146,28 @@ def _check_rate_limit(key: str) -> None:
 
 
 async def require_api_guard(
-    request: Request,
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
     authorization: Optional[str] = Header(default=None),
 ) -> None:
-    client_ip = _client_ip(request)
+    if not API_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Web API authentication is not configured",
+        )
+
     supplied_key = x_api_key
     if not supplied_key and authorization:
         scheme, _, value = authorization.partition(" ")
         if scheme.lower() == "bearer":
             supplied_key = value
 
-    if API_KEY:
-        if not supplied_key or not secrets.compare_digest(supplied_key, API_KEY):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Valid API key required",
-            )
-    elif not _is_loopback(client_ip):
+    if not supplied_key or not secrets.compare_digest(supplied_key.encode(), API_KEY.encode()):
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Set ZETTELFORGE_WEB_API_KEY before exposing the web API",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Valid API key required",
         )
 
-    _check_rate_limit(supplied_key or client_ip)
+    _check_rate_limit()
 
 
 def _log_and_get_error_id(event: str) -> str:
@@ -905,9 +893,8 @@ async def log_stream():
                 stat = log_file.stat()
                 seen_inodes = stat.st_ino
                 last_size = stat.st_size
-                # Seek to end
-        except Exception:
-            pass
+        except OSError:
+            logger.debug("Log unavailable at stream startup, will retry")
 
         while True:
             try:
@@ -1028,8 +1015,8 @@ if __name__ == "__main__":
     parser.add_argument("--host", default="127.0.0.1")
     args = parser.parse_args()
 
-    if args.host in {"0.0.0.0", "::"} and not API_KEY:
-        parser.error("Set ZETTELFORGE_WEB_API_KEY before binding the web app to all interfaces")
+    if not API_KEY:
+        parser.error("Set ZETTELFORGE_WEB_API_KEY before starting the web app")
 
     import uvicorn
 

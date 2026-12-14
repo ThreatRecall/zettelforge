@@ -46,9 +46,9 @@ from __future__ import annotations
 import json
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
 
 from zettelforge.config import get_config
 from zettelforge.log import get_logger
@@ -61,6 +61,7 @@ _logger = get_logger("zettelforge.neo4j_knowledge_graph")
 # Return type of a transaction function, threaded through the executor helpers
 # so the concrete return type flows out of execute_read/execute_write.
 _T = TypeVar("_T")
+_P = ParamSpec("_P")
 
 
 class Neo4jUnavailableError(RuntimeError):
@@ -144,22 +145,34 @@ class Neo4jKnowledgeGraph:
             _logger.info("neo4j_driver_connected", uri=self._uri, database=self._database)
             return driver
 
-    def _execute_write(self, fn: Callable[..., _T], **kwargs: Any) -> _T:
+    def _execute_write(
+        self,
+        fn: Callable[Concatenate[ManagedTransaction, _P], _T],
+        *args: _P.args,
+        **kwargs: _P.kwargs,
+    ) -> _T:
         driver = self._get_driver()
         try:
             with driver.session(database=self._database) as session:
-                return session.execute_write(fn, **kwargs)
+                result: _T = session.execute_write(fn, *args, **kwargs)
+                return result
         except Neo4jUnavailableError:
             raise
         except Exception as exc:
             _logger.error("neo4j_write_failed", error=str(exc))
             raise Neo4jUnavailableError(f"Neo4j write failed: {exc}") from exc
 
-    def _execute_read(self, fn: Callable[..., _T], **kwargs: Any) -> _T:
+    def _execute_read(
+        self,
+        fn: Callable[Concatenate[ManagedTransaction, _P], _T],
+        *args: _P.args,
+        **kwargs: _P.kwargs,
+    ) -> _T:
         driver = self._get_driver()
         try:
             with driver.session(database=self._database) as session:
-                return session.execute_read(fn, **kwargs)
+                result: _T = session.execute_read(fn, *args, **kwargs)
+                return result
         except Neo4jUnavailableError:
             raise
         except Exception as exc:
@@ -210,11 +223,13 @@ class Neo4jKnowledgeGraph:
         return json.dumps(properties or {})
 
     @staticmethod
-    def _decode_props(raw: Any) -> dict[str, Any]:
+    def _decode_props(raw: object) -> dict[str, Any]:
         if not raw:
             return {}
         if isinstance(raw, dict):
             return raw
+        if not isinstance(raw, (str, bytes, bytearray)):
+            return {}
         try:
             decoded = json.loads(raw)
         except (TypeError, ValueError):
@@ -222,7 +237,7 @@ class Neo4jKnowledgeGraph:
         return decoded if isinstance(decoded, dict) else {}
 
     @classmethod
-    def _node_out(cls, n: Any) -> dict[str, Any]:
+    def _node_out(cls, n: Mapping[str, object]) -> dict[str, Any]:
         """Map a Neo4j node record to the default backend's node dict shape."""
         return {
             "node_id": n["node_id"],
@@ -234,7 +249,7 @@ class Neo4jKnowledgeGraph:
         }
 
     @classmethod
-    def _edge_out(cls, r: Any) -> dict[str, Any]:
+    def _edge_out(cls, r: Mapping[str, object]) -> dict[str, Any]:
         """Map a Neo4j relationship record to the default backend's edge dict shape."""
         return {
             "edge_id": r["edge_id"],

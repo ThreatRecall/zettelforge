@@ -539,7 +539,7 @@ class EntityExtractor:
             "activity",
             "temporal",
         ]
-        empty = {t: [] for t in conversational_types}
+        empty: dict[str, list[str]] = {t: [] for t in conversational_types}
 
         if len(text.strip()) < 10:
             return empty
@@ -585,12 +585,10 @@ class EntityExtractor:
         return self._parse_ner_output_from_parsed(parsed, output, expected_types)
 
     def _parse_ner_output_from_parsed(
-        self, parsed, output: str, expected_types: list[str]
+        self, parsed: dict | list | None, output: str, expected_types: list[str]
     ) -> dict[str, list[str]]:
         """Build normalized entity dict from a pre-parsed JSON object."""
-        empty = {t: [] for t in expected_types}
-
-        if parsed is None:
+        if not isinstance(parsed, dict):
             raw = output or ""
             _logger.warning(
                 "parse_failed",
@@ -599,7 +597,7 @@ class EntityExtractor:
                 raw=raw[:240],
                 raw_chars=len(raw),
             )
-            return empty
+            return {t: [] for t in expected_types}
 
         # Normalize values
         results: dict[str, list[str]] = {}
@@ -765,7 +763,7 @@ def explicit_relations(
 class EntityIndexer:
     """Index notes by entities for fast lookup"""
 
-    def __init__(self, index_path: str | None = None):
+    def __init__(self, index_path: str | Path | None = None) -> None:
         from zettelforge.memory_store import get_default_data_dir
 
         if index_path is None:

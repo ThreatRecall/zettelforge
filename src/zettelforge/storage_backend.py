@@ -38,47 +38,51 @@ class StorageBackend(ABC):
     @abstractmethod
     def write_note(self, note: MemoryNote) -> None:
         """Persist a new note.  Must assign note.id if empty."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def rewrite_note(self, note: MemoryNote) -> None:
         """Update an existing note in place (atomic)."""
-        ...
+        raise NotImplementedError
+
+    def _rewrite_note(self, note: MemoryNote) -> None:
+        """Support callers using the legacy MemoryStore update method."""
+        self.rewrite_note(note)
 
     @abstractmethod
     def get_note_by_id(self, note_id: str) -> MemoryNote | None:
         """O(1) lookup by note ID."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def get_note_by_source_ref(self, source_ref: str) -> MemoryNote | None:
         """O(1) lookup by source_ref.  Returns None if not found."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def iterate_notes(self) -> Iterator[MemoryNote]:
         """Yield all notes.  Used by entity index rebuild, exports."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def get_notes_by_domain(self, domain: str) -> list[MemoryNote]:
         """All notes in a domain.  Used by vector retriever domain filter."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def get_recent_notes(self, limit: int = 10) -> list[MemoryNote]:
         """Most recent notes by created_at."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def count_notes(self) -> int:
         """Total note count."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def delete_note(self, note_id: str) -> bool:
         """Delete a note by ID.  Returns True if the note existed."""
-        ...
+        raise NotImplementedError
 
     def promote_consolidated(self, candidate: MemoryNote) -> bool:
         """Promote only the observed version. Never restore a missing or superseded row."""
@@ -116,7 +120,7 @@ class StorageBackend(ABC):
         Called by rebuild_index.py when re-embedding notes with a new model.
         Must update both the persistence layer and the LanceDB table.
         """
-        ...
+        raise NotImplementedError
 
     # ── Knowledge Graph Operations ───────────────────────────────────────
 
@@ -128,7 +132,7 @@ class StorageBackend(ABC):
         properties: dict | None = None,
     ) -> str:
         """Add or update a KG node.  Returns node_id."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def add_kg_edge(
@@ -147,12 +151,12 @@ class StorageBackend(ABC):
         (from, to, relationship, note_id) -- allowing multiple notes to
         independently assert the same relationship.
         """
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def get_kg_node(self, entity_type: str, entity_value: str) -> dict | None:
         """Lookup a KG node by type + value."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def get_kg_neighbors(
@@ -162,7 +166,7 @@ class StorageBackend(ABC):
         relationship: str | None = None,
     ) -> list[dict]:
         """Get adjacent nodes via outgoing edges."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def traverse_kg(
@@ -172,17 +176,17 @@ class StorageBackend(ABC):
         max_depth: int = 2,
     ) -> list[list[dict]]:
         """BFS/DFS traversal up to max_depth.  Returns list of paths."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def get_entity_timeline(self, entity_type: str, entity_value: str) -> list[dict]:
         """Get temporal timeline of states for an entity."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def get_changes_since(self, timestamp: str) -> list[dict]:
         """Get all entity changes since a given ISO-8601 timestamp."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def get_kg_node_by_id(self, node_id: str) -> dict | None:
@@ -190,7 +194,7 @@ class StorageBackend(ABC):
 
         Needed by provenance_chain() which accesses nodes by ID directly.
         """
-        ...
+        raise NotImplementedError
 
     def get_recent_notes_by_domain(self, domain: str, limit: int) -> list[MemoryNote]:
         """Most recent notes in a domain (newest first), capped at limit.
@@ -241,9 +245,11 @@ class StorageBackend(ABC):
         entity_value: str,
         max_depth: int = 3,
         max_visited: int = 50,
+        *,
+        max_tlp: str | None = None,
     ) -> list[dict]:
         """BFS over outgoing causal edges — traces forward from cause to effects."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def get_incoming_causal(
@@ -252,43 +258,45 @@ class StorageBackend(ABC):
         entity_value: str,
         max_depth: int = 3,
         max_visited: int = 50,
+        *,
+        max_tlp: str | None = None,
     ) -> list[dict]:
         """BFS over incoming causal edges — traces back to root causes."""
-        ...
+        raise NotImplementedError
 
     # ── Entity Index Operations ──────────────────────────────────────────
 
     @abstractmethod
     def add_entity_mapping(self, entity_type: str, entity_value: str, note_id: str) -> None:
         """Map an entity occurrence to a note ID."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def remove_entity_mappings_for_note(self, note_id: str) -> None:
         """Remove all entity mappings for a given note."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def get_note_ids_for_entity(self, entity_type: str, entity_value: str) -> list[str]:
         """Get note IDs associated with an entity."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def search_entities(self, query: str, limit: int = 10) -> dict[str, list[str]]:
         """Prefix search across entity types.  Returns type -> matching values."""
-        ...
+        raise NotImplementedError
 
     # ── Lifecycle ────────────────────────────────────────────────────────
 
     @abstractmethod
     def initialize(self) -> None:
         """Perform any one-time setup (create tables, warm caches, etc.)."""
-        ...
+        raise NotImplementedError
 
     @abstractmethod
     def close(self) -> None:
         """Flush pending writes and release resources."""
-        ...
+        raise NotImplementedError
 
     def health_check(self) -> dict[str, Any]:
         """Return backend health status.  Override for richer diagnostics."""
@@ -297,4 +305,4 @@ class StorageBackend(ABC):
     @abstractmethod
     def export_snapshot(self, output_path: str) -> None:
         """Export full state for backup / cold storage."""
-        ...
+        raise NotImplementedError

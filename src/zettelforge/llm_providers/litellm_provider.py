@@ -16,9 +16,12 @@ Usage::
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from zettelforge.log import get_logger
+
+if TYPE_CHECKING:
+    from litellm import ModelResponse
 
 _DEFAULT_MODEL = "gpt-4o-mini"
 _PREVIEW_CHARS = 240
@@ -26,7 +29,14 @@ _PREVIEW_CHARS = 240
 _logger = get_logger("zettelforge.llm.litellm")
 
 
-def _import_litellm() -> Any:
+class _LiteLLM(Protocol):
+    suppress_debug_info: bool
+
+    def completion(self, **kwargs: object) -> ModelResponse:
+        """Run a non-streaming completion."""
+
+
+def _import_litellm() -> _LiteLLM:
     """Import litellm or raise an actionable ImportError.
 
     Side-effect-free; suppression of the noisy ``Provider List`` banner is
@@ -42,7 +52,7 @@ def _import_litellm() -> Any:
             "LiteLLM provider requires the litellm package. "
             "Install with: pip install zettelforge[litellm]"
         ) from exc
-    return litellm
+    return cast(_LiteLLM, litellm)
 
 
 class LiteLLMProvider:
@@ -74,7 +84,7 @@ class LiteLLMProvider:
         api_key: str = "",
         timeout: float = 60.0,
         max_retries: int = 2,
-        **_: Any,
+        **_: object,
     ) -> None:
         self._model = model or _DEFAULT_MODEL
         self._api_key = api_key

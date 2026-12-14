@@ -1,6 +1,5 @@
 """Tests for shared JSON parsing utility."""
 
-import pytest
 from zettelforge.json_parse import (
     extract_json,
     get_parse_stats,

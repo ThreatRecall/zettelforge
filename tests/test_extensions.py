@@ -1,9 +1,7 @@
 """Tests for extension loader."""
 
 import os
-import sys
 from unittest.mock import patch
-import pytest
 from zettelforge.extensions import has_extension, get_extension, load_extensions, reset_extensions
 
 

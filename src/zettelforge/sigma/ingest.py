@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -30,6 +30,10 @@ from zettelforge.sigma.parser import (
     parse_yaml,
 )
 
+if TYPE_CHECKING:
+    from zettelforge.memory_manager import MemoryManager
+    from zettelforge.note_schema import MemoryNote
+
 _log = logging.getLogger(__name__)
 
 # What the caller may pass as ``rule`` — a parsed dict, a raw YAML string, or
@@ -39,12 +43,12 @@ RuleSource = dict | str | Path
 
 def ingest_rule(
     rule: RuleSource,
-    mm: Any,
+    mm: MemoryManager,
     *,
     domain: str = "detection",
     source_ref: str | None = None,
     sync: bool = True,
-) -> tuple[Any, list[dict[str, Any]]]:
+) -> tuple[MemoryNote, list[dict[str, Any]]]:
     """Ingest a single Sigma rule.
 
     Args:
@@ -122,7 +126,7 @@ def ingest_rule(
 
 def ingest_rules_dir(
     path: str | Path,
-    mm: Any,
+    mm: MemoryManager,
     *,
     glob: str = "**/*.yml",
     domain: str = "detection",
@@ -227,7 +231,7 @@ def _build_content(rule_dict: dict[str, Any], entity: SigmaRule) -> str:
     return f"{body.rstrip()}\n\n{summary}\n"
 
 
-def _persist_relations(mm: Any, relations: list[dict[str, Any]], note_id: str) -> None:
+def _persist_relations(mm: MemoryManager, relations: list[dict[str, Any]], note_id: str) -> None:
     """Write each relation dict into the KG via the storage backend."""
     store = getattr(mm, "store", None)
     if store is None or not hasattr(store, "add_kg_edge"):

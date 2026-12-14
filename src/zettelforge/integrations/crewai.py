@@ -163,14 +163,16 @@ def _format_synthesis_result(result: dict[str, Any]) -> str:
     hands us a flatter result shape) we also look up the same keys directly on
     the outer dict.
     """
-    inner = result.get("synthesis") if isinstance(result.get("synthesis"), dict) else {}
+    inner = result.get("synthesis")
+    if not isinstance(inner, dict):
+        inner = {}
 
-    def _pick(key: str) -> Any:
+    def _pick(key: str) -> object:
         # Inner shape wins; fall through to outer for callers that pass the
         # flat synthesis payload directly.
         return inner.get(key) if inner.get(key) is not None else result.get(key)
 
-    answer: Any = _pick("answer") or _pick("summary")
+    answer = _pick("answer") or _pick("summary")
 
     # relationship_map carries both entities and relationships — both
     # contribute to the structured payload the agent reasons over. Combine
@@ -310,7 +312,10 @@ class ZettelForgeRememberTool(BaseTool):
             domain=self.domain,
             evolve=self.evolve,
             tlp=self.tlp,
+            prefer_written=True,
         )
+        if note is None:
+            return f"No note written, status={status}"
         entities = note.semantic.entities[:8]
         entity_summary = ", ".join(entities) if entities else "(none)"
         return (

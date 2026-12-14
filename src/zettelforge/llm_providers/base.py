@@ -56,4 +56,3 @@ class LLMProvider(Protocol):
         SDK, missing API key, etc.) SHOULD raise so they surface during
         startup rather than failing silently per call.
         """
-        ...

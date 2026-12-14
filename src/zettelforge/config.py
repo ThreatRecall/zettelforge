@@ -388,8 +388,8 @@ class WebConfig:
 
     enabled: bool = True
     # Not currently read to open a socket — the actual bind address comes
-    # from web/app.py's `--host` CLI arg (default 127.0.0.1, gated behind
-    # an API key for wider binds) or an explicit `--host` in deployment
+    # from web/app.py's `--host` CLI arg (default 127.0.0.1, API key
+    # required on all interfaces) or an explicit `--host` in deployment
     # tooling (e.g. the Docker image's 0.0.0.0). Kept here for the config
     # editor UI; default matches the safe CLI default rather than
     # advertising an all-interfaces bind.
@@ -524,7 +524,7 @@ def _load_yaml(path: Path) -> dict:
 
 def _parse_simple_yaml(path: Path) -> dict:
     """Minimal YAML parser for flat key: value pairs (no PyYAML dependency)."""
-    result = {}
+    result: dict[str, str | dict[str, str | bool | int | float]] = {}
     current_section = None
     with open(path) as f:
         for line in f:
@@ -533,8 +533,10 @@ def _parse_simple_yaml(path: Path) -> dict:
                 continue
             if not line.startswith(" ") and stripped.endswith(":"):
                 current_section = stripped[:-1]
-                result[current_section] = {}
+                section: dict[str, str | bool | int | float] = {}
+                result[current_section] = section
             elif current_section and ":" in stripped:
+                value: str | bool | int | float
                 key, _, value = stripped.partition(":")
                 key = key.strip()
                 value = value.strip()
@@ -551,14 +553,14 @@ def _parse_simple_yaml(path: Path) -> dict:
                     except ValueError:
                         with contextlib.suppress(ValueError):
                             value = float(value)
-                result[current_section][key] = value
+                section[key] = value
             elif ":" in stripped and current_section is None:
                 key, _, value = stripped.partition(":")
                 result[key.strip()] = value.strip()
     return result
 
 
-def _apply_yaml(cfg: ZettelForgeConfig, data: dict):
+def _apply_yaml(cfg: ZettelForgeConfig, data: dict) -> None:
     """Apply YAML dict to config dataclass."""
     if "storage" in data and isinstance(data["storage"], dict):
         for k, v in data["storage"].items():
@@ -699,7 +701,7 @@ def _apply_yaml(cfg: ZettelForgeConfig, data: dict):
                 setattr(cfg.retrieval_weights, k, v)
 
 
-def _apply_env(cfg: ZettelForgeConfig):
+def _apply_env(cfg: ZettelForgeConfig) -> None:
     """Apply environment variable overrides (highest priority)."""
     # Storage
     if v := os.environ.get("AMEM_DATA_DIR"):

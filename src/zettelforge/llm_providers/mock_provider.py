@@ -23,7 +23,7 @@ class MockProvider:
 
     name = "mock"
 
-    def __init__(self, responses: list[str] | None = None, **_: Any) -> None:
+    def __init__(self, responses: list[str] | None = None, **_: object) -> None:
         self._responses: list[str] = list(responses) if responses else ["mock response"]
         self._call_count = 0
         self.calls: list[dict[str, Any]] = []

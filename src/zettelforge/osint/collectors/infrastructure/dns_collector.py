@@ -16,7 +16,7 @@ Design notes:
 from __future__ import annotations
 
 import ipaddress
-from typing import Any
+from typing import TYPE_CHECKING
 
 from zettelforge.log import get_logger
 from zettelforge.osint.ontology import (
@@ -30,13 +30,18 @@ from zettelforge.osint.transform_registry import (
     TransformMetadata,
 )
 
+if TYPE_CHECKING:
+    from dns.name import Name
+    from dns.rdata import Rdata
+    from dns.resolver import Resolver
+
 _logger = get_logger("zettelforge.osint.collectors.dns")
 
 DEFAULT_TIMEOUT = 5.0
 DEFAULT_LIFETIME = 5.0
 
 
-def _make_resolver(timeout: float, lifetime: float) -> Any:
+def _make_resolver(timeout: float, lifetime: float) -> Resolver:
     """Return a dnspython ``Resolver`` or raise ``ImportError`` if missing.
 
     Isolated so tests can patch this single seam. dnspython is not strictly
@@ -51,7 +56,7 @@ def _make_resolver(timeout: float, lifetime: float) -> Any:
     return resolver
 
 
-def _resolve(resolver: Any, domain: str, rdtype: str) -> list[Any]:
+def _resolve(resolver: Resolver, domain: str | Name, rdtype: str) -> list[Rdata]:
     """Run a single resolve; absorb the documented "empty result" exceptions."""
     import dns.exception
     import dns.resolver
@@ -74,7 +79,7 @@ def _resolve(resolver: Any, domain: str, rdtype: str) -> list[Any]:
     return list(answer)
 
 
-def _reverse_pointer(ip: str) -> Any:
+def _reverse_pointer(ip: str) -> Name:
     """Return the dnspython reverse-pointer name for an IP. Seam for tests."""
     import dns.reversename
 

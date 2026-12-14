@@ -118,10 +118,6 @@ class TestMockProvider:
 
 # ---- OllamaProvider ----------------------------------------------------------
 
-# The ollama SDK is not a core dependency -- skip this class when it is
-# unavailable (e.g. the minimal CI environment without zettelforge[local]).
-pytest.importorskip("ollama", reason="ollama SDK not installed")
-
 
 class TestOllamaProvider:
     """Verify OllamaProvider wraps the ollama SDK Client correctly.
@@ -131,6 +127,10 @@ class TestOllamaProvider:
     server. Tests patch the ``Client`` class and inspect the call made
     on the returned instance.
     """
+
+    @pytest.fixture(autouse=True)
+    def require_sdk(self):
+        pytest.importorskip("ollama", reason="ollama SDK not installed")
 
     def test_generate_calls_ollama_with_expected_args(self):
         provider = OllamaProvider(model="qwen2.5:3b", url="http://host:11434")

@@ -16,6 +16,7 @@ Third-party packages can register additional providers via the
 from __future__ import annotations
 
 import contextlib
+from importlib.util import find_spec
 
 from zettelforge.llm_providers.base import LLMProvider, LLMProviderConfigurationError
 from zettelforge.llm_providers.local_provider import LocalProvider
@@ -53,13 +54,15 @@ def _register_builtins() -> None:
     # RFC-012: LiteLLM is an optional provider — installed via
     # pip install zettelforge[litellm]. Registration is conditional
     # on the SDK being importable so the core package never hard-requires it.
-    try:
-        from zettelforge.llm_providers.litellm_provider import LiteLLMProvider
+    if find_spec("litellm") is None:
+        _logger.debug("litellm_provider_unavailable")
+        return
 
+    from zettelforge.llm_providers.litellm_provider import LiteLLMProvider
+
+    with contextlib.suppress(ValueError):
         register("litellm", LiteLLMProvider)
         _logger.debug("litellm_provider_registered")
-    except ImportError:
-        _logger.debug("litellm_provider_unavailable")
 
 
 def _discover_entry_points() -> None:

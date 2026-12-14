@@ -9,6 +9,7 @@ provider since they need real semantic similarity to surface results.
 from __future__ import annotations
 
 import os
+from unittest.mock import Mock
 
 import pytest
 
@@ -217,6 +218,15 @@ class TestSynthesisFormatter:
 
 
 # ── Tool wiring tests (no LLM/embedding work) ───────────────────────────────
+
+
+def test_remember_evolution_without_changes() -> None:
+    manager = Mock(spec=MemoryManager)
+    manager.remember.return_value = (None, "noop")
+    tool = ZettelForgeRememberTool(memory_manager=manager, evolve=True)
+
+    assert tool._run("Unchanged fact") == "No note written, status=noop"
+    assert manager.remember.call_args.kwargs["prefer_written"] is True
 
 
 class TestToolMetadata:

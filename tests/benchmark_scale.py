@@ -12,10 +12,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))) +
 import time
 import tempfile
 import shutil
-from pathlib import Path
 
 from zettelforge import MemoryManager
-from zettelforge.entity_indexer import EntityIndexer
 
 
 def run_scale_benchmark(note_counts=[100, 250, 500]):

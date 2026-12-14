@@ -70,8 +70,8 @@ def pull_reports_with_entities(api, limit: int = 20) -> List[Dict]:
                 entity_name = to_entity.get("name", "")
                 if entity_type in entities and entity_name:
                     entities[entity_type].append(entity_name)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"  WARN: Relationship data incomplete ({type(exc).__name__})")
 
         enriched.append(
             {
@@ -107,8 +107,8 @@ def pull_intrusion_sets_with_malware(api, limit: int = 20) -> List[Dict]:
                     malware_used.append(to_entity.get("name", ""))
                 elif to_entity.get("entity_type") == "Tool":
                     tools_used.append(to_entity.get("name", ""))
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"  WARN: Relationship data incomplete ({type(exc).__name__})")
 
         results.append(
             {
@@ -321,8 +321,8 @@ def run_benchmark(
             try:
                 mm.remember(content=content, source_type="opencti_intrusion_set", domain="cti")
                 ingested += 1
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"  WARN: Could not ingest intrusion set ({type(exc).__name__})")
     print(f"  Total ingested: {ingested} (reports + intrusion sets)")
 
     # Evaluate
@@ -451,7 +451,7 @@ if __name__ == "__main__":
 
     if not args.token:
         print("ERROR: Set OPENCTI_TOKEN env var or pass --token")
-        exit(1)
+        raise SystemExit(1)
 
     run_benchmark(
         url=args.url,

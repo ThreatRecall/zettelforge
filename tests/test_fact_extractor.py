@@ -1,7 +1,6 @@
 """Tests for FactExtractor - Phase 1 of Mem0-style pipeline."""
 
-import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from zettelforge.fact_extractor import FactExtractor, ExtractedFact
 

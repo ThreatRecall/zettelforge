@@ -17,7 +17,6 @@ import pytest
 
 # Importing the osint package also runs merge_into_global_ontology() and
 # registers Phase 1 collectors. Tests that follow rely on those side effects.
-from zettelforge import osint as _osint  # noqa: F401
 from zettelforge.ontology import ENTITY_TYPES, RELATION_TYPES, OntologyValidator
 from zettelforge.osint.ontology import (
     OSINT_ENTITY_TYPES,
