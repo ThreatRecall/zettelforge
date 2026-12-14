@@ -73,3 +73,59 @@ def test_try_typedb_resolve_escapes_untrusted_entity_value(monkeypatch, tmp_path
 
     assert len(queries) == 1
     assert r'has name "evil\" ; match $x; \""' in queries[0]
+
+
+def test_chinese_apt40_aliases_resolve_case_insensitively(tmp_path: Path) -> None:
+    resolver = AliasResolver(alias_file=str(tmp_path / "missing.json"))
+    resolver._typedb_available = False
+
+    assert resolver.resolve("actor", "Hafnium") == "apt40"
+    assert resolver.resolve("actor", "HAFNIUM") == "apt40"
+    assert resolver.resolve("actor", "TEMP.Periscope") == "apt40"
+    assert resolver.resolve("actor", "Leviathan") == "apt40"
+    assert resolver.resolve("actor", "Gingham Typhoon") == "apt40"
+
+
+def test_chinese_apt41_and_apt10_aliases(tmp_path: Path) -> None:
+    resolver = AliasResolver(alias_file=str(tmp_path / "missing.json"))
+    resolver._typedb_available = False
+
+    for alias in ("Double Dragon", "double-dragon", "Wicked Panda", "Barium"):
+        assert resolver.resolve("actor", alias) == "apt41"
+    for alias in ("Stone Panda", "menuPass", "Red Apollo", "RED-APOLLO"):
+        assert resolver.resolve("actor", alias) == "apt10"
+
+
+def test_chinese_apt27_aliases(tmp_path: Path) -> None:
+    resolver = AliasResolver(alias_file=str(tmp_path / "missing.json"))
+    resolver._typedb_available = False
+
+    for alias in ("Emissary Panda", "LuckyMouse", "Lucky Mouse", "Iron Tiger", "Threat Group-3390"):
+        assert resolver.resolve("actor", alias) == "apt27"
+
+
+def test_mustang_panda_and_additional_chinese_apt_aliases(tmp_path: Path) -> None:
+    resolver = AliasResolver(alias_file=str(tmp_path / "missing.json"))
+    resolver._typedb_available = False
+
+    for alias in ("BRONZE PRESIDENT", "RedDelta", "Red Delta", "TA416", "Earth Preta"):
+        assert resolver.resolve("actor", alias) == "mustang panda"
+
+    assert resolver.resolve("actor", "Gothic Panda") == "apt3"
+    assert resolver.resolve("actor", "Deputy Dog") == "apt17"
+    assert resolver.resolve("actor", "Naikon") == "apt30"
+    assert resolver.resolve("actor", "Zirconium") == "apt31"
+
+
+def test_chinese_apt_hardcoded_fallback_without_bundled_json(monkeypatch, tmp_path: Path) -> None:
+    import zettelforge.alias_resolver as alias_mod
+
+    monkeypatch.setattr(alias_mod, "_bundled_aliases", lambda: {})
+    resolver = AliasResolver(alias_file=str(tmp_path / "missing.json"))
+    resolver._typedb_available = False
+
+    assert resolver.resolve("actor", "Hafnium") == "apt40"
+    assert resolver.resolve("actor", "Emissary Panda") == "apt27"
+    assert resolver.resolve("actor", "Red Apollo") == "apt10"
+    assert resolver.resolve("actor", "Double Dragon") == "apt41"
+    assert resolver.resolve("actor", "TA416") == "mustang panda"
