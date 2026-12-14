@@ -22,7 +22,6 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
-from zettelforge import osint as _osint  # noqa: F401 — registers collectors
 from zettelforge.osint.collectors.infrastructure import (
     cert_collector,
     dns_collector,

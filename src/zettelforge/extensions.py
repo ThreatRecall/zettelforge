@@ -10,10 +10,11 @@ If no extensions are installed, all features use built-in backends.
 
 import logging
 import os
-from typing import Any
+from types import ModuleType
+from typing import Literal
 
 _logger = logging.getLogger("zettelforge.extensions")
-_extensions: dict[str, Any] = {}
+_extensions: dict[str, ModuleType | Literal[True]] = {}
 _loaded = False
 
 
@@ -30,7 +31,7 @@ def load_extensions() -> None:
         _extensions["enterprise"] = zettelforge_enterprise
         _logger.info("Loaded zettelforge-enterprise extensions")
     except ImportError:
-        pass
+        _logger.debug("Optional enterprise extension unavailable")
 
     # Check 2: Legacy env var fallback (backward compat for existing users)
     if "enterprise" not in _extensions:
@@ -49,8 +50,8 @@ def has_extension(name: str) -> bool:
     return name in _extensions
 
 
-def get_extension(name: str) -> Any | None:
-    """Get a loaded extension module, or None."""
+def get_extension(name: str) -> ModuleType | Literal[True] | None:
+    """Get a loaded extension module, the legacy activation marker, or None."""
     if not _loaded:
         load_extensions()
     return _extensions.get(name)

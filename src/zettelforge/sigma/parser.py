@@ -17,7 +17,7 @@ import json
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 import yaml
 from jsonschema import Draft202012Validator
@@ -54,7 +54,7 @@ def _load_schema(name: str) -> dict[str, Any]:
         return _SCHEMA_CACHE[name]
     schema_files = resources.files("zettelforge.sigma.schemas")
     with schema_files.joinpath(name).open("rb") as fh:
-        schema = json.load(fh)
+        schema: dict[str, Any] = json.load(fh)
     _SCHEMA_CACHE[name] = schema
     return schema
 
@@ -69,7 +69,17 @@ def _pick_schema(rule: dict[str, Any]) -> dict[str, Any]:
     return _load_schema("sigma-detection-rule-schema.json")
 
 
-def _stringify_dates(obj: Any) -> Any:
+@overload
+def _stringify_dates(obj: dict[str, object]) -> dict[str, object]:
+    """Normalize dates while preserving the rule mapping."""
+
+
+@overload
+def _stringify_dates(obj: object) -> object:
+    """Normalize dates in a nested YAML value."""
+
+
+def _stringify_dates(obj: object) -> object:
     """Recursively coerce YAML-parsed ``date``/``datetime`` values back to
     ISO-8601 strings. The Sigma schema requires ``date``/``modified`` to
     be strings, but PyYAML's default resolver turns ``2019-10-23`` into a
@@ -101,14 +111,14 @@ def parse_yaml(text: str) -> dict[str, Any]:
             f"expected Sigma rule to be a YAML mapping, got {type(rule).__name__}"
         )
 
-    rule = _stringify_dates(rule)
+    normalized = _stringify_dates(rule)
 
-    result = validate(rule)
+    result = validate(normalized)
     if not result.valid:
         raise SigmaValidationError(
             "Sigma rule failed schema validation: " + "; ".join(result.errors)
         )
-    return rule
+    return normalized
 
 
 def parse_file(path: str | Path) -> dict[str, Any]:

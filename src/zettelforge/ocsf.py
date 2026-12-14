@@ -129,7 +129,7 @@ def log_api_activity(
     actor: str | None = None,
     resource: str | None = None,
     duration_ms: float | None = None,
-    **details: Any,
+    **details: object,
 ) -> None:
     """Emit an OCSF API Activity event (class 6002).
 
@@ -164,7 +164,7 @@ def log_authentication(
     status_id: int = STATUS_SUCCESS,
     severity_id: int = SEVERITY_INFO,
     src_endpoint: str | None = None,
-    **details: Any,
+    **details: object,
 ) -> None:
     """Emit an OCSF Authentication event (class 3001).
 
@@ -198,7 +198,7 @@ def log_authorization(
     severity_id: int = SEVERITY_INFO,
     privileges: str | None = None,
     policy: str | None = None,
-    **details: Any,
+    **details: object,
 ) -> None:
     """Emit an OCSF Authorization event (class 3003).
 
@@ -234,7 +234,7 @@ def log_config_change(
     actor: str | None = None,
     prev_value: str | None = None,
     new_value: str | None = None,
-    **details: Any,
+    **details: object,
 ) -> None:
     """Emit an OCSF Configuration Change event (class 5002).
 
@@ -271,7 +271,7 @@ def log_file_activity(
     severity_id: int = SEVERITY_INFO,
     actor: str | None = None,
     duration_ms: float | None = None,
-    **details: Any,
+    **details: object,
 ) -> None:
     """Emit an OCSF File Activity event (class 1001).
 
@@ -305,7 +305,7 @@ def log_process_activity(
     activity: str,
     status_id: int = STATUS_SUCCESS,
     severity_id: int = SEVERITY_INFO,
-    **details: Any,
+    **details: object,
 ) -> None:
     """Emit an OCSF Process Activity event (class 1007).
 
@@ -338,7 +338,7 @@ def log_account_change(
     severity_id: int = SEVERITY_INFO,
     prev_value: str | None = None,
     new_value: str | None = None,
-    **details: Any,
+    **details: object,
 ) -> None:
     """Emit an OCSF Account Change event (class 3005).
 

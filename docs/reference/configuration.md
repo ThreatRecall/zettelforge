@@ -447,7 +447,7 @@ class WebConfig:
 | Key | Type | Default | Env Override | Description |
 |:----|:-----|:--------|:-------------|:------------|
 | `web.enabled` | `bool` | `True` | `ZETTELFORGE_WEB_ENABLED` | Enable the web management interface. Set `False` for library-only deployments. |
-| `web.host` | `str` | `127.0.0.1` | -- | Default bind address label (matches `web/app.py` loopback default; wider binds require `ZETTELFORGE_WEB_API_KEY`). |
+| `web.host` | `str` | `127.0.0.1` | -- | Default bind address label matching the `web/app.py` loopback default. All binds require `ZETTELFORGE_WEB_API_KEY`. |
 | `web.port` | `int` | `8088` | `ZETTELFORGE_WEB_PORT` | Port for the FastAPI server. |
 | `web.ui_dir` | `str` | `""` | `ZETTELFORGE_WEB_UI_DIR` | Custom path to the SPA UI directory. Empty = `web/ui/` relative to project root. |
 

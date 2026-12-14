@@ -1,6 +1,5 @@
 """Tests for BlendedRetriever - combines vector + graph results."""
 
-import pytest
 from datetime import datetime
 
 from zettelforge.blended_retriever import BlendedRetriever

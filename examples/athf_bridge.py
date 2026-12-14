@@ -1,41 +1,30 @@
 #!/usr/bin/env python3
-"""
-athf_bridge.py — Ingest completed ATHF hunt files into ZettelForge.
+"""Ingest completed ATHF hunts into ZettelForge.
 
-Parses LOCK-pattern markdown hunts from the Agentic Threat Hunting
-Framework, extracts MITRE techniques and IOCs, and stores them as
-ZettelForge memory notes with knowledge graph edges.
+Read LOCK-pattern markdown, link MITRE techniques and record indicators
+from CHECK and KEEP in the same graph as the stored memory note.
 
 Usage:
-    python athf_bridge.py /path/to/hunts/           # ingest all hunts
-    python athf_bridge.py /path/to/hunts/H-0042.md  # single hunt
-    python athf_bridge.py --dry-run /path/to/hunts/  # parse only
+    python examples/athf_bridge.py /path/to/hunts/
+    python examples/athf_bridge.py /path/to/hunts/H-0042.md
+    python examples/athf_bridge.py --dry-run /path/to/hunts/
 """
 
+from __future__ import annotations
+
+import argparse
 import re
 import sys
-import yaml
-import argparse
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING
 
-from zettelforge import MemoryManager, get_memory_manager
+import yaml
 
+if TYPE_CHECKING:
+    from zettelforge import MemoryManager
 
-# ---------------------------------------------------------------------------
-# ATHF hunt parser (mirrors athf.core.hunt_parser logic)
-# ---------------------------------------------------------------------------
-
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
-
-_LOCK_PATTERNS = {
-    "learn": re.compile(r"##\s+LEARN[:\s].*?(?=##\s+OBSERVE|$)", re.DOTALL | re.IGNORECASE),
-    "observe": re.compile(r"##\s+OBSERVE[:\s].*?(?=##\s+CHECK|$)", re.DOTALL | re.IGNORECASE),
-    "check": re.compile(r"##\s+CHECK[:\s].*?(?=##\s+KEEP|$)", re.DOTALL | re.IGNORECASE),
-    "keep": re.compile(r"##\s+KEEP[:\s].*?(?=##\s+[A-Z]|$)", re.DOTALL | re.IGNORECASE),
-}
-
-# Regex for extracting IOCs from hunt body text
+_FRONTMATTER_RE = re.compile(r"^---[ \t]*\n(.*?)\n---[ \t]*(?:\n|$)", re.DOTALL)
+_SECTION_RE = re.compile(r"^##[ \t]+([^:\s]+).*$", re.MULTILINE)
 _IOC_PATTERNS = {
     "ipv4": re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
     "domain": re.compile(r"\b[a-zA-Z0-9][-a-zA-Z0-9]*\.[a-zA-Z]{2,}\b"),
@@ -44,61 +33,64 @@ _IOC_PATTERNS = {
     "cve": re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE),
 }
 
-# Common domains to exclude from IOC extraction
 _DOMAIN_EXCLUDE = {
-    "github.com", "example.com", "microsoft.com", "apple.com",
-    "google.com", "splunk.com", "crowdstrike.com", "mitre.org",
-import argparse
-from pathlib import Path
-from typing import Dict, List, Optional
-
-import yaml
-from zettelforge import MemoryManager, get_memory_manager
-from zettelforge.knowledge_graph import get_knowledge_graph
-
-_FM_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
-_IOC_RE = {
-    "cve": re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.I),
-    "ipv4": re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
-    "sha256": re.compile(r"\b[a-fA-F0-9]{64}\b"),
-    "md5": re.compile(r"\b[a-fA-F0-9]{32}\b"),
+    "github.com",
+    "example.com",
+    "microsoft.com",
+    "apple.com",
+    "google.com",
+    "splunk.com",
+    "crowdstrike.com",
+    "mitre.org",
 }
 
 
-def parse_hunt(path: Path) -> Optional[Dict]:
-    """Parse an ATHF hunt markdown file into structured data."""
-    text = path.read_text(encoding="utf-8")
+def _sections(body: str) -> dict[str, str]:
+    """Stop each LOCK section at the next level-two heading."""
+    sections = {"learn": "", "observe": "", "check": "", "keep": ""}
+    headings = list(_SECTION_RE.finditer(body))
+    for index, match in enumerate(headings):
+        name = match.group(1).lower()
+        if name in sections:
+            end = headings[index + 1].start() if index + 1 < len(headings) else len(body)
+            sections[name] = body[match.start() : end].strip()
+    return sections
 
-    fm_match = _FRONTMATTER_RE.match(text)
-    if not fm_match:
+
+def parse_hunt(path: Path) -> dict | None:
+    """Return a parsed hunt, skipping missing or malformed frontmatter."""
+    text = path.read_text(encoding="utf-8-sig")
+    match = _FRONTMATTER_RE.match(text)
+    if not match:
         return None
 
     try:
-        frontmatter = yaml.safe_load(fm_match.group(1))
+        fm = yaml.safe_load(match.group(1))
     except yaml.YAMLError:
         return None
-
-    if not frontmatter or "hunt_id" not in frontmatter:
+    if (
+        not isinstance(fm, dict)
+        or not isinstance(fm.get("hunt_id"), str)
+        or not fm["hunt_id"].strip()
+    ):
         return None
 
-    body = text[fm_match.end():]
-    sections = {}
-    for name, pattern in _LOCK_PATTERNS.items():
-        m = pattern.search(body)
-        sections[name] = m.group(0).strip() if m else ""
+    for key in ("techniques", "tactics", "platform", "tags"):
+        values = fm.get(key) or []
+        if isinstance(values, str):
+            values = [values]
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            return None
+        fm[key] = values
 
-    return {
-        "path": str(path),
-        "frontmatter": frontmatter,
-        "body": body,
-        "sections": sections,
-    }
+    body = text[match.end() :]
+    return {"path": str(path), "frontmatter": fm, "body": body, "sections": _sections(body)}
 
 
-def extract_iocs(text: str) -> List[Dict]:
-    """Pull IOCs from free text, excluding common benign domains."""
+def extract_iocs(text: str) -> list[dict[str, str]]:
+    """Pull distinct indicators from text, excluding common benign domains."""
     iocs = []
-    seen = set()
+    seen: set[str] = set()
     for ioc_type, pattern in _IOC_PATTERNS.items():
         for match in pattern.finditer(text):
             value = match.group(0)
@@ -110,93 +102,67 @@ def extract_iocs(text: str) -> List[Dict]:
     return iocs
 
 
-# ---------------------------------------------------------------------------
-# ZettelForge ingestion
-# ---------------------------------------------------------------------------
+def _hunt_iocs(sections: dict[str, str]) -> list[dict[str, str]]:
+    return extract_iocs(sections["check"] + "\n" + sections["keep"])
 
-def ingest_hunt(mm: MemoryManager, hunt: Dict, *, verbose: bool = False) -> str:
-    """Store one parsed hunt in ZettelForge and link entities."""
+
+def ingest_hunt(mm: MemoryManager, hunt: dict, *, verbose: bool = False) -> str:
+    """Store a hunt and link indicators to the persisted note with provenance."""
     fm = hunt["frontmatter"]
     hunt_id = fm["hunt_id"]
-    title = fm.get("title", hunt_id)
-    status = fm.get("status", "unknown")
-    techniques = fm.get("techniques", [])
-    tactics = fm.get("tactics", [])
-    platforms = fm.get("platform", [])
-    tags = fm.get("tags", [])
-    date = str(fm.get("date", ""))
-
-    # Build note content — full LOCK body prefixed with metadata header
     header = (
-        f"# {hunt_id}: {title}\n\n"
-        f"**Status:** {status} | **Date:** {date}\n"
-        f"**Tactics:** {', '.join(tactics)} | "
-        f"**Techniques:** {', '.join(techniques)}\n"
-        f"**Platform:** {', '.join(platforms)} | "
-        f"**Tags:** {', '.join(tags)}\n"
+        f"# {hunt_id}: {fm.get('title', hunt_id)}\n\n"
+        f"**Status:** {fm.get('status', 'unknown')} | **Date:** {fm.get('date', '')}\n"
+        f"**Tactics:** {', '.join(fm['tactics'])} | "
+        f"**Techniques:** {', '.join(fm['techniques'])}\n"
+        f"**Platform:** {', '.join(fm['platform'])} | **Tags:** {', '.join(fm['tags'])}\n"
     )
-    content = header + "\n" + hunt["body"]
-
-    # Store as memory note
-    note, _ = mm.remember(content, domain="cti")
-
-    if verbose:
-        print(f"  [+] Stored {hunt_id} as note {note.id}")
-
-    # Extract IOCs from CHECK and KEEP sections
-    check_keep = hunt["sections"].get("check", "") + hunt["sections"].get("keep", "")
-    iocs = extract_iocs(check_keep)
-
-    # Wire up knowledge graph edges
-    kg = mm.knowledge_graph
-
-    # Hunt node
-    kg.add_node("note", hunt_id)
-
-    # MITRE technique nodes + edges
-    for tech_id in techniques:
-        kg.add_node("attack-pattern", tech_id)
-        kg.add_edge("note", hunt_id, "attack-pattern", tech_id, "MENTIONED_IN")
-
-    # IOC nodes + edges
+    # remember() indexes technique IDs as attack_pattern -> MENTIONED_IN -> note.
+    note, _ = mm.remember(
+        header + "\n" + hunt["body"],
+        source_type="ingestion",
+        source_ref=hunt_id,
+        domain="cti",
+        tlp=fm.get("tlp"),
+    )
+    note_id: str = note.id
+    # Respect any redactions that the manager applied to the note.
+    iocs = _hunt_iocs(_sections(note.content.raw))
     for ioc in iocs:
-        entity_type = "indicator" if ioc["type"] == "cve" else "indicator"
-        kg.add_node(entity_type, ioc["value"])
-        kg.add_edge("note", hunt_id, entity_type, ioc["value"], "INDICATES")
-
-    if verbose and iocs:
-        print(f"       {len(iocs)} IOCs linked, {len(techniques)} techniques")
-
-    return note.id
-
-
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
-
-def find_hunts(root: Path) -> List[Path]:
-    """Recursively find hunt markdown files, skipping docs."""
-    skip = {"README.md", "FORMAT_GUIDELINES.md", "INDEX.md",
-            "AGENTS.md", "WEEKLY_SUMMARY_TEMPLATE.md"}
-    hunts = []
-    for p in sorted(root.rglob("*.md")):
-        if p.name in skip:
-            continue
-        if p.name.startswith("H-") or _FRONTMATTER_RE.match(
-            p.read_text(encoding="utf-8", errors="ignore")[:500]
-        ):
-            hunts.append(p)
-    return hunts
+        mm.store.add_kg_edge(
+            "note",
+            note_id,
+            "indicator",
+            ioc["value"],
+            "INDICATES",
+            note_id=note_id,
+            properties={"tlp": note.metadata.tlp},
+        )
+    if verbose:
+        print(f"  {hunt_id} -> {note_id} ({len(iocs)} indicators)")
+    return note_id
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Ingest ATHF hunt files into ZettelForge memory."
+def find_hunts(root: Path) -> list[Path]:
+    """Find candidate Markdown files, excluding ATHF documentation."""
+    skip = {
+        "README.md",
+        "FORMAT_GUIDELINES.md",
+        "INDEX.md",
+        "AGENTS.md",
+        "WEEKLY_SUMMARY_TEMPLATE.md",
+    }
+    return sorted(
+        p for p in root.rglob("*.md") if p.name not in skip and p.is_file() and not p.is_symlink()
     )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Ingest ATHF hunt files into ZettelForge memory.")
     parser.add_argument("path", type=Path, help="Hunt file or directory of hunts")
     parser.add_argument("--dry-run", action="store_true", help="Parse only, don't ingest")
     parser.add_argument("-v", "--verbose", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.path.is_file():
         paths = [args.path]
@@ -204,32 +170,33 @@ def main():
         paths = find_hunts(args.path)
     else:
         print(f"Error: {args.path} not found", file=sys.stderr)
-        sys.exit(1)
-
-    if not paths:
-        print("No hunt files found.")
-        sys.exit(0)
-
-    print(f"Found {len(paths)} hunt file(s)")
+        return 1
 
     parsed = []
-    for p in paths:
-        hunt = parse_hunt(p)
+    failed = False
+    for path in paths:
+        try:
+            hunt = parse_hunt(path)
+        except (OSError, UnicodeError) as exc:
+            print(f"Cannot read {path}: {exc}", file=sys.stderr)
+            failed = True
+            continue
         if hunt:
             parsed.append(hunt)
         elif args.verbose:
-            print(f"  [!] Skipped {p.name} (no valid frontmatter)")
+            print(f"  Skipped {path.name} (invalid hunt frontmatter)")
 
     print(f"Parsed {len(parsed)} valid hunt(s)")
-
-    if args.dry_run:
-        for h in parsed:
-            fm = h["frontmatter"]
-            techs = fm.get("techniques", [])
-            iocs = extract_iocs(h["sections"].get("check", "") + h["sections"].get("keep", ""))
+    if args.dry_run or not parsed:
+        for hunt in parsed:
+            fm = hunt["frontmatter"]
             print(f"  {fm['hunt_id']}: {fm.get('title', '?')}")
-            print(f"    techniques={techs}  iocs={len(iocs)}  status={fm.get('status')}")
-        return
+            print(
+                f"    techniques={fm['techniques']}  iocs={len(_hunt_iocs(hunt['sections']))}  status={fm.get('status')}"
+            )
+        return int(failed)
+
+    from zettelforge import get_memory_manager
 
     mm = get_memory_manager()
     ingested = 0
@@ -237,80 +204,13 @@ def main():
         try:
             ingest_hunt(mm, hunt, verbose=args.verbose)
             ingested += 1
-        except Exception as e:
-            print(f"  [!] Failed {hunt['frontmatter']['hunt_id']}: {e}", file=sys.stderr)
+        except Exception as exc:
+            print(f"Failed {hunt['frontmatter']['hunt_id']}: {exc}", file=sys.stderr)
+            failed = True
 
-    print(f"\nIngested {ingested}/{len(parsed)} hunts into ZettelForge")
-    print("Run `zettelforge recall 'your query'` to search across hunts.")
-    text = path.read_text(encoding="utf-8", errors="ignore")
-    m = _FM_RE.match(text)
-    if not m:
-        return None
-    try:
-        fm = yaml.safe_load(m.group(1))
-    except yaml.YAMLError:
-        return None
-    if not fm or "hunt_id" not in fm:
-        return None
-    return {"path": str(path), "fm": fm, "body": text[m.end():]}
-
-
-def extract_iocs(text: str) -> List[Dict]:
-    """Pull IOCs from free text."""
-    seen, out = set(), []
-    for ioc_type, pat in _IOC_RE.items():
-        for hit in pat.finditer(text):
-            v = hit.group(0)
-            if v not in seen:
-                seen.add(v)
-                out.append({"type": ioc_type, "value": v})
-    return out
-
-
-def ingest(mm: MemoryManager, hunt: Dict, verbose: bool = False) -> str:
-    """Store one hunt in ZettelForge and link entities in the graph."""
-    fm = hunt["fm"]
-    hid = fm["hunt_id"]
-    techs = fm.get("techniques", [])
-    header = (
-        f"# {hid}: {fm.get('title', hid)}\n"
-        f"Status: {fm.get('status', '?')} | Tactics: {', '.join(fm.get('tactics', []))}\n"
-        f"Techniques: {', '.join(techs)}\n"
-    )
-    note, _ = mm.remember(header + hunt["body"], domain="cti")
-
-    kg = get_knowledge_graph()
-    for t in techs:
-        kg.add_edge("note", note.id, "attack-pattern", t, "MENTIONED_IN")
-    for ioc in extract_iocs(hunt["body"]):
-        kg.add_edge("note", note.id, "indicator", ioc["value"], "INDICATES")
-
-    if verbose:
-        print(f"  {hid} -> {note.id}  ({len(techs)} techniques, {len(extract_iocs(hunt['body']))} IOCs)")
-    return note.id
-
-
-def main():
-    ap = argparse.ArgumentParser(description="Ingest ATHF hunts into ZettelForge")
-    ap.add_argument("path", type=Path)
-    ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("-v", "--verbose", action="store_true")
-    args = ap.parse_args()
-
-    paths = sorted(args.path.rglob("*.md")) if args.path.is_dir() else [args.path]
-    hunts = [h for p in paths if (h := parse_hunt(p))]
-    print(f"{len(hunts)} hunt(s) parsed")
-
-    if args.dry_run:
-        for h in hunts:
-            fm = h["fm"]
-            print(f"  {fm['hunt_id']}: {fm.get('title','?')}  techs={fm.get('techniques',[])}  iocs={len(extract_iocs(h['body']))}")
-        return
-
-    mm = get_memory_manager()
-    ok = sum(1 for h in hunts if ingest(mm, h, verbose=args.verbose))
-    print(f"Ingested {ok}/{len(hunts)} hunts into ZettelForge")
+    print(f"Ingested {ingested}/{len(parsed)} hunts into ZettelForge")
+    return int(failed)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

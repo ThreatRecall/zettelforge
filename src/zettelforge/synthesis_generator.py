@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import threading
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from zettelforge.governance_validator import (
     assert_tlp_cloud_egress_allowed,
@@ -33,6 +33,15 @@ if TYPE_CHECKING:
 _logger = get_logger("zettelforge.synthesis_generator")
 
 
+class _EntityFilters(TypedDict, total=False):
+    max_tlp: str
+    domain: str
+
+
+class _RecallFilters(_EntityFilters, total=False):
+    caller: str
+
+
 class SynthesisGenerator:
     """
     LLM-based answer synthesis with multiple output formats.
@@ -44,21 +53,21 @@ class SynthesisGenerator:
         llm_model: str = "qwen2.5:3b",
         max_context_tokens: int = 3000,
         confidence_threshold: float = 0.4,
-    ):
+    ) -> None:
         self.llm_model = llm_model
         self.max_context_tokens = max_context_tokens
         self.confidence_threshold = confidence_threshold
         self._llm_client = None
         self._lock = threading.RLock()
 
-    def _get_llm_client(self):
+    def _get_llm_client(self) -> None:
         """Get or create LLM client (kept for backward compat, not used for generation)."""
         return None
 
     def synthesize(
         self,
         query: str,
-        memory_manager=None,
+        memory_manager: MemoryManager | None = None,
         format: str = "direct_answer",
         k: int = 10,
         tier_filter: list[str] | None = None,
@@ -157,7 +166,7 @@ class SynthesisGenerator:
 
         from zettelforge.entity_indexer import EntityExtractor
 
-        filters = {}
+        filters: _EntityFilters = {}
         if max_tlp is not None:
             filters["max_tlp"] = max_tlp
         if domain is not None:
@@ -186,14 +195,15 @@ class SynthesisGenerator:
                     return list(notes.values())
 
         # Only recall records a telemetry context. Entity lookups take no caller.
+        recall_filters: _RecallFilters = {**filters}
         if caller is not None:
-            filters["caller"] = caller
+            recall_filters["caller"] = caller
 
         # Widen the candidate set when a full page contains filtered tiers.
         limit = 2 * k
         previous_count = 0
         while len(notes) < k:
-            page = memory_manager.recall(query, k=limit, **filters)
+            page = memory_manager.recall(query, k=limit, **recall_filters)
             collect(page)
             if len(page) < limit:
                 break

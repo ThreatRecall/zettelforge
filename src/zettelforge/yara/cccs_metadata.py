@@ -131,7 +131,7 @@ REQUIRED_FIELDS: list[str] = _required_fields()
 # ---------------------------------------------------------------------------
 
 
-def _regex_match(value: Any, patterns: list[re.Pattern[str]]) -> bool:
+def _regex_match(value: object, patterns: list[re.Pattern[str]]) -> bool:
     if not isinstance(value, str):
         return False
     if value != value.strip():
@@ -139,7 +139,7 @@ def _regex_match(value: Any, patterns: list[re.Pattern[str]]) -> bool:
     return any(p.fullmatch(value) is not None for p in patterns)
 
 
-def _validate_field(name: str, value: Any) -> str | None:
+def _validate_field(name: str, value: object) -> str | None:
     """Return an error string if invalid, else None."""
     if value is None or value == "":
         return f"{name}: empty value"

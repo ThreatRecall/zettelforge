@@ -132,8 +132,8 @@ def populate_attack_techniques(mm: MemoryManager, techniques: List[Dict]) -> int
                 domain="attack_techniques",
             )
             ingested += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"  WARN: Could not ingest technique ({type(exc).__name__})")
     return ingested
 
 

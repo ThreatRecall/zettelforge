@@ -124,7 +124,7 @@ class KnowledgeGraph:
     Uses JSONL for append-only persistence.
     """
 
-    def __init__(self, data_dir: str | None = None):
+    def __init__(self, data_dir: str | None = None) -> None:
         from zettelforge.memory_store import get_default_data_dir
 
         base_dir = Path(data_dir) if data_dir else get_default_data_dir()
@@ -146,7 +146,7 @@ class KnowledgeGraph:
         self._lock = threading.RLock()
         self._load_all()
 
-    def _load_all(self):
+    def _load_all(self) -> None:
         """Load nodes and edges from JSONL files."""
         if self.nodes_file.exists():
             with open(self.nodes_file) as f:
@@ -203,7 +203,7 @@ class KnowledgeGraph:
                     file=str(self.edges_file),
                 )
 
-    def _cache_node(self, node: dict):
+    def _cache_node(self, node: dict) -> None:
         self._nodes[node["node_id"]] = node
         etype = node["entity_type"]
         evalue = node["entity_value"]
@@ -211,7 +211,7 @@ class KnowledgeGraph:
             self._node_index[etype] = {}
         self._node_index[etype][evalue] = node["node_id"]
 
-    def _cache_edge(self, edge: dict):
+    def _cache_edge(self, edge: dict) -> None:
         existing = self._edges.get(edge["edge_id"])
         if existing:
             # All adjacency indexes point at this same dictionary.
@@ -243,7 +243,7 @@ class KnowledgeGraph:
                 continue
         return None
 
-    def _index_temporal_edge(self, edge: dict):
+    def _index_temporal_edge(self, edge: dict) -> None:
         """Index a temporal edge in the temporal index."""
         ts = edge.get("properties", {}).get("timestamp") or edge.get("created_at", "")
         if ts:
@@ -252,8 +252,8 @@ class KnowledgeGraph:
             self._temporal_index[ts].append(edge)
 
         # Also index in entity timeline
-        from_node = self._nodes.get(edge.get("from_node_id"), {})
-        to_node = self._nodes.get(edge.get("to_node_id"), {})
+        from_node = self._nodes.get(edge["from_node_id"], {})
+        to_node = self._nodes.get(edge["to_node_id"], {})
 
         entity_key = f"{from_node.get('entity_type')}:{from_node.get('entity_value')}"
         if entity_key not in self._entity_timeline:
@@ -306,13 +306,13 @@ class KnowledgeGraph:
         for ts, edges in self._temporal_index.items():
             if ts >= timestamp:
                 for edge in edges:
-                    from_node = self._nodes.get(edge.get("from_node_id"), {})
-                    to_node = self._nodes.get(edge.get("to_node_id"), {})
+                    from_node = self._nodes.get(edge["from_node_id"], {})
+                    to_node = self._nodes.get(edge["to_node_id"], {})
                     changes.append(
                         {
                             "timestamp": ts,
                             "from": f"{from_node.get('entity_type')}:{from_node.get('entity_value')}",
-                            "relationship": edge.get("relationship"),
+                            "relationship": edge["relationship"],
                             "to": f"{to_node.get('entity_type')}:{to_node.get('entity_value')}",
                         }
                     )
@@ -386,7 +386,8 @@ class KnowledgeGraph:
                     existing.setdefault("properties", {}).update(props)
                     existing["updated_at"] = datetime.now().isoformat()
                     self._append_jsonl(self.edges_file, existing)
-                return existing["edge_id"]
+                edge_id: str = existing["edge_id"]
+                return edge_id
 
             # Create new edge
             edge_id = f"edge_{uuid.uuid4().hex[:12]}"
@@ -410,7 +411,7 @@ class KnowledgeGraph:
 
             return edge_id
 
-    def _append_jsonl(self, path: Path, data: dict):
+    def _append_jsonl(self, path: Path, data: dict) -> None:
         """Append to JSONL file atomically-ish."""
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a") as f:
@@ -479,8 +480,8 @@ class KnowledgeGraph:
         include_expired: bool = False,
         at_time: datetime | str | None = None,
         max_tlp: str | None = None,
-    ) -> list[dict]:
-        """Traverse the graph up to max_depth."""
+    ) -> list[list[dict]]:
+        """Return paths of edge steps up to max_depth."""
         from zettelforge.governance_validator import tlp_allowed
 
         start_node_id = self._node_index.get(start_type, {}).get(start_value)

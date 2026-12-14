@@ -55,7 +55,10 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from lancedb.db import DBConnection
 
 
 @dataclass
@@ -104,7 +107,7 @@ def _discover_tables(vectordb_dir: Path) -> list[str]:
 
 
 def _process_one(
-    db: Any,
+    db: DBConnection,
     vectordb_dir: Path,
     name: str,
     mode: str,
@@ -140,7 +143,7 @@ def _process_one(
     return report
 
 
-def _serialize_lance_metrics(metrics: Any) -> dict[str, Any]:
+def _serialize_lance_metrics(metrics: object) -> dict[str, Any]:
     """Best-effort serialize a Lance metrics object.
 
     Lance returns dataclass-shaped objects whose layout shifts between

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock
@@ -33,11 +34,14 @@ def client():
 
 
 @pytest.fixture
-def api_key():
-    """Set an API key so tests don't need loopback."""
-    os.environ["ZETTELFORGE_WEB_API_KEY"] = "test-api-key-12345"
-    yield "test-api-key-12345"
-    del os.environ["ZETTELFORGE_WEB_API_KEY"]
+def api_key(monkeypatch):
+    """The app reads the web key at import time."""
+    from web import app as web_app
+
+    key = "test-api-key-12345"
+    monkeypatch.setattr(web_app, "API_KEY", key)
+    monkeypatch.setattr(web_app, "_rate_window", deque())
+    return key
 
 
 def _headers(api_key: str | None = None) -> dict:
@@ -48,6 +52,33 @@ def _headers(api_key: str | None = None) -> dict:
 
 
 # ── Health ───────────────────────────────────────────────────────────────────
+
+
+class TestWebAuthentication:
+    @pytest.mark.parametrize("host", ["127.0.0.1", "::1", "192.0.2.1", "testclient"])
+    def test_key_required_on_every_interface(self, api_key, host, monkeypatch):
+        from web import app as web_app
+
+        with TestClient(web_app.app, client=(host, 50000)) as client:
+            assert client.get("/api/health").status_code == 401
+            assert client.get("/api/health", headers=_headers("incorrect")).status_code == 401
+            bearer = {"Authorization": f"Bearer {api_key}"}
+            assert client.get("/api/health", headers=bearer).status_code == 200
+
+            monkeypatch.setattr(web_app, "API_KEY", "")
+            assert client.get("/").status_code == 200
+            assert client.get("/config").status_code == 503
+            assert client.get("/api/health", headers=bearer).status_code == 503
+            assert client.post("/api/remember", json={"content": "example"}).status_code == 503
+
+    def test_both_auth_methods_share_rate_limit(self, client, api_key, monkeypatch):
+        from web import app as web_app
+
+        monkeypatch.setattr(web_app, "RATE_LIMIT_PER_MINUTE", 1)
+        assert client.get("/api/health").status_code == 401
+        assert client.get("/api/health", headers=_headers(api_key)).status_code == 200
+        bearer = {"Authorization": f"Bearer {api_key}"}
+        assert client.get("/api/health", headers=bearer).status_code == 429
 
 
 class TestHealthEndpoint:

@@ -24,6 +24,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -108,7 +109,7 @@ class TelemetryCollector:
         self,
         query_id: str,
         results: list[Any],
-        intent: str,
+        intent: str | Enum,
         vector_latency_ms: int = 0,
         graph_latency_ms: int = 0,
     ) -> None:
@@ -243,7 +244,7 @@ class TelemetryCollector:
     # ── Internals ──────────────────────────────────────────────────────
 
     def _debug_enabled(self) -> bool:
-        logger = logging.getLogger(self._logger_name)
+        logger: logging.Logger | None = logging.getLogger(self._logger_name)
         while logger and (
             logger.name == "zettelforge.telemetry"
             or logger.name.startswith("zettelforge.telemetry.")
@@ -281,11 +282,11 @@ class TelemetryCollector:
 # ── Helpers (duck-typed; avoid importing MemoryNote to keep this standalone) ──
 
 
-def _note_id(note: Any) -> str | None:
+def _note_id(note: object) -> str | None:
     return getattr(note, "id", None)
 
 
-def _note_summary(note: Any, rank: int) -> dict[str, Any]:
+def _note_summary(note: object, rank: int) -> dict[str, Any]:
     metadata = getattr(note, "metadata", None)
     content = getattr(note, "content", None)
     return {
@@ -308,7 +309,7 @@ def _tier_distribution(notes: list[Any]) -> dict[str, int]:
     return dist
 
 
-def _stringify_intent(intent: Any) -> str:
+def _stringify_intent(intent: str | Enum) -> str:
     # Accept a plain string or an enum (e.g. QueryIntent.FACTUAL).
     value = getattr(intent, "value", None)
     if value is not None:

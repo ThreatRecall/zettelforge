@@ -30,11 +30,9 @@ def indexer(tmp_path: Path) -> EntityIndexer:
     idx = EntityIndexer(index_path=str(tmp_path / "entity_index.json"))
     yield idx
     # Tear down any pending flush timer so the test process exits clean.
-    try:
-        if idx._flush_timer is not None:
-            idx._flush_timer.cancel()
-    except Exception:
-        pass
+    timer = idx._flush_timer
+    if timer is not None:
+        timer.cancel()
 
 
 # ── W-4: atomic save ──────────────────────────────────────────────────────
@@ -153,7 +151,7 @@ class TestConcurrentSaveAndMutate:
                         f"note_{i}",
                         {"actor": [f"APT{i % 5}"], "tool": [f"tool{i % 7}"]},
                     )
-                except BaseException as exc:  # noqa: BLE001 — capture for the assert
+                except Exception as exc:  # noqa: BLE001 — capture for the assert
                     errors.append(exc)
                     return
                 i += 1
@@ -163,7 +161,7 @@ class TestConcurrentSaveAndMutate:
             while not stop.is_set() and j < 50:
                 try:
                     indexer.save()
-                except BaseException as exc:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
                     errors.append(exc)
                     return
                 j += 1

@@ -13,9 +13,12 @@ inference engine via an internal ``LocalBackend`` protocol.
 from __future__ import annotations
 
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from zettelforge.log import get_logger
+
+if TYPE_CHECKING:
+    from llama_cpp import Llama
 
 _logger = get_logger("zettelforge.llm_providers.local")
 
@@ -25,15 +28,12 @@ _DEFAULT_ONNX_MODEL = "microsoft/Phi-3-mini-4k-instruct-onnx"
 _DEFAULT_ONNX_FILENAME = "phi3-mini-4k-instruct-q4.onnx"
 _DEFAULT_N_CTX = 4096
 
-_PREVIEW_CHARS = 240
-
-
 # ---------------------------------------------------------------------------
 # Internal backend protocol
 # ---------------------------------------------------------------------------
 
 
-class _LocalBackend:
+class _LocalBackend(Protocol):
     """Internal protocol for local inference backends.
 
     Each backend implements ``generate()`` with the same signature so
@@ -49,7 +49,6 @@ class _LocalBackend:
         json_mode: bool = False,
     ) -> str:
         """Generate text. Returns empty string on recoverable failure."""
-        ...  # pragma: no cover
 
 
 # ---------------------------------------------------------------------------
@@ -76,15 +75,15 @@ class LlamaCppBackend(_LocalBackend):
         model: str = "",
         filename: str = "",
         n_ctx: int = _DEFAULT_N_CTX,
-        **_: Any,
+        **_: object,
     ) -> None:
         self._model_id = model or _DEFAULT_MODEL
         self._filename = filename or _DEFAULT_FILENAME
         self._n_ctx = n_ctx
-        self._llm: Any = None
+        self._llm: Llama | None = None
         self._lock = threading.Lock()
 
-    def _get_llm(self) -> Any:
+    def _get_llm(self) -> Llama:
         if self._llm is None:
             with self._lock:
                 if self._llm is None:
@@ -158,7 +157,7 @@ class OnnxGenAIBackend(_LocalBackend):
         filename: str = "",
         n_ctx: int = _DEFAULT_N_CTX,
         provider: str = "cpu",
-        **_: Any,
+        **_: object,
     ) -> None:
         self._model_id = model or _DEFAULT_ONNX_MODEL
         self._filename = filename or _DEFAULT_ONNX_FILENAME
@@ -233,7 +232,8 @@ class OnnxGenAIBackend(_LocalBackend):
                 if token == self._tokenizer.eos_token_id:
                     break
                 output_ids.append(token)
-            return self._tokenizer.decode(output_ids).strip()
+            decoded: str = self._tokenizer.decode(output_ids)
+            return decoded.strip()
         finally:
             del generator
 
@@ -265,7 +265,7 @@ class LocalProvider:
         filename: str = "",
         n_ctx: int = _DEFAULT_N_CTX,
         backend: str = "llama-cpp-python",
-        **_: Any,
+        **_: object,
     ) -> None:
         self._model_id = model or _DEFAULT_MODEL
         self._filename = filename or _DEFAULT_FILENAME
@@ -299,14 +299,14 @@ class LocalProvider:
     # --- backward-compat shim for tests that set provider._llm directly ---
 
     @property
-    def _llm(self) -> Any:
+    def _llm(self) -> Llama | None:
         impl = self._get_impl()
         if hasattr(impl, "_llm"):
             return impl._llm
         raise AttributeError(f"Backend '{self._backend_name}' has no '_llm' attribute")
 
     @_llm.setter
-    def _llm(self, value: Any) -> None:
+    def _llm(self, value: Llama | None) -> None:
         impl = self._get_impl()
         if hasattr(impl, "_llm"):
             impl._llm = value

@@ -6,6 +6,7 @@ Retrieves relevant notes based on embedding similarity with domain filtering.
 """
 
 from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING, Literal, cast, overload
 
 import numpy as np
 
@@ -16,6 +17,9 @@ from zettelforge.memory_store import MemoryStore, lance_table_names
 from zettelforge.note_schema import MemoryNote
 from zettelforge.prompt_injection_guard import inspect_prompt_injection
 from zettelforge.vector_memory import get_embedding, is_valid_embedding
+
+if TYPE_CHECKING:
+    from lancedb.query import LanceVectorQueryBuilder
 
 _logger = get_logger("zettelforge.retriever")
 
@@ -42,9 +46,9 @@ class VectorRetriever:
         exact_match_boost: float = 1.0,
         regenerate_invalid_embeddings: bool = True,  # NEW: Regenerate if missing/invalid
         memory_store: MemoryStore | None = None,
-        note_lookup=None,  # Callable(note_id) -> MemoryNote, for cross-backend lookup
+        note_lookup: Callable[[str], MemoryNote | None] | None = None,
         note_iterator: Callable[[], Iterator[MemoryNote]] | None = None,
-    ):
+    ) -> None:
         self.similarity_threshold = similarity_threshold
         self.entity_boost = entity_boost
         self.exact_match_boost = exact_match_boost
@@ -90,6 +94,39 @@ class VectorRetriever:
         """Get candidate notes, optionally filtered by domain."""
         return (n for n in self._note_iterator() if not domain or n.metadata.domain == domain)
 
+    @overload
+    def retrieve(
+        self,
+        query: str,
+        domain: str | None = None,
+        k: int = 10,
+        include_links: bool = True,
+        use_lancedb: bool = True,
+        return_scores: Literal[False] = False,
+        *,
+        max_tlp: str | None = None,
+        include_expired: bool = False,
+        exclude_superseded: bool = True,
+    ) -> list[MemoryNote]:
+        """Retrieve notes with the default ordering."""
+
+    @overload
+    def retrieve(
+        self,
+        query: str,
+        domain: str | None = None,
+        k: int = 10,
+        include_links: bool = True,
+        use_lancedb: bool = True,
+        *,
+        return_scores: Literal[True],
+        max_tlp: str | None = None,
+        include_expired: bool = False,
+        exclude_superseded: bool = True,
+    ) -> list[tuple[MemoryNote, float]]:
+        """Retrieve each note paired with its similarity score."""
+
+    @overload
     def retrieve(
         self,
         query: str,
@@ -102,7 +139,22 @@ class VectorRetriever:
         max_tlp: str | None = None,
         include_expired: bool = False,
         exclude_superseded: bool = True,
-    ) -> list[MemoryNote] | list[tuple]:
+    ) -> list[MemoryNote] | list[tuple[MemoryNote, float]]:
+        """Select the result shape at runtime."""
+
+    def retrieve(
+        self,
+        query: str,
+        domain: str | None = None,
+        k: int = 10,
+        include_links: bool = True,
+        use_lancedb: bool = True,
+        return_scores: bool = False,
+        *,
+        max_tlp: str | None = None,
+        include_expired: bool = False,
+        exclude_superseded: bool = True,
+    ) -> list[MemoryNote] | list[tuple[MemoryNote, float]]:
         """
         Retrieve notes relevant to query using LanceDB vector search.
         Falls back to in-memory search if LanceDB unavailable.
@@ -153,32 +205,35 @@ class VectorRetriever:
         include_links: bool,
         query_vector: list[float],
         allowed: Callable[[MemoryNote], bool],
-    ) -> list[tuple]:
+    ) -> list[tuple[MemoryNote, float]]:
         """Retrieve using LanceDB vector similarity search."""
+
+        db = self.store.lancedb
+        if db is None:
+            return []
 
         # Get all domain tables to search
         if domain:
             table_names = [f"notes_{domain}"]
         else:
-            table_names = [
-                t for t in lance_table_names(self.store.lancedb) if t.startswith("notes_")
-            ]
+            table_names = [t for t in lance_table_names(db) if t.startswith("notes_")]
 
         all_results = []
 
         for table_name in table_names:
             try:
-                table = self.store.lancedb.open_table(table_name)
+                table = db.open_table(table_name)
 
                 # Refill after filtering stale or unauthorized matches. Hydrate
                 # only the new IDs on each round and stop when the index is exhausted.
                 depth = 2 * k
-                seen = set()
+                seen: set[str] = set()
                 matched = 0
                 while True:
+                    # Table.search is typed as the base query builder even for a vector.
+                    search = cast("LanceVectorQueryBuilder", table.search(query_vector))
                     rows = (
-                        table.search(query_vector)
-                        .distance_type("cosine")
+                        search.distance_type("cosine")
                         .select(["id", "content"])
                         .limit(depth)
                         .to_list()
@@ -220,7 +275,9 @@ class VectorRetriever:
 
         return results  # List[Tuple[MemoryNote, float]]
 
-    def _apply_entity_boost_scored(self, results: list[tuple], query: str) -> list[tuple]:
+    def _apply_entity_boost_scored(
+        self, results: list[tuple[MemoryNote, float]], query: str
+    ) -> list[tuple[MemoryNote, float]]:
         """Apply entity boost to (note, score) tuples, multiplying score by boost factor."""
         raw_query_entities = self.extractor.extract_all(query)
         query_entities = set()
@@ -248,8 +305,11 @@ class VectorRetriever:
         return boosted
 
     def _expand_via_links_scored(
-        self, initial_results: list[tuple], max_results: int, allowed: Callable[[MemoryNote], bool]
-    ) -> list[tuple]:
+        self,
+        initial_results: list[tuple[MemoryNote, float]],
+        max_results: int,
+        allowed: Callable[[MemoryNote], bool],
+    ) -> list[tuple[MemoryNote, float]]:
         """Expand (note, score) results by including directly linked notes with decayed score."""
         all_ids = set(n.id for n, _ in initial_results)
         expanded = list(initial_results)
@@ -302,7 +362,7 @@ class VectorRetriever:
         include_links: bool,
         query_vector: list[float],
         allowed: Callable[[MemoryNote], bool],
-    ) -> list[tuple]:
+    ) -> list[tuple[MemoryNote, float]]:
         """Fallback: In-memory cosine similarity. Returns List[Tuple[MemoryNote, float]]."""
         candidates = self._get_candidates(domain)
 
@@ -321,7 +381,7 @@ class VectorRetriever:
             # Ensure valid embedding before comparison
             note_vector = self._ensure_note_embedding(note)
 
-            if not self._is_valid_embedding(note_vector):
+            if note_vector is None or not self._is_valid_embedding(note_vector):
                 invalid_embeddings += 1
                 continue
 

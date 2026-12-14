@@ -14,8 +14,12 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from zettelforge.log import get_logger
+
+if TYPE_CHECKING:
+    from presidio_analyzer import AnalyzerEngine
 
 _logger = get_logger("zettelforge.pii")
 
@@ -72,16 +76,16 @@ class PIIValidator:
         self._entities: list[str] | None = entities if entities else None
         self._language = language
         self._nlp_model = nlp_model
-        self._analyzer: object = None
+        self._analyzer: AnalyzerEngine | None = None
         self._lock = threading.Lock()
 
-    def _ensure_loaded(self) -> None:
+    def _ensure_loaded(self) -> AnalyzerEngine:
         """Lazy-load Presidio analyzer (downloads spaCy model on first call)."""
         if self._analyzer is not None:
-            return
+            return self._analyzer
         with self._lock:
             if self._analyzer is not None:
-                return
+                return self._analyzer
             try:
                 from presidio_analyzer import AnalyzerEngine
                 from presidio_analyzer.nlp_engine import NlpEngineProvider
@@ -108,6 +112,7 @@ class PIIValidator:
                 model=self._nlp_model,
                 language=self._language,
             )
+            return self._analyzer
 
     def detect(self, text: str) -> list[PIIDetection]:
         """Analyze text and return detected PII entities.
@@ -118,14 +123,14 @@ class PIIValidator:
         """
         if not text or not text.strip():
             return []
-        self._ensure_loaded()
+        analyzer = self._ensure_loaded()
 
         # Apply CTI allowlist at detect time: when entities=None (detect
         # all), exclude allowlisted types from results. When user explicitly
         # provides entities, honour that list exactly.
         passed_to_analyzer = self._entities
 
-        results = self._analyzer.analyze(
+        results = analyzer.analyze(
             text=text,
             entities=passed_to_analyzer,
             language=self._language,

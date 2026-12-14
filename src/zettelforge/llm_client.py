@@ -18,10 +18,13 @@ Example::
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from zettelforge.llm_providers import LLMProviderConfigurationError, registry
 from zettelforge.log import get_logger
+
+if TYPE_CHECKING:
+    from llama_cpp import Llama
 
 _logger = get_logger("zettelforge.llm_client")
 
@@ -284,7 +287,7 @@ def reload() -> None:
 # to work. They now thread through the provider registry.
 
 
-def _get_local_llm() -> Any:
+def _get_local_llm() -> Llama:
     """Return the underlying llama-cpp ``Llama`` instance (test/debug only)."""
     provider = registry.get("local", **_provider_kwargs("local"))
     if hasattr(provider, "_get_llm"):

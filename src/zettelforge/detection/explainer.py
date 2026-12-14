@@ -126,7 +126,7 @@ def _effective_rpm() -> int:
             if value > 0:
                 return value
         except ValueError:
-            pass
+            return EXPLAIN_MAX_CALLS_PER_MINUTE
     return EXPLAIN_MAX_CALLS_PER_MINUTE
 
 
@@ -257,7 +257,7 @@ def explain(
         )
 
     parsed = extract_json(raw, expect="object")
-    if parsed is None:
+    if not isinstance(parsed, dict):
         _logger.warning(
             "rule_explain_parse_failure",
             rule_id=rule.rule_id,

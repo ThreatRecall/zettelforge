@@ -115,7 +115,7 @@ def test_ingest_rule_emits_kg_edges_for_logsource(mm: MemoryManager) -> None:
     ``get_causal_edges`` pattern in test_causal_extraction.py."""
     from zettelforge.sigma.ingest import ingest_rule
 
-    _note, _rels = ingest_rule(FIXTURES / "cloud_example.yml", mm)
+    ingest_rule(FIXTURES / "cloud_example.yml", mm)
 
     # cloud_example.yml → product=windows + service=security.
     neighbors = mm.store.get_kg_neighbors("SigmaRule", "929a690e-bef0-4204-a928-ef5e620d6fcb")
@@ -128,7 +128,7 @@ def test_ingest_rule_emits_kg_edges_for_attack_and_cve_tags(mm: MemoryManager) -
     """Tag-upgrade edges must land in the KG, not just the in-memory list."""
     from zettelforge.sigma.ingest import ingest_rule
 
-    _note, _rels = ingest_rule(FIXTURES / "tagged_example.yml", mm)
+    ingest_rule(FIXTURES / "tagged_example.yml", mm)
 
     detects = mm.store.get_kg_neighbors(
         "SigmaRule", "7e3d88a2-bfaa-4f52-9e0b-2bbbdd0d4ea1", relationship="detects"

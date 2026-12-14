@@ -15,16 +15,14 @@ from zettelforge import MemoryManager
 
 
 @pytest.fixture
-def mm(tmp_path):
+def mm(tmp_path, monkeypatch):
     """Create an isolated MemoryManager backed by SQLite in tmp_path."""
-    os.environ["AMEM_DATA_DIR"] = str(tmp_path)
+    monkeypatch.setenv("AMEM_DATA_DIR", str(tmp_path))
     mgr = MemoryManager(jsonl_path=str(tmp_path / "notes.jsonl"))
-    yield mgr
-    # Cleanup: close the backend to release the DB file
     try:
+        yield mgr
+    finally:
         mgr.store.close()
-    except Exception:
-        pass
 
 
 class TestSQLiteIntegration:

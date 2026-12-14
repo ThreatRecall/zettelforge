@@ -41,11 +41,14 @@ restrictions and retrieval on a disposable copy.
 
 ### Open the web dashboard
 
-From the root of the [v2.13.0 source](https://github.com/ThreatRecall/zettelforge/tree/v2.13.0), install the web dependencies
-and start the local server with Python 3.11 or later.
+From the root of the [current source](https://github.com/ThreatRecall/zettelforge/tree/master), install the web dependencies
+and start the local server with Python 3.11 or later. Generate a unique key in
+your password manager. Enter it at the Bash prompt and again in the browser.
 
 ```bash
 python -m pip install -e ".[web]"
+read -rsp "Web API key: " ZETTELFORGE_WEB_API_KEY
+export ZETTELFORGE_WEB_API_KEY
 python web/app.py
 ```
 

@@ -10,12 +10,10 @@ Ensures:
 """
 
 import ast
-import json
 import tempfile
 from datetime import datetime
 from pathlib import Path
 
-import pytest
 import structlog
 
 from zettelforge.memory_store import MemoryStore
@@ -23,8 +21,6 @@ from zettelforge.note_schema import MemoryNote, Content, Semantic, Embedding, Me
 from zettelforge.ocsf import (
     log_api_activity,
     log_authorization,
-    log_authentication,
-    log_config_change,
     STATUS_SUCCESS,
     STATUS_FAILURE,
     SEVERITY_HIGH,
@@ -102,7 +98,6 @@ class TestOCSFEventFields:
 
     def test_api_activity_fields(self):
         """log_api_activity emits required OCSF base fields."""
-        output = structlog.testing.capture_logs()
         with structlog.testing.capture_logs() as logs:
             log_api_activity(
                 operation="remember",

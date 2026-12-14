@@ -28,19 +28,40 @@ def reset_mcp_singleton():
 
 def _exchange(payloads: list[dict]) -> list[dict]:
     """Run run_stdio() with the given messages and return parsed responses."""
-    from zettelforge.mcp import run_stdio
+    import zettelforge.mcp as pkg
 
     stdin_data = "".join(json.dumps(p) + "\n" for p in payloads)
     saved_stdin, saved_stdout = sys.stdin, sys.stdout
     try:
         sys.stdin = io.StringIO(stdin_data)
         sys.stdout = io.StringIO()
-        run_stdio()
+        pkg.run_stdio()
         raw = sys.stdout.getvalue()
     finally:
         sys.stdin, sys.stdout = saved_stdin, saved_stdout
 
     return [json.loads(line) for line in raw.splitlines() if line.strip()]
+
+
+def test_sync_returns_only_valid_results(monkeypatch):
+    from types import ModuleType
+
+    import zettelforge.mcp.server as server
+
+    monkeypatch.setattr(server, "get_mm", object)
+    monkeypatch.setattr("zettelforge.edition.is_enterprise", lambda: True)
+    integration = ModuleType("zettelforge_enterprise.opencti_sync")
+    monkeypatch.setitem(sys.modules, integration.__name__, integration)
+
+    def sync(*args, **kwargs):
+        raise RuntimeError("private upstream detail")
+
+    integration.sync_opencti = sync
+    assert server._dispatch("zettelforge_sync", {}, None) == {"error": "OpenCTI sync failed."}
+    integration.sync_opencti = lambda *args, **kwargs: None
+    assert "error" in server._dispatch("zettelforge_sync", {}, None)
+    integration.sync_opencti = lambda *args, **kwargs: {"count": 4}
+    assert server._dispatch("zettelforge_sync", {}, None) == {"count": 4}
 
 
 def test_import_does_not_instantiate_memory_manager():

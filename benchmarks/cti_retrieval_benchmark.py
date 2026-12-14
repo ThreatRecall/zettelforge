@@ -19,7 +19,7 @@ import time
 import tempfile
 import statistics
 from datetime import datetime
-from typing import List, Dict, Tuple
+from typing import Dict
 
 os.environ.setdefault("ZETTELFORGE_BACKEND", "sqlite")
 # Deterministic ingestion: no background LLM enrichment during benchmarks.

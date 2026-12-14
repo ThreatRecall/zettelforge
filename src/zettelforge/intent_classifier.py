@@ -111,7 +111,7 @@ class IntentClassifier:
     Uses keyword matching + optional LLM for ambiguous cases.
     """
 
-    def __init__(self, use_llm_fallback: bool = False):
+    def __init__(self, use_llm_fallback: bool = False) -> None:
         self.use_llm_fallback = use_llm_fallback
         self._llm_client = None
 
@@ -131,7 +131,7 @@ class IntentClassifier:
                     scores[intent] += 1
 
         # Get best intent
-        best_intent = max(scores, key=scores.get)
+        best_intent = max(scores, key=scores.__getitem__)
         best_score = scores[best_intent]
 
         # Confidence threshold: score >= 2 is high confidence.

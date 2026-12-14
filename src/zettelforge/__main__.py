@@ -3,7 +3,7 @@
 import sys
 
 
-def main():
+def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "demo":
         from zettelforge.demo import run_demo
 

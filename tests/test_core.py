@@ -13,11 +13,8 @@ import pytest
 import tempfile
 import shutil
 import os
-from pathlib import Path
 
 from zettelforge import MemoryManager
-from zettelforge.memory_store import MemoryStore
-from zettelforge.entity_indexer import EntityIndexer
 
 
 @pytest.fixture

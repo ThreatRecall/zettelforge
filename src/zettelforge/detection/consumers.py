@@ -11,7 +11,10 @@ freezes here so those implementations don't reshape core APIs.
 
 from __future__ import annotations
 
-from typing import Any, Protocol, TypedDict, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, TypedDict, runtime_checkable
+
+if TYPE_CHECKING:
+    from zettelforge.memory_manager import MemoryManager
 
 
 class RuleMatchEvent(TypedDict, total=False):
@@ -47,27 +50,23 @@ class DetectionMatchConsumer(Protocol):
         rule_id: str,
         match_payload: dict[str, Any],
         *,
-        mm: Any,  # avoid circular import on MemoryManager
+        mm: MemoryManager,
     ) -> str:
         """Ingest one match event. Returns the created note id.
 
         Implementations must be idempotent on
         ``(rule_id, match_payload.get("event_id"))``.
         """
-        ...
 
     def start(self) -> None:
         """Begin streaming/polling (optional for synchronous consumers)."""
-        ...
 
     def stop(self) -> None:
         """Halt streaming/polling and release resources."""
-        ...
 
     def on_match(self, event: RuleMatchEvent) -> None:
         """Legacy hook retained for Phase-2 scaffolded callers. New
         implementations should prefer ``consume_match``."""
-        ...
 
 
 #: Registry populated by v1.1+ consumer implementations via entry points

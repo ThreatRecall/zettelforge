@@ -63,7 +63,7 @@ SAMPLE_REPORTS = [
 ]
 
 
-def run_demo():
+def run_demo() -> None:
     """Run the ZettelForge interactive CTI demo."""
     # Suppress noisy warnings from embedding/TypeDB fallbacks during demo
     logging.getLogger("zettelforge").setLevel(logging.ERROR)
@@ -92,7 +92,7 @@ def run_demo():
         elapsed = (time.perf_counter() - start) * 1000
 
         # Show extracted entities
-        entities = note.semantic.entities
+        entities = note.semantic.entities if note else []
         entity_str = ", ".join(entities[:5])
         if len(entities) > 5:
             entity_str += f" (+{len(entities) - 5} more)"
@@ -113,7 +113,6 @@ def run_demo():
         print(f'  Top hit: "{results[0].content.raw[:80]}..."')
     else:
         # Fallback: show entity index has apt28 indexed
-        stats = mm.indexer.stats()
         apt28_notes = mm.indexer.get_note_ids("intrusion_set", "apt28")
         print(f"  Entity index: APT28 indexed in {len(apt28_notes)} note(s)")
         if apt28_notes:

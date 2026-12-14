@@ -4,7 +4,7 @@ description: "Authentication, requests, responses and status codes for the Zette
 diataxis_type: "reference"
 audience: "Developer / Integrator"
 tags: [reference, api, rest, endpoints, web-ui]
-last_updated: "2026-12-12"
+last_updated: "2026-12-14"
 version: "2.13.0"
 ---
 
@@ -19,14 +19,18 @@ The [web interface](../how-to/use-web-interface.md) runs at `http://127.0.0.1:80
 The `/api/` routes below and `GET /config` use the same access checks.
 The app shell at `GET /` and static assets load without a key.
 
-- If `ZETTELFORGE_WEB_API_KEY` is unset, the server accepts requests from `127.0.0.1`, `::1`, `localhost` and `testclient`.
-- If set, all clients including local browsers must supply the key in `X-API-Key` or `Authorization: Bearer <key>`.
+Set `ZETTELFORGE_WEB_API_KEY` before starting the server. Every client,
+including local browsers, must provide it in `X-API-Key` or
+`Authorization: Bearer <key>`. Missing or invalid credentials return HTTP 401.
+Without a configured key, the CLI refuses to start and an independently
+hosted ASGI app returns HTTP 503 on protected routes. Use HTTPS for network
+access and forward the authentication header through any reverse proxy.
 
 ```bash
 curl -H "X-API-Key: $ZETTELFORGE_WEB_API_KEY" http://127.0.0.1:8088/api/health
 ```
 
-The default limit for these protected routes is 60 requests per minute per key or client IP. Set `ZETTELFORGE_WEB_RATE_LIMIT_PER_MINUTE` to adjust it.
+The default limit for these protected routes is 60 requests per minute shared by all clients using the configured key. Set `ZETTELFORGE_WEB_RATE_LIMIT_PER_MINUTE` to adjust it.
 
 ---
 
@@ -527,4 +531,4 @@ Serves the standalone configuration editor. The same access checks apply as for 
 | `429` | Rate limit or write capacity exceeded |
 | `500` | Internal server error. Use `error_id` when present to find the exception in server logs. |
 | `501` | Feature requires zettelforge-enterprise (OpenCTI sync) |
-| `503` | A non-loopback client requested a protected route with no API key configured on the server |
+| `503` | The server has no API key configured for protected routes |

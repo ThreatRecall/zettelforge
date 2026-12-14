@@ -67,7 +67,7 @@ def _content_sha256(rule_dict: dict[str, Any]) -> str:
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
-def _coerce_hash_list(value: Any) -> list[str]:
+def _coerce_hash_list(value: object) -> list[str]:
     if value is None:
         return []
     if isinstance(value, list):
@@ -255,7 +255,7 @@ def from_rule_dict(rule: dict[str, Any]) -> tuple[YaraRule, list[dict[str, Any]]
     return rule_to_entities(rule)
 
 
-def _split_mitre(value: Any) -> list[str]:
+def _split_mitre(value: object) -> list[str]:
     """Normalize mitre_att meta which may be a string, list, or comma string."""
     if value is None:
         return []

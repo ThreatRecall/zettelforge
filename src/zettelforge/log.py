@@ -63,13 +63,9 @@ def configure_logging(
 
     numeric_level = getattr(logging, level.upper(), logging.INFO)
 
-    # Build the list of file destinations for structlog
-    _log_files: list[object] = []
-
     if log_file:
         log_path = Path(log_file)
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        _log_files.append(open(log_path, "a"))  # noqa: SIM115 — long-lived file handle
 
     # Audit log: separate file for security-critical OCSF events
     # (handled at the stdlib level via a filter, not structlog)
@@ -178,4 +174,4 @@ def get_logger(name: str) -> structlog.stdlib.BoundLogger:
             except Exception:
                 level = "INFO"
         configure_logging(level=level, log_file=log_file, audit_log_file=audit_log_file)
-    return structlog.get_logger(name)
+    return structlog.stdlib.get_logger(name)

@@ -7,7 +7,7 @@ import random
 import time
 from collections.abc import Callable
 from functools import wraps
-from typing import TypeVar
+from typing import ParamSpec, TypeVar
 
 from zettelforge.log import get_logger
 from zettelforge.observability import Observability
@@ -15,19 +15,25 @@ from zettelforge.observability import Observability
 logger = get_logger("zettelforge.retry")
 
 
+P = ParamSpec("P")
 T = TypeVar("T")
 
 
 class RetryConfig:
     """Configuration for retry behavior."""
 
-    def __init__(self, max_attempts: int = 5, base_delay: float = 0.5, max_delay: float = 30.0):
+    def __init__(
+        self, max_attempts: int = 5, base_delay: float = 0.5, max_delay: float = 30.0
+    ) -> None:
         self.max_attempts = max_attempts
         self.base_delay = base_delay
         self.max_delay = max_delay
 
 
-def with_retry(config: RetryConfig = None, observability: Observability = None):
+def with_retry(
+    config: RetryConfig | None = None,
+    observability: Observability | None = None,
+) -> Callable[[Callable[P, T]], Callable[P, T]]:
     """
     Decorator that adds retry logic with exponential backoff and jitter.
     """
@@ -36,9 +42,9 @@ def with_retry(config: RetryConfig = None, observability: Observability = None):
     if observability is None:
         observability = Observability()
 
-    def decorator(func: Callable[..., T]) -> Callable[..., T]:
+    def decorator(func: Callable[P, T]) -> Callable[P, T]:
         @wraps(func)
-        def wrapper(*args, **kwargs) -> T:
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
             last_exception = None
 
             for attempt in range(1, config.max_attempts + 1):

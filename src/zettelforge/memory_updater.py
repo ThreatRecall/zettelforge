@@ -6,6 +6,7 @@ ADD (new), UPDATE (refine), DELETE (contradict), or NOOP (duplicate).
 """
 
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from zettelforge.governance_validator import (
     assert_embedding_egress_allowed,
@@ -16,6 +17,9 @@ from zettelforge.json_parse import extract_json
 from zettelforge.log import get_logger
 from zettelforge.note_schema import MemoryNote, Metadata
 from zettelforge.prompt_injection_guard import assert_no_prompt_injection, inspect_prompt_injection
+
+if TYPE_CHECKING:
+    from zettelforge.memory_manager import MemoryManager
 
 _logger = get_logger("zettelforge.memory_updater")
 
@@ -28,7 +32,9 @@ class UpdateOperation(Enum):
 
 
 class MemoryUpdater:
-    def __init__(self, memory_manager, model: str = "qwen2.5:3b", top_s: int = 3):
+    def __init__(
+        self, memory_manager: "MemoryManager", model: str = "qwen2.5:3b", top_s: int = 3
+    ) -> None:
         self.mm = memory_manager
         self.model = model
         self.top_s = top_s
@@ -76,7 +82,7 @@ class MemoryUpdater:
                 raw = generate(retry_prompt, max_tokens=150, temperature=0.3, json_mode=True)
                 parsed = extract_json(raw, expect="object")
             operation = self._parse_operation_from_parsed(parsed, raw)
-            if operation in (UpdateOperation.UPDATE, UpdateOperation.DELETE):
+            if parsed is not None and operation in (UpdateOperation.UPDATE, UpdateOperation.DELETE):
                 target_id = parsed.get("target_id")
                 if not target_id and len(safe_similar_notes) == 1:
                     return operation, safe_similar_notes[0]
@@ -159,15 +165,19 @@ JSON:"""
         parsed = extract_json(raw, expect="object")
         return self._parse_operation_from_parsed(parsed, raw)
 
-    def _parse_operation_from_parsed(self, parsed, raw: str) -> UpdateOperation:
+    def _parse_operation_from_parsed(
+        self, parsed: dict[str, object] | None, raw: str
+    ) -> UpdateOperation:
         if parsed is None:
             _logger.warning("parse_failed", schema="update_operation", raw=(raw or "")[:200])
             return UpdateOperation.ADD
 
+        operation = parsed.get("operation")
+        if not isinstance(operation, str):
+            return UpdateOperation.ADD
         try:
-            op_str = parsed.get("operation", "ADD").upper()
-            return UpdateOperation(op_str)
-        except (ValueError, AttributeError):
+            return UpdateOperation(operation.upper())
+        except ValueError:
             return UpdateOperation.ADD
 
     def _filter_safe_similar_notes(self, similar_notes: list[MemoryNote]) -> list[MemoryNote]:

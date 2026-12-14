@@ -4,7 +4,7 @@ description: "Start the web app, add a note, search and check sources, inspect t
 diataxis_type: "how-to"
 audience: "SOC Analyst / CTI Practitioner"
 tags: [how-to, web-ui, gui, dashboard, configuration]
-last_updated: "2026-12-12"
+last_updated: "2026-12-14"
 version: "2.13.0"
 ---
 
@@ -16,7 +16,7 @@ empty. Select any screenshot to open it at full size.
 
 ## Start the server
 
-The dashboard runs from the [v2.13.0 source](https://github.com/ThreatRecall/zettelforge/tree/v2.13.0).
+The dashboard runs from the [current source](https://github.com/ThreatRecall/zettelforge/tree/master).
 Installing the wheel with the `web` extra adds dependencies only. The
 dashboard files live in the source tree's `web/` directory. Before opening an
 existing store with newer source, stop writers, back up the store and follow
@@ -24,10 +24,16 @@ the [upgrade guide](upgrade.md). For a fresh checkout, use Python 3.11 or
 later in a virtual environment and run the following commands.
 If you already have the current source, start at the install command in its root.
 
+Generate a unique random key in a password manager. The Bash prompt below
+hides the key as you enter it. In PowerShell 7.1 or later, replace the two Bash key
+commands with `$env:ZETTELFORGE_WEB_API_KEY = Read-Host "Web API key" -MaskInput`.
+
 ```bash
-git clone --branch v2.13.0 --depth 1 https://github.com/ThreatRecall/zettelforge.git
+git clone --depth 1 https://github.com/ThreatRecall/zettelforge.git
 cd zettelforge
 python -m pip install -e ".[web]"
+read -rsp "Web API key: " ZETTELFORGE_WEB_API_KEY
+export ZETTELFORGE_WEB_API_KEY
 python web/app.py
 ```
 
@@ -35,8 +41,8 @@ Leave the terminal running and open [the dashboard](http://127.0.0.1:8088/).
 If the port is busy, run `python web/app.py --port 9000` and open
 [port 9000](http://127.0.0.1:9000/). Press **Ctrl+C** in the terminal to stop the server.
 
-The default server listens on loopback. If you set `ZETTELFORGE_WEB_API_KEY`,
-enter it when the browser asks. New keys stay in page memory unless you select
+The default server listens on loopback. Enter the same key when the browser asks.
+New keys stay in page memory unless you select
 **Remember on this browser**, which saves the key in local storage. If the
 browser blocks storage, the key still works in the current tab. See
 [API authentication](../reference/web-api.md#authentication) before enabling network access.

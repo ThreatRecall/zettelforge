@@ -30,7 +30,7 @@ class FactExtractor:
         self,
         model: str = "qwen2.5:3b",
         max_facts: int = 5,
-    ):
+    ) -> None:
         self.model = model
         self.max_facts = max_facts
 

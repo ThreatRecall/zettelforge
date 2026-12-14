@@ -44,7 +44,7 @@ _logger = get_logger("zettelforge.osint.collectors.whois")
 # ---------------------------------------------------------------------------
 
 
-def _lookup_domain(domain: str) -> Any | None:
+def _lookup_domain(domain: str) -> dict[str, object] | None:
     """Run a domain WHOIS via ``python-whois``. Returns the parsed object."""
     try:
         import whois
@@ -52,7 +52,8 @@ def _lookup_domain(domain: str) -> Any | None:
         _logger.warning("whois_collector_missing_python_whois", domain=domain)
         return None
     try:
-        return whois.whois(domain)
+        record: dict[str, object] = whois.whois(domain)
+        return record
     except Exception as exc:  # pragma: no cover - exercised via unit test seam
         _logger.warning("whois_domain_lookup_failed", domain=domain, error=str(exc))
         return None
@@ -78,7 +79,8 @@ def _lookup_ip(ip: str) -> dict | None:
         return None
     try:
         obj = IPWhois(ip)
-        return obj.lookup_rdap(depth=0)
+        record: dict[str, Any] = obj.lookup_rdap(depth=0)
+        return record
     except IPDefinedError as exc:
         # 192.0.2.x (TEST-NET-1), 10.0.0.x (private), 127.0.0.1, etc.
         _logger.debug("whois_ip_reserved", ip=ip, error=str(exc))
@@ -96,7 +98,7 @@ def _lookup_ip(ip: str) -> dict | None:
 # ---------------------------------------------------------------------------
 
 
-def _first_string(value: Any) -> str | None:
+def _first_string(value: object) -> str | None:
     """python-whois returns either str or list[str] for many fields."""
     if value is None:
         return None
@@ -110,7 +112,7 @@ def _first_string(value: Any) -> str | None:
     return str(value).strip() or None
 
 
-def _domain_org(record: Any) -> str | None:
+def _domain_org(record: dict[str, object]) -> str | None:
     """Extract the registrant org from a python-whois record.
 
     python-whois exposes attributes (``record.org``) AND dict-style access.
@@ -129,7 +131,7 @@ def _domain_org(record: Any) -> str | None:
     return None
 
 
-def _domain_email(record: Any) -> str | None:
+def _domain_email(record: dict[str, object]) -> str | None:
     """Extract the registrant email from a python-whois record.
 
     python-whois surfaces emails under ``emails`` (str or list) and

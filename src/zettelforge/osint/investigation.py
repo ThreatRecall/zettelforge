@@ -17,10 +17,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    pass
+from typing import Self
 
 # ── Dataclasses ───────────────────────────────────────────────────────────────
 
@@ -37,7 +34,9 @@ class Investigation:
     entity_refs: list[str] = field(default_factory=list)  # "entity_type:entity_value"
 
     @classmethod
-    def create(cls, name: str, owner: str, classification: str = "TLP:CLEAR", tags=None):
+    def create(
+        cls, name: str, owner: str, classification: str = "TLP:CLEAR", tags: list[str] | None = None
+    ) -> Self:
         return cls(
             investigation_id=str(uuid.uuid4().hex[:12]),
             name=name,
@@ -47,7 +46,7 @@ class Investigation:
             classification=classification,
         )
 
-    def add_entity(self, entity_ref: str):
+    def add_entity(self, entity_ref: str) -> None:
         if entity_ref not in self.entity_refs:
             self.entity_refs.append(entity_ref)
 

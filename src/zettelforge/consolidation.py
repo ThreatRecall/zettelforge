@@ -16,11 +16,14 @@ This addresses SAGA Gap 2: Temporal Memory Maintenance.
 import threading
 import time
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from zettelforge.log import get_logger
 from zettelforge.ocsf import STATUS_SUCCESS, log_api_activity
 from zettelforge.storage_backend import BackendClosedError
+
+if TYPE_CHECKING:
+    from zettelforge.memory_manager import MemoryManager
 
 logger = get_logger("zettelforge.consolidation")
 
@@ -48,7 +51,7 @@ class SemanticShiftDetector:
         topic_shift_threshold: float = 0.5,
         temporal_gap_hours: float = 4.0,
         min_epg_size: int = 3,
-    ):
+    ) -> None:
         self.entity_shift_threshold = entity_shift_threshold
         self.topic_shift_threshold = topic_shift_threshold
         self.temporal_gap_hours = temporal_gap_hours
@@ -185,7 +188,9 @@ class ConsolidationEngine:
     contradiction checks before promoting to TAN.
     """
 
-    def __init__(self, memory_manager, shift_detector: SemanticShiftDetector | None = None):
+    def __init__(
+        self, memory_manager: "MemoryManager", shift_detector: SemanticShiftDetector | None = None
+    ) -> None:
         self._mm = memory_manager
         self._detector = shift_detector or SemanticShiftDetector()
         self._logger = get_logger("zettelforge.consolidation.engine")
@@ -328,11 +333,13 @@ class ConsolidationEngine:
             operation="consolidate",
             status_id=STATUS_SUCCESS,
             duration_ms=duration_ms,
-            **{
-                k: v
-                for k, v in report.items()
-                if isinstance(v, (int, float, str, bool)) and k not in ("duration_ms",)
-            },
+            triggered_at=report["triggered_at"],
+            forced=report["forced"],
+            notes_examined=report["notes_examined"],
+            notes_consolidated=report["notes_consolidated"],
+            notes_superseded=report["notes_superseded"],
+            contradictions_found=report["contradictions_found"],
+            consolidation_number=report["consolidation_number"],
         )
 
         return report
@@ -410,12 +417,12 @@ class ConsolidationMiddleware:
 
     def __init__(
         self,
-        memory_manager,
+        memory_manager: "MemoryManager",
         entity_shift_threshold: float = 0.4,
         topic_shift_threshold: float = 0.5,
         temporal_gap_hours: float = 4.0,
         auto_consolidate: bool = True,
-    ):
+    ) -> None:
         self._mm = memory_manager
         self._detector = SemanticShiftDetector(
             entity_shift_threshold=entity_shift_threshold,
@@ -433,7 +440,7 @@ class ConsolidationMiddleware:
         note_entities: dict[str, list[str]],
         note_domain: str,
         note_time: datetime | None = None,
-    ) -> tuple[bool, dict[str, Any] | None]:
+    ) -> tuple[bool, dict[str, Any]]:
         """
         Call before writing a note to the store.
 
@@ -462,7 +469,7 @@ class ConsolidationMiddleware:
                 self._logger.info("consolidation_already_running_skipping")
                 return
 
-            def _consolidate():
+            def _consolidate() -> None:
                 try:
                     report = self._engine.consolidate()
                     self._logger.info(

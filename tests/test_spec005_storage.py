@@ -316,10 +316,15 @@ def test_delete_rolls_back_projections_together_and_preserves_external_claims(st
     store.add_kg_edge(*CLAIM, note_id="external")
     store.add_kg_edge("actor", "group", "note", "local", "MENTIONED_IN")
     store.add_kg_edge("note", "local", "note", "previous", "SUPERSEDES")
-    with pytest.raises(RuntimeError, match="abort"), store.write_transaction():
-        store.delete_note("local")
-        assert store.get_note_by_id("local") is None
-        raise RuntimeError("abort")
+
+    def abort_delete():
+        with store.write_transaction():
+            store.delete_note("local")
+            assert store.get_note_by_id("local") is None
+            raise RuntimeError("abort")
+
+    with pytest.raises(RuntimeError, match="abort"):
+        abort_delete()
     assert store.get_note_by_id("local")
     assert store.get_kg_node("note", "local")
     assert store.get_note_ids_for_entity("actor", "group") == ["local"]

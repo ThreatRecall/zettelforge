@@ -4,7 +4,6 @@ Benchmark harness for A-MEM vs Naive Vector Memory
 import sys
 import json
 import time
-import os
 from pathlib import Path
 
 # Add amem to path

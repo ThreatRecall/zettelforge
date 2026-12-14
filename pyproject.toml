@@ -180,9 +180,8 @@ line-length = 100
 # T20 + B + UP + SIM + RUF added earlier 2026-04-25; S (bandit-ish
 # security) added in this batch. Per-line `# noqa: SXXX` annotations
 # document each accepted exception (best-effort fallbacks, non-crypto
-# RNG, ?-bound SQL with constant column lists). Only ANN remains; it
-# will be ratcheted per-module to avoid a 1000+ finding flood.
-select = ["E", "F", "I", "W", "N", "T20", "B", "UP", "SIM", "RUF", "S"]
+# RNG, ?-bound SQL with constant column lists). Enforce ANN in CI too.
+select = ["E", "F", "I", "W", "N", "T20", "B", "UP", "SIM", "RUF", "S", "ANN"]
 ignore = [
     "E501",   # line too long — handled by formatter
     "E402",   # module-level import not at top — needed for conditional imports

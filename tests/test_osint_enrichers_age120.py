@@ -16,7 +16,6 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
-from zettelforge import osint as _osint  # noqa: F401 — registers collectors
 from zettelforge.graph_retriever import StoreGraphSource
 from zettelforge.knowledge_graph import KnowledgeGraph
 from zettelforge.ontology import ENTITY_TYPES, OntologyValidator

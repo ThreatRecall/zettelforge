@@ -23,13 +23,12 @@ Usage:
 """
 import json
 import os
-import sys
 import time
 import tempfile
 import argparse
 import statistics
 from pathlib import Path
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Tuple
 from datetime import datetime
 
 # Must be set before any zettelforge import resolves the config singleton:
@@ -319,7 +318,6 @@ Answer:"""
             return answer
     except Exception as e:
         print(f"  WARN: LLM synthesis failed: {e}")
-        pass
 
     # Fallback: extract most relevant sentences from context
     return _extract_relevant_sentences(question, context)

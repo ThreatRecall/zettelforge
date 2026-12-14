@@ -442,7 +442,6 @@ def run_single_case(
     tmpdir = tempfile.mkdtemp(prefix=f"evolve_bench_{case_index}_")
 
     start = time.perf_counter()
-    actual_status = "unknown"
     error_msg = None
 
     try:

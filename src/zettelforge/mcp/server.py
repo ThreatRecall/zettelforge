@@ -221,9 +221,12 @@ def _dispatch(name: str, arguments: dict, profile: DecisionProfile | None) -> di
             from zettelforge_enterprise.opencti_sync import sync_opencti
 
             limit = arguments.get("limit", 20)
-            return sync_opencti(mm, limit=limit, use_extraction=False)
-        except Exception as e:
-            return {"error": str(e)}
+            result = sync_opencti(mm, limit=limit, use_extraction=False)
+            if isinstance(result, dict):
+                return result
+            return {"error": "Unexpected OpenCTI sync response."}
+        except Exception:
+            return {"error": "OpenCTI sync failed."}
 
     else:
         return {"error": f"Unknown tool: {name}"}

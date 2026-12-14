@@ -33,6 +33,7 @@ a composite canonical value so ``(entity_type, entity_value)`` stays unique.
 from __future__ import annotations
 
 import ipaddress
+from functools import cache
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
@@ -574,20 +575,14 @@ def canonicalize_alias(raw: str) -> str:
 # Merge helpers
 # ---------------------------------------------------------------------------
 
-# Track whether merge has been performed so re-imports are idempotent.
-_MERGED = False
 
-
+@cache
 def merge_into_global_ontology() -> None:
     """Add OSINT entity / edge types and IPv6Address to the global ontology.
 
     Idempotent: safe to call multiple times. Re-importing this module from
     multiple test files will not double-register anything.
     """
-    global _MERGED
-    if _MERGED:
-        return
-
     from zettelforge.ontology import ENTITY_TYPES, RELATION_TYPES
 
     # IPv6Address belongs in the core ontology alongside IPv4Address. Add
@@ -605,8 +600,6 @@ def merge_into_global_ontology() -> None:
     for name, defn in OSINT_RELATION_TYPES.items():
         if name not in RELATION_TYPES:
             RELATION_TYPES[name] = defn
-
-    _MERGED = True
 
 
 __all__ = [

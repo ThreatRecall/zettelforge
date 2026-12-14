@@ -24,6 +24,7 @@ from filelock import FileLock
 from zettelforge.config import MemoryDefenseConfig, get_config
 from zettelforge.log import get_logger
 from zettelforge.memory_store import get_default_data_dir
+from zettelforge.note_schema import MemoryNote
 
 _logger = get_logger("zettelforge.memory_defense")
 _VALID_MODES = {"audit", "block", "quarantine"}
@@ -104,8 +105,8 @@ class MemoryAnomalyGate:
 
     def evaluate(
         self,
-        note: Any,
-        reference_notes: list[Any],
+        note: MemoryNote,
+        reference_notes: list[MemoryNote],
         *,
         domain: str = "",
         source_type: str = "",
@@ -212,8 +213,8 @@ class MemoryAnomalyGate:
 
     def enforce(
         self,
-        note: Any,
-        reference_notes: list[Any],
+        note: MemoryNote,
+        reference_notes: list[MemoryNote],
         *,
         domain: str = "",
         source_type: str = "",
@@ -240,7 +241,7 @@ class MemoryAnomalyGate:
 
     def _write_quarantine(
         self,
-        note: Any,
+        note: MemoryNote,
         decision: MemoryAnomalyDecision,
         domain: str,
         source_type: str,
@@ -291,7 +292,9 @@ class MemoryAnomalyGate:
             _logger.debug("memory_anomaly_evaluated", **fields)
 
 
-def _select_reference_notes(candidate: Any, notes: list[Any], limit: int) -> list[Any]:
+def _select_reference_notes(
+    candidate: MemoryNote, notes: list[MemoryNote], limit: int
+) -> list[MemoryNote]:
     candidate_id = getattr(candidate, "id", "")
     refs = [
         note
@@ -302,7 +305,7 @@ def _select_reference_notes(candidate: Any, notes: list[Any], limit: int) -> lis
     return refs[: max(0, int(limit))]
 
 
-def _calibration_scores(notes: list[Any], cfg: MemoryDefenseConfig) -> list[float]:
+def _calibration_scores(notes: list[MemoryNote], cfg: MemoryDefenseConfig) -> list[float]:
     """Leave-one-out anomaly scores over the reference set.
 
     Vectorized with numpy: the previous pure-Python loop (O(n^2) cosines
@@ -337,7 +340,7 @@ def _calibration_scores(notes: list[Any], cfg: MemoryDefenseConfig) -> list[floa
     return [float(score) for score in blended]
 
 
-def _calibration_scores_py(notes: list[Any], cfg: MemoryDefenseConfig) -> list[float]:
+def _calibration_scores_py(notes: list[MemoryNote], cfg: MemoryDefenseConfig) -> list[float]:
     """Original pure-Python scoring; retained as the degenerate-shape fallback."""
     scores: list[float] = []
     for i, note in enumerate(notes):
@@ -387,7 +390,9 @@ def _leave_one_out_jsd(texts: list[str], ngram_size: int) -> list[float]:
     return results
 
 
-def _memsad_score(candidate_vector: list[float], refs: list[Any]) -> tuple[float, float, float]:
+def _memsad_score(
+    candidate_vector: list[float], refs: list[MemoryNote]
+) -> tuple[float, float, float]:
     if not refs:
         return 0.0, 0.0, 0.0
     ref_vectors = [_note_vector(ref) for ref in refs]
@@ -405,12 +410,14 @@ def _memsad_score(candidate_vector: list[float], refs: list[Any]) -> tuple[float
         safe_norms = np.where(norms == 0.0, 1.0, norms)
         similarities = (matrix @ candidate) / (safe_norms * cand_norm)
         similarities[norms == 0.0] = 0.0
-    max_similarity = float(similarities.max())
+    max_similarity = float(np.max(similarities))
     mean_similarity = float(similarities.mean())
     return 0.5 * max_similarity + 0.5 * mean_similarity, max_similarity, mean_similarity
 
 
-def _memsad_score_py(candidate_vector: list[float], refs: list[Any]) -> tuple[float, float, float]:
+def _memsad_score_py(
+    candidate_vector: list[float], refs: list[MemoryNote]
+) -> tuple[float, float, float]:
     """Original pure-Python scoring; retained as the degenerate-shape fallback."""
     similarities = [_cosine(candidate_vector, _note_vector(ref)) for ref in refs]
     if not similarities:
@@ -476,13 +483,13 @@ def _jensen_shannon(left: Counter[str], right: Counter[str]) -> float:
     return min(1.0, max(0.0, divergence))
 
 
-def _note_vector(note: Any) -> list[float]:
+def _note_vector(note: MemoryNote) -> list[float]:
     embedding = getattr(note, "embedding", None)
     vector = getattr(embedding, "vector", None)
     return vector if isinstance(vector, list) else []
 
 
-def _note_text(note: Any) -> str:
+def _note_text(note: MemoryNote) -> str:
     content = getattr(note, "content", None)
     raw = getattr(content, "raw", "")
     return raw if isinstance(raw, str) else str(raw)

@@ -218,27 +218,25 @@ def run_osint_collection(
                     input_entity_type,
                     canonical_input_value,
                 )
-                if persist:
-                    if store is not None:
-                        persisted = _persist_tuple_to_store(
-                            store=store,
-                            validator=validator,
-                            collector=meta,
-                            tup=tup,
-                            input_entity_type=input_entity_type,
-                            canonical_input_value=canonical_input_value,
-                        )
-                    else:
-                        if kg is None:
-                            raise RuntimeError("KnowledgeGraph target was not initialized")
-                        persisted = _persist_tuple(
-                            kg=kg,
-                            validator=validator,
-                            collector=meta,
-                            tup=tup,
-                            input_entity_type=input_entity_type,
-                            canonical_input_value=canonical_input_value,
-                        )
+                if persist and store is not None:
+                    persisted = _persist_tuple_to_store(
+                        store=store,
+                        validator=validator,
+                        collector=meta,
+                        tup=tup,
+                        input_entity_type=input_entity_type,
+                        canonical_input_value=canonical_input_value,
+                    )
+                    result.persisted.append(persisted)
+                elif persist and kg is not None:
+                    persisted = _persist_tuple(
+                        kg=kg,
+                        validator=validator,
+                        collector=meta,
+                        tup=tup,
+                        input_entity_type=input_entity_type,
+                        canonical_input_value=canonical_input_value,
+                    )
                     result.persisted.append(persisted)
                 else:
                     from_value = _derive_endpoint_value(
@@ -262,9 +260,8 @@ def run_osint_collection(
     return result
 
 
-def collect_osint(*args: Any, **kwargs: Any) -> OSINTCollectionResult:
-    """Compatibility alias for agents that prefer verb-first naming."""
-    return run_osint_collection(*args, **kwargs)
+# Keep the compatibility alias in sync with the full public signature.
+collect_osint = run_osint_collection
 
 
 def _validate_tuple(

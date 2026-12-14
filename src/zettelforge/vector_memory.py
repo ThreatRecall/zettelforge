@@ -30,6 +30,9 @@ from zettelforge.log import get_logger
 
 if TYPE_CHECKING:
     from fastembed import TextEmbedding
+    from lancedb.db import DBConnection
+    from lancedb.table import Table
+    from pyarrow import Schema
 
     from zettelforge.cache import SmartCache
 
@@ -105,11 +108,11 @@ def preload_embedding_model() -> None:
 
 # (model, text)-keyed LRU+TTL cache in front of embedding compute. Agents
 # re-ask the same queries; recomputing the vector each time is pure waste.
-_embedding_cache = None
+_embedding_cache: "SmartCache[list[float]] | None" = None
 _embedding_cache_lock = threading.Lock()
 
 
-def _get_embedding_cache() -> "SmartCache":
+def _get_embedding_cache() -> "SmartCache[list[float]]":
     global _embedding_cache
     if _embedding_cache is None:
         with _embedding_cache_lock:
@@ -183,7 +186,8 @@ def _compute_embedding(text: str, model: str | None = None) -> list[float]:
         try:
             m = _get_embed_model(model) if model else _get_embed_model()
             results = list(m.embed([text]))
-            return results[0].tolist()
+            vector: list[float] = results[0].tolist()
+            return vector
         except Exception:
             _logger.warning("fastembed_embedding_failed", exc_info=True)
             return []
@@ -237,7 +241,7 @@ def get_embedding_batch(texts: list[str], model: str | None = None) -> list[list
 # ── LanceDB Schema ───────────────────────────────────────────────────────────
 
 
-def _build_schema():
+def _build_schema() -> "Schema":
     import pyarrow as pa
 
     return pa.schema(
@@ -264,28 +268,32 @@ class VectorMemory:
     Stores entries in LanceDB with Nomic embeddings.
     """
 
-    def __init__(self, db_path: str | None = None):
+    def __init__(self, db_path: str | Path | None = None) -> None:
         from zettelforge.memory_store import get_default_data_dir
 
         if db_path is None:
             db_path = get_default_data_dir() / "vector_memory.lance"
         self.db_path = Path(db_path)
-        self.db = None
-        self.table = None
+        self.db: DBConnection | None = None
+        self.table: Table | None = None
         self.embedding_model = get_embedding_model()
 
-    def init(self):
+    def init(self) -> None:
         """Connect to or create the LanceDB database."""
+        self._ensure_table()
+
+    def _ensure_table(self) -> "Table":
+        """Open the table on first use and reuse it for subsequent operations."""
+        if self.table is not None:
+            return self.table
+
         import lancedb
 
         self.db = lancedb.connect(str(self.db_path))
-        self._ensure_table()
-
-    def _ensure_table(self):
-        """Create table if it doesn't exist."""
         if "memories" not in self.db.list_tables():
             self.db.create_table("memories", schema=_build_schema())
         self.table = self.db.open_table("memories")
+        return self.table
 
     def _content_hash(self, text: str) -> str:
         """Stable hash of text content for dedup."""
@@ -328,8 +336,7 @@ class VectorMemory:
         """
         Add a memory entry. Returns list of chunk IDs added.
         """
-        if self.table is None:
-            self.init()
+        table = self._ensure_table()
 
         from zettelforge.governance_validator import assert_embedding_egress_allowed, source_tlp
 
@@ -340,7 +347,7 @@ class VectorMemory:
 
         # Check dedup
         if not overwrite:
-            existing = self.table.search().where(f"content_hash = '{content_hash}'").to_list()
+            existing = table.search().where(f"content_hash = '{content_hash}'").to_list()
             if existing:
                 return []
 
@@ -366,7 +373,7 @@ class VectorMemory:
                 "tags": tags,
                 "metadata": json.dumps(metadata or {}),
             }
-            self.table.add([row])
+            table.add([row])
             ids.append(chunk_id)
 
         return ids
@@ -381,8 +388,7 @@ class VectorMemory:
         """
         Semantic search across all memory entries.
         """
-        if self.table is None:
-            self.init()
+        table = self._ensure_table()
 
         query_emb = get_embedding(query)
         if not query_emb:
@@ -395,7 +401,7 @@ class VectorMemory:
         if session_filter:
             where_clauses.append(f"session_key = '{_sanitize_filter_value(session_filter)}'")
 
-        search = self.table.search(query_emb, vector_column_name="embedding")
+        search = table.search(query_emb, vector_column_name="embedding")
         if where_clauses:
             search = search.where(" AND ".join(where_clauses))
 
@@ -416,38 +422,31 @@ class VectorMemory:
 
     def get_recent(self, session_key: str | None = None, limit: int = 20) -> list[dict]:
         """Get most recent memory entries."""
-        if self.table is None:
-            self.init()
+        table = self._ensure_table()
 
-        q = self.table.search().order_by("timestamp", descending=True).limit(limit)
+        q = table.search().order_by(("timestamp", "desc")).limit(limit)
         if session_key:
             q = q.where(f"session_key = '{_sanitize_filter_value(session_key)}'")
 
         return q.to_list()
 
-    def delete(self, content_hash: str | None = None, entry_id: str | None = None):
+    def delete(self, content_hash: str | None = None, entry_id: str | None = None) -> None:
         """Delete by content_hash or entry ID."""
-        if self.table is None:
-            self.init()
+        table = self._ensure_table()
 
         if content_hash:
-            self.table.delete(f"content_hash = '{_sanitize_filter_value(content_hash)}'")
+            table.delete(f"content_hash = '{_sanitize_filter_value(content_hash)}'")
         elif entry_id:
-            self.table.delete(f"id = '{_sanitize_filter_value(entry_id)}'")
+            table.delete(f"id = '{_sanitize_filter_value(entry_id)}'")
 
     def count(self) -> int:
         """Total entry count."""
-        if self.table is None:
-            self.init()
-        return len(self.table.to_list())
+        return self._ensure_table().count_rows()
 
     def stats(self) -> dict:
         """Return memory store statistics."""
-        if self.table is None:
-            self.init()
-
-        all_entries = self.table.to_list()
-        sources = {}
+        all_entries = self._ensure_table().search().select(["source"]).limit(None).to_list()
+        sources: dict[str, int] = {}
         for e in all_entries:
             s = e.get("source", "unknown")
             sources[s] = sources.get(s, 0) + 1

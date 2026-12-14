@@ -40,7 +40,7 @@ class OllamaProvider:
         model: str = "",
         url: str = "",
         timeout: float = 180.0,  # see config.LLMConfig.timeout for rationale
-        **_: Any,
+        **_: object,
     ) -> None:
         self._model = model or _DEFAULT_MODEL
         self._url = url or _DEFAULT_URL

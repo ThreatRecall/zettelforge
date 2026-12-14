@@ -37,9 +37,12 @@ import time
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
 
 from zettelforge.log import get_logger
+
+if TYPE_CHECKING:
+    from lancedb.db import DBConnection
 
 _logger = get_logger("zettelforge.lance_maintenance")
 
@@ -55,7 +58,7 @@ class LanceVersionMaintenance:
 
     def __init__(
         self,
-        db: Any,
+        db: DBConnection | None,
         interval_minutes_provider: Callable[[], int],
         older_than_seconds_provider: Callable[[], int],
         table_root: Path | None = None,
@@ -174,6 +177,8 @@ class LanceVersionMaintenance:
             self._run_one(table_name)
 
     def _run_one(self, table_name: str) -> None:
+        if self._db is None:
+            return
         older_than_s = max(0, int(self._older_than_provider()))
         if older_than_s <= 0:
             _logger.debug("lance_cleanup_skipped", table=table_name, reason="older_than_zero")
@@ -227,7 +232,7 @@ def _safe_dir_size(path: Path | None) -> int:
     return total
 
 
-def _extract_versions_pruned(stats: Any) -> int | None:
+def _extract_versions_pruned(stats: object) -> int | None:
     """LanceDB returns a metrics object that varies by version.
 
     Best-effort: try common attribute names; otherwise return ``None``

@@ -493,9 +493,9 @@ logging:
 # ZettelForge Web Management Interface — SPA served at GET /.
 #
 # Examples:
-#   # Default — enabled on 0.0.0.0:8088
+#   # Default — enabled on 127.0.0.1:8088
 #   enabled: true
-#   host: 0.0.0.0
+#   host: 127.0.0.1
 #   port: 8088
 #
 #   # Custom port (e.g., behind nginx reverse proxy)
@@ -507,11 +507,12 @@ logging:
 #   enabled: false
 #
 # Env overrides:
+#   ZETTELFORGE_WEB_API_KEY is required. Supply it through the environment only.
 #   ZETTELFORGE_WEB_ENABLED=true
 #   ZETTELFORGE_WEB_PORT=8088
 #   ZETTELFORGE_WEB_UI_DIR=/path/to/ui
 #
 web:
   enabled: true
-  host: 0.0.0.0
+  host: 127.0.0.1
   port: 8088

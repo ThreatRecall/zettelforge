@@ -96,8 +96,8 @@ def nested_clause(text: str, verb: re.Match[str] | None) -> str | None:
         left = text[: possessive.start()]
         if _COMPOUND.search(left):
             return None
-        if subject := _SUBJECT.search(left):
-            left = subject["subject"]
+        if match := _SUBJECT.search(left):
+            left = match["subject"]
         right = text[possessive.end() :]
         return left + " " + _NOMINAL[possessive["action"].lower()] + " " + right
 
