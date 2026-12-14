@@ -24,10 +24,14 @@ if TYPE_CHECKING:
     from zettelforge import MemoryManager
 
 _FRONTMATTER_RE = re.compile(r"^---[ \t]*\n(.*?)\n---[ \t]*(?:\n|$)", re.DOTALL)
-_SECTION_RE = re.compile(r"^##[ \t]+([^:\s]+).*$", re.MULTILINE)
+_SECTION_RE = re.compile(r"^ {0,3}##[ \t]+([^:\s]*)")
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _IOC_PATTERNS = {
     "ipv4": re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
-    "domain": re.compile(r"\b[a-zA-Z0-9][-a-zA-Z0-9]*\.[a-zA-Z]{2,}\b"),
+    "domain": re.compile(
+        r"(?<![\w.-])(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+"
+        r"[a-zA-Z]{2,63}(?![\w-]|\.\w)"
+    ),
     "md5": re.compile(r"\b[a-fA-F0-9]{32}\b"),
     "sha256": re.compile(r"\b[a-fA-F0-9]{64}\b"),
     "cve": re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE),
@@ -46,15 +50,22 @@ _DOMAIN_EXCLUDE = {
 
 
 def _sections(body: str) -> dict[str, str]:
-    """Stop each LOCK section at the next level-two heading."""
-    sections = {"learn": "", "observe": "", "check": "", "keep": ""}
-    headings = list(_SECTION_RE.finditer(body))
-    for index, match in enumerate(headings):
-        name = match.group(1).lower()
-        if name in sections:
-            end = headings[index + 1].start() if index + 1 < len(headings) else len(body)
-            sections[name] = body[match.start() : end].strip()
-    return sections
+    """Keep fenced evidence intact and stop at the next Markdown heading."""
+    sections: dict[str, list[str]] = {"learn": [], "observe": [], "check": [], "keep": []}
+    current = ""
+    fence = ""
+    for line in body.splitlines():
+        if marker := _FENCE_RE.match(line):
+            delimiter, tail = marker.groups()
+            if not fence:
+                fence = delimiter
+            elif delimiter.startswith(fence) and not tail.strip():
+                fence = ""
+        elif not fence and (heading := _SECTION_RE.match(line)):
+            current = heading.group(1).lower()
+        if current in sections:
+            sections[current].append(line)
+    return {name: "\n".join(lines).strip() for name, lines in sections.items()}
 
 
 def parse_hunt(path: Path) -> dict | None:

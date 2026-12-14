@@ -37,6 +37,31 @@ def test_skips_invalid_frontmatter(tmp_path, header):
     assert bridge["parse_hunt"](path) is None
 
 
+@pytest.mark.parametrize("fence", ["```", "~~~~"])
+def test_fenced_headings_do_not_split_sections(tmp_path, fence):
+    path = tmp_path / "fenced.md"
+    path.write_text(
+        f"""---
+hunt_id: H-0042
+---
+## CHECK
+{fence}text
+## Notes
+beacon.ops.example.net
+{fence}
+api.test.example.org.
+## References
+ignored.example.org
+""",
+        encoding="utf-8",
+    )
+    hunt = bridge["parse_hunt"](path)
+    assert bridge["_hunt_iocs"](hunt["sections"]) == [
+        {"type": "domain", "value": "beacon.ops.example.net"},
+        {"type": "domain", "value": "api.test.example.org"},
+    ]
+
+
 def test_dry_run_is_parse_only(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(zettelforge, "get_memory_manager", lambda: pytest.fail("opened storage"))
     (tmp_path / "README.md").write_text(HUNT, encoding="utf-8")
