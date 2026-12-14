@@ -7,7 +7,14 @@ import re
 from pathlib import Path
 
 from ._graph import ratio
-from .common import BASELINES, CANDIDATE, PREVIOUS, verify_digest, verify_identity, write_result
+from .common import (
+    BASELINES,
+    PREVIOUS,
+    SPEC007_CANDIDATES,
+    verify_digest,
+    verify_identity,
+    write_result,
+)
 from .rationale import DATASET, OBJECTS
 from .run import TRACKS, failures
 
@@ -38,17 +45,18 @@ def field(row, path):
     return row
 
 
-def load(directory, version):
+def load(directory, *versions):
     index = json.loads((directory / "inventory.json").read_bytes())
+    version = index["release"]
     if (
         version not in BASELINES
-        or index["release"] != version
+        or version not in versions
         or index["baseline"] != BASELINES[version]
         or index.get("production_qualified") is not False
         or index["omitted"]
         or set(index["results"]) != set(TRACKS)
     ):
-        raise ValueError(f"Expected a complete {version} inventory")
+        raise ValueError(f"Expected a complete {' or '.join(versions)} inventory")
     verify_digest(version, index.get("source_sha256"))
     if version != "2.10.0" and not re.fullmatch(r"[a-f0-9]{64}", index.get("source_sha256") or ""):
         raise ValueError(f"Invalid source digest for {version}")
@@ -267,11 +275,13 @@ def metrics(name, row, *, include_211=False, include_213=False):
 
 def compare(baseline, candidate):
     release = json.loads((baseline / "inventory.json").read_bytes())["release"]
-    successor = {"2.10.0": "2.11.0", "2.11.0": PREVIOUS, PREVIOUS: CANDIDATE}.get(release)
-    if not successor:
+    successors = {"2.10.0": ("2.11.0",), "2.11.0": (PREVIOUS,), PREVIOUS: SPEC007_CANDIDATES}.get(
+        release
+    )
+    if not successors:
         raise ValueError(f"Unsupported baseline {release}")
     previous, before = load(baseline, release)
-    current, after = load(candidate, successor)
+    current, after = load(candidate, *successors)
     paired = before.keys() & after.keys()
     if not (SAMPLES.keys() - {"rationale"}) <= paired:
         raise ValueError("Expected the same public evidence on both versions")

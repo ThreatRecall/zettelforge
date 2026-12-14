@@ -2,20 +2,20 @@
 title: Review extracted relationships
 description: Inspect directed candidates in prose and technique tables, verify the quoted text and keep suggestions separate from analyst decisions.
 diataxis_type: how-to
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # Review extracted relationships
 
 A report says that a program was used by a group. The group belongs on the
-left of `USES`, even though its name occurs last. ZettelForge v2.13.0 can
+left of `USES`, even though its name occurs last. ZettelForge v2.13.1 can
 suggest that direction and show which passage it used. A reviewer still
 needs to check the report, actor, policy and dates.
 
 ## 1. Inspect a passage without storing anything
 
-Run `python -m pip install zettelforge==2.13.0` with Python 3.11+. This example
+Run `python -m pip install zettelforge==2.13.1` with Python 3.11+. This example
 uses fictional names. No database or model is required.
 
 ```python

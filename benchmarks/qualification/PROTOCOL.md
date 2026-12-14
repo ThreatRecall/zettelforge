@@ -1,7 +1,7 @@
 # Reproducing Specs 004 through 007
 
 The [runner](run.py) supports the tagged [v2.10.0 release](https://github.com/ThreatRecall/zettelforge/tree/v2.10.0)
-and v2.11.0 through v2.13.0 source. [Spec 004](../../specs/004-independent-benchmarks/spec.md)
+and v2.11.0 through v2.13.1 source. [Spec 004](../../specs/004-independent-benchmarks/spec.md)
 defines the [baseline](README.md). [Spec 005](../../specs/005-evidence-integrity/spec.md)
 defines the [candidate comparison](results-2.11/README.md). [Spec 006](../../specs/006-decision-memory/spec.md) adds a
 [paired v2.11.0 and v2.12.0 run](results-2.12/README.md) and a separate
@@ -17,6 +17,11 @@ search pilot, original AZERG score, ATT&CK diagnostic and archived inventories.
 
 ## Run
 
+The v2.13.1 commands below produce new measurements. For the archived
+v2.13.0 comparison, use the [Spec 007 snapshot](https://github.com/ThreatRecall/zettelforge/commit/005c8e104ef4d8dcfd56a80ca9e85551bde6ea06)
+in a separate checkout and follow the [paired instructions](results-2.13/README.md#reproduction).
+The v2.13.0 tag includes later web and telemetry changes.
+
 From the repository root, in a fresh Python 3.12 environment with the
 `v2.10.0` Git tag available, install the project in editable mode. For the
 measured environment, use fastembed 0.9.1, lancedb 0.42.1 and pyarrow 26.0.1.
@@ -29,9 +34,9 @@ python -m pip install -e ".[dev]" fastembed==0.9.1 lancedb==0.42.1 pyarrow==26.0
 python -m pytest tests -q -k "spec004 or spec005 or spec006 or spec007 or decision or consolidation"
 python -m benchmarks.qualification.run --data ../zf-data --output ../zf-candidate --noncommercial-research
 python -m benchmarks.qualification.compare benchmarks/qualification/results-2.13/baseline ../zf-candidate --output ../zf-deltas.json
-python -m benchmarks.qualification.decisions --expect-version 2.13.0 --output ../zf-decisions.json
-python -m benchmarks.qualification.decision_mcp --expect-version 2.13.0 --output ../zf-decision-mcp.json
-python -m benchmarks.qualification.attack_relations --expect-version 2.13.0 --data ../zf-attack --output ../zf-attack-relations.json
+python -m benchmarks.qualification.decisions --expect-version 2.13.1 --output ../zf-decisions.json
+python -m benchmarks.qualification.decision_mcp --expect-version 2.13.1 --output ../zf-decision-mcp.json
+python -m benchmarks.qualification.attack_relations --expect-version 2.13.1 --data ../zf-attack --output ../zf-attack-relations.json
 ```
 
 For a fresh v2.12.0 baseline use the [paired instructions](results-2.13/README.md).

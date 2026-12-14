@@ -13,7 +13,7 @@ from unittest.mock import patch
 from scripts.build_cti_vocabulary import SHA256, SOURCE, VERSION
 
 from ._graph import normalize, ratio
-from .common import CANDIDATE, PREVIOUS, fetch, write_result
+from .common import PREVIOUS, SPEC007_CANDIDATES, fetch, write_result
 from .decisions import identity
 
 FAMILIES = {"intrusion-set": "group", "tool": "software", "malware": "software"}
@@ -79,13 +79,13 @@ def extractor(version, root):
 
     resolver = AliasResolver(alias_file=root / "unused.json")
     resolver._typedb_available = False
-    if version == CANDIDATE:
+    if version in SPEC007_CANDIDATES:
         from zettelforge.relationship_extractor import extract_relationships
 
     def predict(text):
         for _, subject, _, target, predicate, *_ in explicit_relations(text, resolver):
             yield subject, predicate, target, "asserted"
-        if version == CANDIDATE:
+        if version in SPEC007_CANDIDATES:
             for item in extract_relationships(text):
                 subject = resolver.resolve_for_index(item.from_type, item.from_value)
                 target = resolver.resolve_for_index(item.to_type, item.to_value)
@@ -135,7 +135,7 @@ def evaluate(objects, predict):
 
 
 def measure(data, expected):
-    if expected not in (PREVIOUS, CANDIDATE):
+    if expected not in (PREVIOUS, *SPEC007_CANDIDATES):
         raise ValueError("Expected a Spec 007 product")
     source = fetch(data, SOURCE.rsplit("/", 1)[-1], SOURCE, SHA256)
     with (
@@ -177,7 +177,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--expect-version", choices=(PREVIOUS, CANDIDATE), required=True)
+    parser.add_argument("--expect-version", choices=(PREVIOUS, *SPEC007_CANDIDATES), required=True)
     args = parser.parse_args()
     if args.data.resolve().is_relative_to(Path(__file__).resolve().parents[2]):
         parser.error("Keep the data directory outside the repository")

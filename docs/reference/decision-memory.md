@@ -2,14 +2,14 @@
 title: Decision memory API
 description: Reference for reviewed facts, source reconciliation, decision revisions, bitemporal traversal and current access checks.
 diataxis_type: reference
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # Decision memory API
 
 Use Python to record reviewed decisions and directed facts in a local journal.
-**ZettelForge v2.13.0** offers read-only access in Python and through a
+**ZettelForge v2.13.1** offers read-only access in Python and through a
 [dedicated MCP profile](mcp-protocol.md#decision-tools). Start with the
 [Python walkthrough](../how-to/replay-a-decision.md) or
 [review a decision over MCP](../how-to/review-decisions-over-mcp.md).

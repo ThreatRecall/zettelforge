@@ -6,7 +6,7 @@
 
 Store analyst notes and reports, look up an actor by alias, and trace an answer back to the evidence behind it. Python applications and MCP clients can share a local note store. Record reviewed decisions in Python and replay their evidence through a restricted MCP client.
 
-ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes text and embeddings, and keeps a graph of observations and relationships. Local retrieval requires no API key. Preload models for offline use and review provider settings before handling marked content.
+ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes text and embeddings, and keeps a graph of observations and relationships. Local Python retrieval requires no API key. The web dashboard requires `ZETTELFORGE_WEB_API_KEY`. Preload models for offline use and review provider settings before handling marked content.
 
 [![PyPI](https://img.shields.io/pypi/v/zettelforge)](https://pypi.org/project/zettelforge/)
 [![Downloads/month](https://static.pepy.tech/personalized-badge/zettelforge?period=month&units=international_system&left_color=grey&right_color=blue&left_text=downloads%2Fmonth)](https://pepy.tech/projects/zettelforge)
@@ -17,9 +17,9 @@ ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes tex
 [![Open Issues](https://img.shields.io/github/issues/ThreatRecall/zettelforge?color=blue)](https://github.com/ThreatRecall/zettelforge/issues)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/ThreatRecall/zettelforge)
 
-**[Star](https://github.com/ThreatRecall/zettelforge) · [`pip install zettelforge`](https://pypi.org/project/zettelforge/) · [Docs](https://docs.threatrecall.ai/) · [ThreatRecall (hosted)](https://threatrecall.ai) · [Changelog](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/CHANGELOG.md)**
+**[Star](https://github.com/ThreatRecall/zettelforge) · [`pip install zettelforge`](https://pypi.org/project/zettelforge/) · [Docs](https://docs.threatrecall.ai/) · [ThreatRecall (hosted)](https://threatrecall.ai) · [Changelog](https://github.com/ThreatRecall/zettelforge/blob/v2.13.1/CHANGELOG.md)**
 
-> **[ZettelForge v2.13.0](https://github.com/ThreatRecall/zettelforge/releases/tag/v2.13.0)** adds [read-only decision review over MCP](https://docs.threatrecall.ai/how-to/review-decisions-over-mcp/) and [directed relationship suggestions](https://docs.threatrecall.ai/how-to/review-relationships/). Review the [benchmark results and limitations](https://docs.threatrecall.ai/reference/qualification/) before relying on automated suggestions.
+> **[ZettelForge v2.13.1](https://github.com/ThreatRecall/zettelforge/releases/tag/v2.13.1)** requires a [web API key](https://docs.threatrecall.ai/reference/web-api/#authentication) for the dashboard and fixes LanceDB counts, statistics and recent entries.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ThreatRecall/zettelforge/master/docs/assets/demo.gif" width="720" alt="ZettelForge demo -- CTI agentic memory in action">
@@ -31,8 +31,8 @@ ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes tex
 
 | What you need | How to start |
 |---|---|
-| [Python library and MCP server](https://pypi.org/project/zettelforge/2.13.0/) | Use Python 3.11+ and run `python -m pip install zettelforge==2.13.0`. |
-| [npm launcher for ordinary MCP tools](https://www.npmjs.com/package/zettelforge/v/2.13.0) | With Node.js 18+ and [uv](https://docs.astral.sh/uv/), run `npx --yes zettelforge@2.13.0`. |
+| [Python library and MCP server](https://pypi.org/project/zettelforge/2.13.1/) | Use Python 3.11+ and run `python -m pip install zettelforge==2.13.1`. |
+| [npm launcher for ordinary MCP tools](https://www.npmjs.com/package/zettelforge/v/2.13.1) | With Node.js 18+ and [uv](https://docs.astral.sh/uv/), run `npx --yes zettelforge@2.13.1`. |
 | Web dashboard | Follow the [source installation](https://docs.threatrecall.ai/how-to/use-web-interface/) below. |
 
 Upgrading from 2.10.0? Stop writers and back up the complete store first.
@@ -41,7 +41,7 @@ restrictions and retrieval on a disposable copy.
 
 ### Open the web dashboard
 
-From the root of the [current source](https://github.com/ThreatRecall/zettelforge/tree/master), install the web dependencies
+From the root of the [v2.13.1 source](https://github.com/ThreatRecall/zettelforge/tree/v2.13.1), install the web dependencies
 and start the local server with Python 3.11 or later. Generate a unique key in
 your password manager. Enter it at the Bash prompt and again in the browser.
 
@@ -57,7 +57,7 @@ Open [ZettelForge on port 8088](http://127.0.0.1:8088/). Follow the
 check its source in Recall and explore the knowledge graph. The screenshot
 uses fictional exercise data.
 
-[![ZettelForge dashboard with search, note entry, entity counts and recent activity](https://raw.githubusercontent.com/ThreatRecall/zettelforge/v2.13.0/docs/assets/web-ui/dashboard.png)](https://docs.threatrecall.ai/how-to/use-web-interface/)
+[![ZettelForge dashboard with search, note entry, entity counts and recent activity](https://raw.githubusercontent.com/ThreatRecall/zettelforge/v2.13.1/docs/assets/web-ui/dashboard.png)](https://docs.threatrecall.ai/how-to/use-web-interface/)
 
 ## Replay an analyst decision
 
@@ -77,7 +77,7 @@ A [dedicated MCP reader](https://docs.threatrecall.ai/how-to/review-decisions-ov
 read revision history, follow evidence links and look up precedents under a
 specific policy. Its launcher fixes the tenant, domain, clearance and optional
 source list. Verify the server version and four decision tools before sending
-a case ID. Earlier versions ignore the decision settings.
+a case ID. Servers through v2.12.0 ignore the decision settings.
 
 ## Review a suggested relationship
 
@@ -181,7 +181,7 @@ for note in mm.recall(r"Global\CobaltMutex_9f2", k=3):
     print(note.content.raw)
 ```
 
-That works on a fresh `pip install` with no external services. Embeddings run in-process via fastembed (~80MB ONNX model downloaded on first call). `MemoryManager()` writes to `~/.amem/` by default; override with `AMEM_DATA_DIR` or via config. A runnable copy lives at [`examples/quickstart.py`](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/examples/quickstart.py).
+That works on a fresh `pip install` with no external services. Embeddings run in-process via fastembed (~80MB ONNX model downloaded on first call). `MemoryManager()` writes to `~/.amem/` by default; override with `AMEM_DATA_DIR` or via config. A runnable copy lives at [`examples/quickstart.py`](https://github.com/ThreatRecall/zettelforge/blob/v2.13.1/examples/quickstart.py).
 
 ### Add an LLM for synthesis and richer extraction
 
@@ -245,7 +245,7 @@ an absolute path to a verified Python interpreter in a dedicated environment.
   "mcpServers": {
     "zettelforge": {
       "command": "npx",
-      "args": ["--yes", "zettelforge@2.13.0"]
+      "args": ["--yes", "zettelforge@2.13.1"]
     }
   }
 }
@@ -254,7 +254,7 @@ an absolute path to a verified Python interpreter in a dedicated environment.
 ### Option B · Python entrypoint
 
 ```bash
-python -m pip install zettelforge==2.13.0
+python -m pip install zettelforge==2.13.1
 ```
 
 Create or edit `.claude.json` in your project root (or `~/.claude/.claude.json` for global access):
@@ -385,7 +385,7 @@ python examples/athf_bridge.py /path/to/hunts/
 # Ingested 12/12 hunts into ZettelForge
 ```
 
-See [examples/athf_bridge.py](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/examples/athf_bridge.py).
+See [examples/athf_bridge.py](https://github.com/ThreatRecall/zettelforge/blob/v2.13.1/examples/athf_bridge.py).
 
 
 ## ThreatRecall (Hosted)
@@ -412,15 +412,15 @@ SaaS deploys in minutes with no infrastructure to maintain. Self-hosted ships as
 | `ZETTELFORGE_ENRICHMENT_ENABLED` | `true` | Enable/disable background enrichment worker and startup replay of orphaned ledger jobs |
 | `ZETTELFORGE_NEO4J_PATHFINDING` | `false` | Route `find_shortest_path()` to Neo4j (`pip install zettelforge[neo4j]`); storage stays SQLite |
 
-See [config.default.yaml](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/config.default.yaml) and the [Configuration Reference](https://docs.threatrecall.ai/reference/configuration/) for all options.
+See [config.default.yaml](https://github.com/ThreatRecall/zettelforge/blob/v2.13.1/config.default.yaml) and the [Configuration Reference](https://docs.threatrecall.ai/reference/configuration/) for all options.
 
 ## Contributing
 
-See [CONTRIBUTING.md](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/CONTRIBUTING.md) for development setup.
+See [CONTRIBUTING.md](https://github.com/ThreatRecall/zettelforge/blob/v2.13.1/CONTRIBUTING.md) for development setup.
 
 ## License
 
-MIT -- See [LICENSE](https://github.com/ThreatRecall/zettelforge/blob/v2.13.0/LICENSE).
+MIT -- See [LICENSE](https://github.com/ThreatRecall/zettelforge/blob/v2.13.1/LICENSE).
 
 Built by **Patrick Roland** -- [LinkedIn](https://www.linkedin.com/in/patrickgroland/) | Director of SOC Services, Summit 7 Systems | Navy nuclear veteran | CISSP, CCP (CMMC 2.0 Professional)
 

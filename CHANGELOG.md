@@ -4,6 +4,19 @@ All notable changes to ZettelForge are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [2.13.1] - 2026-12-14
+
+### Changed
+
+- Set `ZETTELFORGE_WEB_API_KEY` before launching the [web dashboard](docs/how-to/use-web-interface.md), including for local use. Enter the same key in the browser. Dashboard users should update their source checkout to `v2.13.1`.
+- Keep call arguments and exception messages out of timing logs.
+
+### Fixed
+
+- Restore recent entries, counts and source statistics on current LanceDB versions.
+- Preserve complete hostnames and fenced Markdown evidence in the ATHF import example.
+- Handle unchanged notes in the CrewAI integration and register LiteLLM only when its SDK is installed.
+
 ## [2.13.0] - 2026-12-12
 
 This is the first package release since 2.10.0. It includes the evidence

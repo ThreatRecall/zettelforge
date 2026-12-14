@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from .common import CANDIDATE, PREVIOUS, timing, write_result
+from .common import PREVIOUS, SPEC007_CANDIDATES, timing, write_result
 from .decisions import identity
 
 PREFIX = "zettelforge_decision_"
@@ -186,7 +186,7 @@ async def probe(root, version):
     checks = {}
     async with session(root, version) as (tools, call):
         checks["default_inventory"] = tools == {"zettelforge_" + op for op in ORDINARY}
-        if version == CANDIDATE:
+        if version in SPEC007_CANDIDATES:
             checks["default_replay_denied"] = "error" in await call("replay", case_id="open")
 
     directory = root / "journal"
@@ -272,7 +272,7 @@ async def probe(root, version):
 
 
 def measure(root, expected):
-    if expected not in (PREVIOUS, CANDIDATE):
+    if expected not in (PREVIOUS, *SPEC007_CANDIDATES):
         raise ValueError("Expected the Spec 007 baseline or candidate")
     meta = identity(expected)
     result = asyncio.run(probe(root.resolve(), expected))
@@ -292,7 +292,7 @@ def measure(root, expected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--expect-version", choices=(PREVIOUS, CANDIDATE), required=True)
+    parser.add_argument("--expect-version", choices=(PREVIOUS, *SPEC007_CANDIDATES), required=True)
     args = parser.parse_args()
     with (
         tempfile.TemporaryDirectory(prefix="zf007-") as tmp,

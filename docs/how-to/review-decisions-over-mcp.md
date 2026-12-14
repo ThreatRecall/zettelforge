@@ -2,8 +2,8 @@
 title: Review decisions over MCP
 description: Connect an authorized reader to an existing local decision journal and replay a case under current access rules.
 diataxis_type: how-to
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # Review decisions over MCP
@@ -14,15 +14,15 @@ The reader exposes four tools. It has no tool for writing a decision, changing
 permissions, searching raw notes or running a model.
 
 !!! warning "Check the server before connecting a client"
-    Use a private Python environment with **ZettelForge v2.13.0** installed. Earlier
-    servers ignore these settings and can expose ordinary memory tools.
+    Use a private Python environment with **ZettelForge v2.13.1** installed.
+    Servers through v2.12.0 ignore these settings and can expose ordinary memory tools.
     Connect only after checking the server version and exact tool list.
     A person who can change the launcher or read the database directly can
     bypass a tool profile. Use a trusted host and operating system permissions.
 
 ## 1. Prepare the journal
 
-Run `python -m pip install zettelforge==2.13.0` in a Python 3.11+
+Run `python -m pip install zettelforge==2.13.1` in a Python 3.11+
 environment. Use the absolute path to that interpreter in the launcher.
 Choose one authorized scope per process. The analyst application creates the journal
 through the [Python API](../reference/decision-memory.md). The reader needs
@@ -69,7 +69,7 @@ client an unrestricted connection to the tenant's notes.
 
 ## 3. Check the profile and replay a case
 
-Check that `initialize` reports `2.13.0` in `result.serverInfo.version`.
+Check that `initialize` reports `2.13.1` in `result.serverInfo.version`.
 Verify that `tools/list` returns only
 `zettelforge_decision_replay`, `zettelforge_decision_history`,
 `zettelforge_decision_traverse` and `zettelforge_decision_precedents`.

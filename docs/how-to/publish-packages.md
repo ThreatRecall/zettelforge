@@ -3,7 +3,7 @@ title: Publish to PyPI and npm
 description: Release ZettelForge from a stable GitHub tag, verify both public packages and recover a partial publication.
 diataxis_type: how-to
 audience: Maintainers
-last_updated: "2026-12-12"
+last_updated: "2026-12-14"
 ---
 
 # Publish to PyPI and npm
@@ -29,7 +29,7 @@ After rotation, check an existing release without uploading anything.
 The npm workflow's manual `publish` input defaults to `false`.
 
 ```bash
-gh workflow run publish-npm.yml --ref master -f tag=v2.13.0 -f publish=false
+gh workflow run publish-npm.yml --ref master -f tag=v2.13.1 -f publish=false
 ```
 
 Review the [npm workflow run](https://github.com/ThreatRecall/zettelforge/actions/workflows/publish-npm.yml).
@@ -54,9 +54,9 @@ Only a real publication exercises the final registry write.
    substitute the released version below and [verify MCP discovery](set-up-mcp-server.md#2-verify-discovery).
 
 ```bash
-python -m pip install zettelforge==2.13.0
-npm view zettelforge@2.13.0 version dist.integrity --registry=https://registry.npmjs.org/
-npx --yes zettelforge@2.13.0
+python -m pip install zettelforge==2.13.1
+npm view zettelforge@2.13.1 version dist.integrity --registry=https://registry.npmjs.org/
+npx --yes zettelforge@2.13.1
 ```
 
 ## Recover a partial release

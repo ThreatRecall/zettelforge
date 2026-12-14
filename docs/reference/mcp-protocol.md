@@ -4,20 +4,20 @@ description: "Compare ordinary MCP tools and the restricted decision reader, con
 diataxis_type: "reference"
 audience: "Tool integrators, MCP client developers, LLM agent framework authors"
 tags: [mcp, protocol, json-rpc, schema, server, reference]
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # MCP Protocol Reference
 
-**ZettelForge v2.13.0** supports two separate profiles. The default profile
+**ZettelForge v2.13.1** supports two separate profiles. The default profile
 exposes [seven ordinary tools](#tool-schemas) for notes and graph queries.
 The [decision reader](#decision-tools) exposes four read-only tools for an
 existing [decision journal](decision-memory.md). Each process serves one profile.
 
 !!! warning "Verify the server before sharing case data"
     Servers through v2.12.0 ignore the decision settings and may expose ordinary tools.
-    Verify that `initialize` returns `2.13.0` in `result.serverInfo.version`.
+    Verify that `initialize` returns `2.13.1` in `result.serverInfo.version`.
     Check the exact names and schemas
     in `tools/list` before allowing a reviewer to connect.
 
@@ -454,7 +454,7 @@ Look up current notes by entity. The server resolves `actor` and `intrusion_set`
 
 Traverse the graph starting from an entity. Inspect `edge_type` and `note_id` on each step. Multiple sources can assert the same relationship. `MENTIONED_IN` and `CO_MENTIONED_WITH` are discovery links and establish no attribution.
 
-In v2.13.0, `edge_type: "candidate"` marks a suggestion extracted from
+In v2.13.1, `edge_type: "candidate"` marks a suggestion extracted from
 ordinary CTI text. These edges end a path and never enter the reviewed
 decision journal automatically. Use the managed `note_id` and
 `edge_properties.source_sha256` to verify the source, then inspect its
@@ -553,7 +553,7 @@ Return memory system statistics including version, total note count, retrieval c
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"version\": \"2.13.0\",\n  \"total_notes\": 142,\n  \"retrievals\": 3891,\n  \"entity_index\": {\n    \"actor\": 12,\n    \"cve\": 34,\n    \"tool\": 28,\n    \"campaign\": 7,\n    \"person\": 3,\n    \"location\": 9\n  }\n}"
+        "text": "{\n  \"version\": \"2.13.1\",\n  \"total_notes\": 142,\n  \"retrievals\": 3891,\n  \"entity_index\": {\n    \"actor\": 12,\n    \"cve\": 34,\n    \"tool\": 28,\n    \"campaign\": 7,\n    \"person\": 3,\n    \"location\": 9\n  }\n}"
       }
     ]
   }
@@ -675,7 +675,7 @@ The client sends `initialize` as the first message to negotiate protocol version
     },
     "serverInfo": {
       "name": "zettelforge",
-      "version": "2.13.0"
+      "version": "2.13.1"
     }
   }
 }
@@ -806,7 +806,7 @@ The stdio server returns `-32601` for an unknown method. It skips malformed JSON
 
 ### Tool-level errors
 
-Check both `result.isError` and the decoded JSON payload. v2.13.0 sets
+Check both `result.isError` and the decoded JSON payload. v2.13.1 sets
 `isError` to `true` for exceptions and for returned objects containing
 `error`. Earlier versions can omit the flag on an unknown tool or unavailable
 OpenCTI sync. Restricted calls use [decision errors](#decision-errors).

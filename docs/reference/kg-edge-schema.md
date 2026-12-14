@@ -11,8 +11,8 @@ tags:
   - temporal
   - causal
   - tlp
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # Knowledge Graph Edge Schema Reference
@@ -125,7 +125,7 @@ The `edge_type` field records how the edge was created.
 |:----------|:------------|:-------|
 | `heuristic` | Default — simple co-occurrence or heuristic extraction | Entity co-occurrence, basic extraction |
 | `asserted` | Explicit claim supplied by a caller or identified in a complete source statement | `MemoryManager.ingest_relationship()` by default or `explicit_text` extraction |
-| `candidate` | Unreviewed directional suggestion tied to a managed note | CTI relationship extraction in v2.13.0 |
+| `candidate` | Unreviewed directional suggestion tied to a managed note | CTI relationship extraction in v2.13.1 |
 | `causal` | LLM-generated causal triple (MAGMA-style) | Causal triple extraction in enrichment pipeline |
 | `detection` | Detection rule relationship | Sigma/YARA ingest |
 
@@ -141,7 +141,7 @@ possible connection. Analysts should inspect the source before attributing
 activity. When multiple subjects occur in the same category, the graph retains
 their individual links to the source and skips ambiguous pairwise links.
 
-In v2.13.0, new `cti` and `threat_intel` notes can also produce `USES`,
+In v2.13.1, new `cti` and `threat_intel` notes can also produce `USES`,
 `TARGETS`, `EXPLOITS` and `ATTRIBUTED_TO` edges. Inspect `edge_type` before
 using them. For a candidate, check `method`, `source_sha256`,
 `evidence_start` and `evidence_end` in the edge properties. The offsets

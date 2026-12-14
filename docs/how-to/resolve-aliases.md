@@ -4,14 +4,14 @@ description: "Resolve actor and software names offline, check dated mentions and
 diataxis_type: "how-to"
 audience: "CTI analysts, platform engineers configuring entity resolution"
 tags: [alias-resolver, entity-resolution, typedb, threat-actor, cti]
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # Resolve Threat Actor Aliases
 
 Use an alias to find notes about the same actor or software family.
-ZettelForge v2.13.0 includes the curated MITRE/MISP mappings and a filtered
+ZettelForge v2.13.1 includes the curated MITRE/MISP mappings and a filtered
 vocabulary from MITRE ATT&CK® Enterprise 20.1. The bundled names work
 offline in SQLite mode. Existing operator overrides still take precedence.
 
@@ -97,7 +97,7 @@ For new notes in `cti` and `threat_intel`, the graph records direct claims when 
 | `EXPLOITS` | Actor, intrusion set, campaign or tool | CVE |
 | `ATTRIBUTED_TO` | Campaign or tool | Actor or intrusion set |
 
-Questions, negations, speculative wording and ambiguous lists of subjects are skipped by this rule. Co-mentions can still appear as discovery links. An asserted edge records what the source said and requires independent verification. In v2.13.0 [additional suggestions](review-relationships.md) carry `edge_type="candidate"` and their own extraction method. They require separate review.
+Questions, negations, speculative wording and ambiguous lists of subjects are skipped by this rule. Co-mentions can still appear as discovery links. An asserted edge records what the source said and requires independent verification. In v2.13.1 [additional suggestions](review-relationships.md) carry `edge_type="candidate"` and their own extraction method. They require separate review.
 
 Use the source note ID and character offsets to check the evidence. In this example, `mm` is the manager opened above. Retrieve the authorized original note by its ID and use `note.content.raw[start:end]` to inspect the statement. The end offset is exclusive.
 

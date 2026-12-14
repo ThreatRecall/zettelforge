@@ -4,13 +4,13 @@ description: "Upgrade paths between ZettelForge releases, with required migratio
 diataxis_type: "how-to"
 audience: "Operator / Maintainer"
 tags: [upgrade, migration, release, breaking-changes]
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # Upgrade ZettelForge
 
-Use this as a checklist whenever you move between minor releases. For
+Use this as a checklist whenever you move between releases. For
 the full list of changes per release see
 [CHANGELOG.md](https://github.com/ThreatRecall/zettelforge/blob/master/CHANGELOG.md).
 
@@ -18,8 +18,9 @@ the full list of changes per release see
 
 | From -> To | Required action | Data migration? |
 |-----------|-----------------|-----------------|
-| 2.10.0 -> 2.13.0 | [Upgrade directly on a copy](#evaluate-v2130-on-a-copy). Check historical evidence, access and citation clients. | SQLite adds a candidate index and an invalidation trigger on open. The decision journal is optional. |
-| 2.11.0 or 2.12.0 source -> 2.13.0 | Pin the reader version and verify the visible tool list | Same SQLite update. No migration of an existing 2.12.0 journal. |
+| 2.13.0 -> 2.13.1 | Update the package and any [dashboard checkout](use-web-interface.md#start-the-server). Set `ZETTELFORGE_WEB_API_KEY` before starting the web server. | No |
+| 2.10.0 -> 2.13.1 | [Upgrade directly on a copy](#evaluate-v2131-on-a-copy). Check historical evidence, access and citation clients. | SQLite adds a candidate index and an invalidation trigger on open. The decision journal is optional. |
+| 2.11.0 or 2.12.0 source -> 2.13.1 | Pin the reader version and verify the visible tool list | Same SQLite update. No migration of an existing 2.12.0 journal. |
 | 2.11.0 source -> 2.12.0 source | Choose a private directory and tenant ID for decision memory | Optional new journal on first use |
 | 2.10.0 -> 2.11.0 source | Evaluate on a copy and revisit citation clients | No automatic historical repair |
 | 2.9.x -> 2.10.0 | Upgrade and review the historical evidence below | SQLite adds an index on open |
@@ -33,9 +34,9 @@ the full list of changes per release see
 | 2.0.x -> 2.2.x | Upgrade in two hops via 2.1.x is recommended but not required | **Yes** |
 | < 2.0 | Not supported -- export notes manually, fresh-install 2.2.x | **Yes** |
 
-## Evaluate v2.13.0 on a copy
+## Evaluate v2.13.1 on a copy
 
-You can upgrade directly from v2.10.0 to v2.13.0. The package includes
+You can upgrade directly from v2.10.0 to v2.13.1. The package includes
 the evidence and retrieval changes from v2.11.0 and the optional decision
 journal from v2.12.0. Neither intermediate source version is required.
 
@@ -44,9 +45,9 @@ journal from v2.12.0. Neither intermediate source version is required.
    the original environment. Point `AMEM_DATA_DIR` at a disposable copy
    before opening a store with the new version.
 2. In a separate Python 3.11+ environment, run
-   `python -m pip install zettelforge==2.13.0`. Check the interpreter with
+   `python -m pip install zettelforge==2.13.1`. Check the interpreter with
    `python -c "import sys, zettelforge; print(sys.executable, zettelforge.__version__)"`.
-   For ordinary MCP clients using npm, pin `npx --yes zettelforge@2.13.0`
+   For ordinary MCP clients using npm, pin `npx --yes zettelforge@2.13.1`
    and [verify the running server](set-up-mcp-server.md#2-verify-discovery).
 3. Complete the [evidence checks](#evaluate-the-2110-evidence-and-retrieval-changes).
    Ingest a new CTI report. [Check candidate edges](review-relationships.md)
@@ -54,9 +55,9 @@ journal from v2.12.0. Neither intermediate source version is required.
    handle `edge_type="candidate"` separately from explicit assertions.
 4. If using decision memory, [prepare the journal](#evaluate-v2120-decision-memory)
    before starting a separate [read-only MCP process](review-decisions-over-mcp.md).
-   Verify v2.13.0, the exact four tools, an allowed case and a denied case.
-   Earlier servers ignore the decision settings and may expose ordinary tools.
-   An invalid restricted configuration on v2.13.0 exposes no tools.
+   Verify v2.13.1, the exact four tools, an allowed case and a denied case.
+   Servers through v2.12.0 ignore the decision settings and may expose ordinary tools.
+   An invalid restricted configuration on v2.13.1 exposes no tools.
 5. After verification, stop writers again, preserve any intervening
    changes and switch the approved environment to the intended store.
    Repeat the count and access checks before reconnecting clients.
@@ -67,7 +68,7 @@ journal from v2.12.0. Neither intermediate source version is required.
 ## Evaluate v2.12.0 decision memory
 
 These checks apply to the journal introduced in v2.12.0 and included in
-v2.13.0. Use the separate environment and disposable store prepared above.
+v2.13.1. Use the separate environment and disposable store prepared above.
 
 1. Choose a stable tenant ID and a private directory. Keep all notes, vector
    indexes, configuration, clock, logs and backups separate per tenant. The

@@ -4,8 +4,8 @@ description: "Run the CTI Retrieval, LOCOMO, MemPalace, RAGAS, and CTIBench benc
 diataxis_type: "how-to"
 audience: "Researcher / Benchmark reviewer"
 tags: [benchmarks, reproducibility, cti, locomo, ragas, ctibench]
-last_updated: "2026-12-12"
-version: "2.13.0"
+last_updated: "2026-12-14"
+version: "2.13.1"
 ---
 
 # Reproduce the Published Benchmarks
@@ -25,7 +25,7 @@ run each one against a fresh install and compare your results.
 ## Shared setup
 
 ```bash
-git clone https://github.com/ThreatRecall/zettelforge
+git clone --branch v2.13.1 https://github.com/ThreatRecall/zettelforge.git
 cd zettelforge
 python -m venv .venv && source .venv/bin/activate
 pip install -e .[dev]
@@ -36,7 +36,10 @@ pip install -e .[dev]
 The [qualification report](../reference/qualification.md) compares the
 [Spec 007 snapshot](https://github.com/ThreatRecall/zettelforge/commit/005c8e104ef4d8dcfd56a80ca9e85551bde6ea06)
 with a fresh 2.12.0 run. The v2.13.0 tag also contains later web and telemetry
-changes. Record the exact commit for a new comparison. Run from a clean checkout with Git tags, the editable
+changes. To reproduce the archived candidate, install the linked snapshot in
+a separate checkout and use the [paired instructions](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/results-2.13/README.md#reproduction).
+The v2.13.1 commands below produce new measurements. Record the exact commit
+for a new comparison. Run from a clean checkout with Git tags, the editable
 package and the dependencies in the [protocol](https://github.com/ThreatRecall/zettelforge/blob/master/benchmarks/qualification/PROTOCOL.md).
 Keep the input directory outside the repository. A minimal controlled run is available without research corpora.
 
@@ -54,7 +57,7 @@ python -m benchmarks.qualification.compare benchmarks/qualification/results-2.13
 The comparison expects the public evidence set. The runner records missing restricted data and analyst judgments as unverified.
 Review `failed_checks`, `omitted`, `partial` and `unverified` before interpreting deltas. A completed run alone cannot certify a deployment.
 
-## Directed relationships in v2.13.0 source
+## Directed relationships in v2.13.1 source
 
 Inspect `azerg.json` for judged matches, explicit negatives and candidate
 evidence. The separate ATT&CK probe uses descriptions of published group
@@ -62,7 +65,7 @@ and software links. It measures recall on positives only. Keep its results
 separate from the AZERG requirement.
 
 ```bash
-python -m benchmarks.qualification.attack_relations --expect-version 2.13.0 --data ../zf-attack --output ../attack-relations.json
+python -m benchmarks.qualification.attack_relations --expect-version 2.13.1 --data ../zf-attack --output ../attack-relations.json
 ```
 
 ### Independent relationship judgments in Spec 008
@@ -73,14 +76,14 @@ describes the proposed study and includes a blank worksheet. Keep completed
 votes private. The current runner has no importer for these votes. Its
 `pilot` track measures analyst search relevance and citation support.
 
-## Decision replay and MCP in v2.13.0 source
+## Decision replay and MCP in v2.13.1 source
 
 Run the controlled scenario with synthetic evidence. It uses temporary stores,
 a simulated clock and no hosted service.
 
 ```bash
-python -m benchmarks.qualification.decisions --expect-version 2.13.0 --output ../decisions.json
-python -m benchmarks.qualification.decision_mcp --expect-version 2.13.0 --output ../decision-mcp.json
+python -m benchmarks.qualification.decisions --expect-version 2.13.1 --output ../decisions.json
+python -m benchmarks.qualification.decision_mcp --expect-version 2.13.1 --output ../decision-mcp.json
 ```
 
 Check `failed_checks` as well as the grid of effective and knowledge times.
