@@ -68,6 +68,14 @@ if TYPE_CHECKING:
 
 _EdgeIdentity = tuple[str, str, str, str, str]
 
+# Preserve lookup compatibility for notes stored under historical ATT&CK
+# actor keys before canonical aliases were added (Devin review on #246).
+_LEGACY_ACTOR_KEYS: dict[str, tuple[str, ...]] = {
+    "apt27": ("threat-group-3390",),
+    "apt31": ("zirconium",),
+    "apt40": ("leviathan",),
+}
+
 # ── Reranker singletons (one per configured model) ──────────────────────────
 _rerankers: dict[str, "TextCrossEncoder"] = {}
 _reranker_lock = threading.Lock()
@@ -1585,6 +1593,8 @@ class MemoryManager:
             if numbered:
                 # Older extractors kept spaces and hyphens in numbered group IDs.
                 values.extend(sep.join(numbered.groups()) for sep in ("-", " "))
+            for legacy in _LEGACY_ACTOR_KEYS.get(canonical, ()):
+                values.extend(self._entity_lookup_candidates(entity_type, legacy))
         return [(bucket, name) for name in dict.fromkeys(values) for bucket in types]
 
     def recall_entity(

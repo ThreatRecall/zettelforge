@@ -136,7 +136,6 @@ class AliasResolver:
                 "luckymouse": "apt27",
                 "lucky mouse": "apt27",
                 "iron tiger": "apt27",
-                "naikon": "apt30",
                 "zirconium": "apt31",
                 "judgment panda": "apt31",
                 "hafnium": "apt40",
