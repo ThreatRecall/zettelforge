@@ -4,7 +4,7 @@ description: "Upgrade paths between ZettelForge releases, with required migratio
 diataxis_type: "how-to"
 audience: "Operator / Maintainer"
 tags: [upgrade, migration, release, breaking-changes]
-last_updated: "2026-12-14"
+last_updated: "2026-12-16"
 version: "2.13.1"
 ---
 
@@ -33,6 +33,31 @@ the full list of changes per release see
 | 2.1.x -> 2.2.x | `pip install -U zettelforge` + run JSONL -> SQLite migration | **Yes** |
 | 2.0.x -> 2.2.x | Upgrade in two hops via 2.1.x is recommended but not required | **Yes** |
 | < 2.0 | Not supported -- export notes manually, fresh-install 2.2.x | **Yes** |
+
+## Check actor aliases before upgrading
+
+These checks apply to the unreleased source after v2.13.1. Stop writers
+and work on a complete copy of the data directory. Check any local
+`entity_aliases.json` overrides and TypeDB relations first. They can
+change the [default mappings](resolve-aliases.md#verify-actor-identities).
+
+1. For a store using the v2.13.1 defaults, no actor key migration is needed.
+   APT27, APT31 and APT40 continue to use `threat-group-3390`, `zirconium`
+   and `leviathan`. Look up an existing note by both the alias and the APT
+   number and compare its ID.
+2. To check graph continuity, choose an existing campaign with an edge to
+   `actor:zirconium`. On the copy, save a test CTI note such as
+   “Violet Typhoon used Cobalt Strike.” Call
+   `mm.traverse_graph("campaign", campaign_name, max_depth=2)`. Check that
+   the path reaches `cobalt-strike` through the same actor and the second
+   edge cites the test note. A lookup starting at the actor alone cannot
+   verify that path.
+3. Review older APT41 evidence that mentions “Winnti” against the original
+   text. If you tested an early revision of [PR #246](https://github.com/ThreatRecall/zettelforge/pull/246),
+   also check APT40 evidence for HAFNIUM and APT30 evidence for Naikon.
+   The upgrade leaves existing rows untouched. Reprocess verified originals
+   in a separate store with their source references and handling labels.
+   A bulk rename could move legitimate evidence to the wrong group.
 
 ## Evaluate v2.13.1 on a copy
 

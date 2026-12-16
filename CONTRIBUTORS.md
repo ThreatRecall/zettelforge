@@ -8,7 +8,7 @@ Thank you to everyone who has contributed to ZettelForge.
 
 ## Contributors
 
-This file tracks individuals who have contributed code, documentation, design, or other improvements. The maintainer updates it with each release.
+- **[Juma Kitula (@jumakitula)](https://github.com/jumakitula)** contributed the Chinese threat actor aliases and tests, separated Naikon from APT30, and added lookup for notes indexed under historical actor names in [PR #246](https://github.com/ThreatRecall/zettelforge/pull/246).
 
 If you have contributed and your name is missing, please open a PR or issue.
 

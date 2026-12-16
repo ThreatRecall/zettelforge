@@ -4,7 +4,7 @@ description: ZettelForge documentation — tutorials, API reference, and archite
 diataxis_type: "navigation"
 audience: "all"
 tags: [overview, navigation]
-last_updated: "2026-12-14"
+last_updated: "2026-12-16"
 version: "2.13.1"
 ---
 
@@ -175,7 +175,7 @@ Background context and design rationale for the system's architecture.
 - **TLP 2.0 governance & fail-closed synthesis egress guard** -- Enforces `max_tlp` across `recall()`, `recall_entity()`, `recall_actor()`, `get_context()`, `synthesize()`, `traverse_graph()`, `get_entity_relationships()`, `provenance_chain()`, and MCP tools; annotates synthesis responses with high-water-mark TLP markings; raises `TLPEgressViolationError` before sending `TLP:AMBER+STRICT` / `TLP:RED` notes to cloud LLM providers during `synthesize()`.
 - **Two-phase ingestion & crash-safe enrichment ledger** -- `FactExtractor` scores candidate facts; `MemoryUpdater` deduplicates against existing notes before storage; RFC-018 SQLite ledger tracks background enrichment jobs with atomic durable worker ownership and automatic startup orphan replay (`replay_orphaned_enrichment_jobs()`).
 - **STIX 2.1 knowledge graph, temporal validity & opt-in Neo4j path-finding** -- Zero-config SQLite graph by default with temporal edge validity (`valid_from`/`valid_until`/`revoked`), edge-level TLP provenance, and non-routable IP/CIDR hub suppression; opt-in Neo4j path-query seam (`zettelforge[neo4j]` + `python -m zettelforge.scripts.neo4j_sync`) for ~20x faster undirected shortest-path queries; optional TypeDB 3.x STIX ontology (enterprise extension).
-- **24 entity types, IOC refanging & 106 bundled CTI aliases** -- Non-mutating IOC refanging (`hxxp://`, `[.]`, `[@]`, `[:]`) plus 18 regex CTI/IOC types (`cve`, `intrusion_set`, `actor`, `tool`, `campaign`, `attack_pattern`, `sigma_rule`, `yara_rule`, `ipv4`, `ipv6`, `cidr`, `asn`, `domain`, `url`, `md5`, `sha1`, `sha256`, `email`) and 6 LLM NER conversational types; resolves aliases automatically against 106 bundled MITRE ATT&CK / MISP mappings (`src/zettelforge/data/cti_aliases.json`) beneath `~/.amem/entity_aliases.json` overrides.
+- **24 entity types, IOC refanging & bundled CTI aliases** -- Non-mutating IOC refanging (`hxxp://`, `[.]`, `[@]`, `[:]`) plus 18 regex CTI/IOC types (`cve`, `intrusion_set`, `actor`, `tool`, `campaign`, `attack_pattern`, `sigma_rule`, `yara_rule`, `ipv4`, `ipv6`, `cidr`, `asn`, `domain`, `url`, `md5`, `sha1`, `sha256`, `email`) and 6 LLM NER conversational types. [Actor and tool aliases](how-to/resolve-aliases.md) load automatically beneath `~/.amem/entity_aliases.json` overrides.
 - **First-class Sigma & YARA detection rules** -- Typed `DetectionMeta` metadata, SigmaHQ schema validation, CCCS YARA metadata tiers, and LLM rule explainer.
 - **Security, governance & citation defenses** -- GOV-003/007/011/012 enforcement, OCSF audit logs, CTI-calibrated AGE-127 prompt-injection guardrails, SEC-011/MemSAD write-time anomaly defense (`audit`/`block`/`quarantine`), optional Presidio PII detection, and opt-in synthesis citation grounding (`validate_synthesis()` / `SynthesisValidator.verify_citations()`).
 - **OSINT enrichment layer (RFC-016)** -- Passive and live opt-in collectors (`zettelforge[osint]`) persisting canonicalized nodes and edges into the knowledge graph.

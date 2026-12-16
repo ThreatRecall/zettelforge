@@ -4,7 +4,7 @@ description: "Complete inventory of all ZettelForge modules with purpose, key fu
 diataxis_type: "reference"
 audience: "Senior CTI Practitioner"
 tags: [reference, modules, inventory]
-last_updated: "2026-12-12"
+last_updated: "2026-12-16"
 version: "2.9.0"
 ---
 
@@ -182,7 +182,7 @@ final    = combined * (1.0 + (salience - 0.5) * salience_weight) * tier_multipli
 **Key Class:** `AliasResolver`
 
 **Features:**
-- 106 bundled MITRE ATT&CK / MISP mappings (`85` actor + `21` tool) in `src/zettelforge/data/cti_aliases.json` loaded automatically in SQLite/offline mode (`apt38` kept distinct from `lazarus`)
+- [Actor and tool mappings](../how-to/resolve-aliases.md) loaded from `src/zettelforge/data/cti_aliases.json` for offline use, with a Python fallback
 - User overrides in `~/.amem/entity_aliases.json` and optional TypeDB `alias-of` resolution
 - Case-insensitive space/hyphen normalization (e.g. `Fancy Bear` / `fancy-bear` / `STRONTIUM` -> `apt28`)
 

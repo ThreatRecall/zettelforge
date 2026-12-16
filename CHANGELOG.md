@@ -4,6 +4,17 @@ All notable changes to ZettelForge are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Expanded [offline actor aliases](docs/how-to/resolve-aliases.md#verify-actor-identities) in the bundled table and Python fallback. Thanks to [Juma Kitula (@jumakitula)](https://github.com/jumakitula) for the mappings, tests, Naikon correction and historical note lookup in [#246](https://github.com/ThreatRecall/zettelforge/pull/246).
+
+### Fixed
+
+- Corrected the original [issue #39](https://github.com/ThreatRecall/zettelforge/issues/39) guidance. HAFNIUM (Silk Typhoon) remains separate from Leviathan (APT40). Naikon remains separate from APT30.
+- Preserved the stored keys for APT27, APT31 and APT40 so existing SQLite relationships connect to new writes. Bare `Winnti` no longer assigns evidence to APT41. [Review historical evidence](docs/how-to/upgrade.md#check-actor-aliases-before-upgrading) if you used that mapping or tested an earlier PR revision.
+
 ## [2.13.1] - 2026-12-14
 
 ### Changed
