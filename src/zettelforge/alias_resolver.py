@@ -26,6 +26,14 @@ _LOCAL_BUCKET_MAP = {
 _BUNDLED_ALIASES_PATH = Path(__file__).resolve().parent / "data" / "cti_aliases.json"
 _NUMBERED_GROUP = re.compile(r"(apt|unc|ta|fin|temp)[\s-]*(\d+)", re.IGNORECASE)
 
+# SQLite traverses exact (type, value) pairs at every hop. Preserve the keys
+# used before these ATT&CK titles acquired numbered local display names.
+_ACTOR_INDEX_KEYS = {
+    "apt27": "threat-group-3390",
+    "apt31": "zirconium",
+    "apt40": "leviathan",
+}
+
 
 def _read_aliases(path: Path) -> dict[str, dict[str, str]]:
     if not path.exists():
@@ -72,7 +80,8 @@ def bundled_mention_patterns() -> dict[str, re.Pattern[str]]:
     for bucket in ("actor", "tool"):
         for alias, canonical in _bundled_aliases().get(bucket, {}).items():
             target = bucket
-            if bucket == "actor" and _NUMBERED_GROUP.fullmatch(canonical):
+            index_key = _ACTOR_INDEX_KEYS.get(canonical, canonical)
+            if bucket == "actor" and _NUMBERED_GROUP.fullmatch(index_key):
                 target = "intrusion_set"
             for name in (alias, canonical):
                 if _NUMBERED_GROUP.fullmatch(name):
@@ -136,9 +145,11 @@ class AliasResolver:
                 "luckymouse": "apt27",
                 "lucky mouse": "apt27",
                 "iron tiger": "apt27",
+                "threat group 3390": "apt27",
+                "linen typhoon": "apt27",
                 "zirconium": "apt31",
                 "judgment panda": "apt31",
-                "hafnium": "apt40",
+                "violet typhoon": "apt31",
                 "temp.periscope": "apt40",
                 "leviathan": "apt40",
                 "gingham typhoon": "apt40",
@@ -146,7 +157,6 @@ class AliasResolver:
                 "wicked panda": "apt41",
                 "barium": "apt41",
                 "brass typhoon": "apt41",
-                "winnti": "apt41",
                 "bronze president": "mustang panda",
                 "reddelta": "mustang panda",
                 "red delta": "mustang panda",
@@ -160,17 +170,18 @@ class AliasResolver:
 
     def load(self) -> None:
         """Load bundled CTI aliases first, then overlay user-defined overrides."""
-        for data in (_bundled_aliases(), _read_aliases(self.alias_file)):
+        self._overrides = _read_aliases(self.alias_file)
+        for data in (_bundled_aliases(), self._overrides):
             for bucket, entries in data.items():
                 self.aliases.setdefault(bucket, {}).update(entries)
 
     def resolve_for_index(self, entity_type: str, entity: str) -> str:
-        """Use the extractor's hyphenated spelling for indexed multiword names."""
+        """Return the stable note and graph key, including historical actor titles."""
         if entity_type in ("actor", "threat_actor", "intrusion_set"):
             numbered = _NUMBERED_GROUP.fullmatch(entity.strip())
             if numbered:
                 entity = "".join(numbered.groups())
-        canonical = self.resolve(entity_type, entity)
+        canonical = self._resolve(entity_type, entity, for_index=True)
         if entity_type in _TYPEDB_TYPE_MAP:
             return canonical.lower().replace(" ", "-")
         return canonical
@@ -223,6 +234,10 @@ class AliasResolver:
             return None
 
     def resolve(self, entity_type: str, entity: str) -> str:
+        """Return the canonical name for display and alias comparisons."""
+        return self._resolve(entity_type, entity, for_index=False)
+
+    def _resolve(self, entity_type: str, entity: str, *, for_index: bool) -> str:
         entity_lower = entity.lower().replace("-", " ").strip()
         entity_hyphenated = entity.lower().strip()
 
@@ -243,18 +258,25 @@ class AliasResolver:
             if entity_type in self.aliases
             else _LOCAL_BUCKET_MAP.get(entity_type, entity_type)
         )
-        mapping = self.aliases.get(bucket_name, {})
-        if entity_lower in mapping:
-            return mapping[entity_lower]
-        if entity_hyphenated in mapping:
-            return mapping[entity_hyphenated]
-
         family = _LOCAL_BUCKET_MAP.get(entity_type, entity_type)
-        if family in {"actor", "tool"}:
-            title = alias_target(family, entity_lower)
-            if title:
-                local = self.aliases.get(family, {})
-                persisted = _persisted_titles(family).get(title, title)
-                return local.get(title, local.get(title.replace("-", " "), persisted))
+        title = alias_target(family, entity_lower) if family in {"actor", "tool"} else None
 
-        return entity_hyphenated
+        # New bundled spellings must not mask an operator's override of the
+        # original spelling or ATT&CK title. External keys are already canonical.
+        overrides = self._overrides.get(bucket_name, {})
+        custom = overrides.get(entity_lower) or overrides.get(entity_hyphenated)
+        if not custom and title:
+            titles = self._overrides.get(family, {})
+            custom = titles.get(title) or titles.get(title.replace("-", " "))
+        if custom:
+            return custom
+
+        mapping = self.aliases.get(bucket_name, {})
+        canonical = mapping.get(entity_lower) or mapping.get(entity_hyphenated)
+        if not canonical and title:
+            local = self.aliases.get(family, {})
+            persisted = _persisted_titles(family).get(title, title)
+            canonical = local.get(title, local.get(title.replace("-", " "), persisted))
+        if for_index and family == "actor" and canonical:
+            return _ACTOR_INDEX_KEYS.get(canonical, canonical)
+        return canonical or entity_hyphenated

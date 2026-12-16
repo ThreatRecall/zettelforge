@@ -28,6 +28,7 @@ def test_bundled_names_are_recognized_as_complete_terms(tmp_path):
     resolver = AliasResolver(tmp_path / "no-override.json")
     resolver._typedb_available = False
     extractor = EntityExtractor()
+    historical = {"apt27": "threat-group-3390", "apt31": "zirconium", "apt40": "leviathan"}
     for bucket, entries in resolver.aliases.items():
         types = ("actor", "intrusion_set") if bucket == "actor" else (bucket,)
         for alias, canonical in entries.items():
@@ -38,7 +39,7 @@ def test_bundled_names_are_recognized_as_complete_terms(tmp_path):
                     for kind in types
                     for term in entities[kind]
                 }
-                assert canonical.replace(" ", "-") in matches, name
+                assert historical.get(canonical, canonical.replace(" ", "-")) in matches, name
 
     entities = extractor.extract_regex("nonsofacy and fancy bearers, psexecXpy")
     assert not entities["actor"] and not entities["intrusion_set"] and not entities["tool"]
@@ -60,6 +61,30 @@ def test_actor_and_graph_recall_without_llm(manager, stored, lookup):
     paths = manager.traverse_graph("actor", lookup, max_depth=1)
     assert {p[0]["note_id"] for p in paths} == {note.id}
     assert paths[0][0]["to_value"] == note.id
+
+
+@pytest.mark.parametrize(
+    ("first", "first_query", "second", "second_query"),
+    [
+        ("HAFNIUM", "Silk Typhoon", "Gingham Typhoon", "APT40"),
+        ("Naikon", "NAIKON", "APT30", "APT-30"),
+        ("Winnti Group", "Winnti Group", "Wicked Panda", "APT41"),
+    ],
+)
+def test_distinct_groups_do_not_share_notes_or_claims(
+    manager: MemoryManager, first: str, first_query: str, second: str, second_query: str
+) -> None:
+    left, _ = manager.remember(f"{first} used Cobalt Strike.", domain="cti", evolve=False)
+    right, _ = manager.remember(f"{second} used Mimikatz.", domain="cti", evolve=False)
+
+    for query, note, tool in (
+        (first_query, left, "cobalt-strike"),
+        (second_query, right, "mimikatz"),
+    ):
+        assert [n.id for n in manager.recall_actor(query)] == [note.id]
+        claims = manager.get_entity_relationships("actor", query)
+        uses = [e for e in claims if e["relationship"] == "USES"]
+        assert [(e["note_id"], e["node"]["entity_value"]) for e in uses] == [(note.id, tool)]
 
 
 def test_co_mentions_are_distinct_from_assertions(manager):
