@@ -113,8 +113,28 @@ def test_mustang_panda_and_additional_chinese_apt_aliases(tmp_path: Path) -> Non
 
     assert resolver.resolve("actor", "Gothic Panda") == "apt3"
     assert resolver.resolve("actor", "Deputy Dog") == "apt17"
-    assert resolver.resolve("actor", "Naikon") == "apt30"
+    assert resolver.resolve("actor", "Naikon") == "naikon"
     assert resolver.resolve("actor", "Zirconium") == "apt31"
+
+
+def test_recall_actor_preserves_pre_upgrade_historical_keys(tmp_path: Path, monkeypatch) -> None:
+    from zettelforge import MemoryManager
+    from zettelforge.config import reload_config
+
+    monkeypatch.setenv("AMEM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ZETTELFORGE_BACKEND", "sqlite")
+    monkeypatch.setenv("ZETTELFORGE_ENRICHMENT_ENABLED", "false")
+    reload_config()
+    mm = MemoryManager(str(tmp_path / "notes.jsonl"), str(tmp_path / "vectors"))
+    try:
+        note, _ = mm.remember("Historical Threat Group-3390 activity.", domain="cti")
+        # Simulate an index row persisted before Threat Group-3390 -> apt27 mapping
+        with mm.store.write_transaction():
+            mm.store.add_entity_mapping("actor", "threat-group-3390", note.id)
+        assert any(n.id == note.id for n in mm.recall_actor("Emissary Panda"))
+    finally:
+        mm.store.close()
+        reload_config()
 
 
 def test_chinese_apt_hardcoded_fallback_without_bundled_json(monkeypatch, tmp_path: Path) -> None:
