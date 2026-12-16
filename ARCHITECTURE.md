@@ -54,7 +54,7 @@ ZettelForge uses a `StorageBackend` ABC with pluggable implementations. Set
    CTI-calibrated AGE-127 prompt-injection guard, SEC-011/MemSAD write-time
    anomaly defense) → Note construction (including RFC-008 salience scoring) →
    Non-mutating IOC refanging & entity extraction (regex fast-path + LLM NER,
-   24 entity types) → Alias resolution (106 bundled MITRE/MISP mappings +
+   24 entity types) → Alias resolution (bundled actor and tool mappings +
    user overrides) → Storage (SQLite WAL + FTS5 + LanceDB + KG with
    non-routable IP/CIDR hub suppression and edge TLP provenance)
 2. **Enrichment** (background, tracked by SQLite ledger with crash-safe startup

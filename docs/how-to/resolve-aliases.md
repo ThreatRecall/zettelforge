@@ -4,14 +4,14 @@ description: "Resolve actor and software names offline, check dated mentions and
 diataxis_type: "how-to"
 audience: "CTI analysts, platform engineers configuring entity resolution"
 tags: [alias-resolver, entity-resolution, typedb, threat-actor, cti]
-last_updated: "2026-12-14"
+last_updated: "2026-12-16"
 version: "2.13.1"
 ---
 
 # Resolve Threat Actor Aliases
 
 Use an alias to find notes about the same actor or software family.
-ZettelForge v2.13.1 includes the curated MITRE/MISP mappings and a filtered
+ZettelForge includes curated mappings and a filtered
 vocabulary from MITRE ATT&CK® Enterprise 20.1. The bundled names work
 offline in SQLite mode. Existing operator overrides still take precedence.
 
@@ -44,6 +44,62 @@ print(resolver.resolve_for_index("actor", "APT-10"))         # apt10
 
 These examples assume the default mappings. Lookup ignores case and tries space and hyphen variants. Unknown names retain their spelling in lowercase after trimming. The index uses hyphens for spaces in multiword actor and software names.
 
+## Verify actor identities
+
+The following examples use the unreleased source following v2.13.1.
+The middle column shows what `resolve("actor", name)` returns. The last
+column shows the key that `resolve_for_index("actor", name)` uses for
+notes and graph relationships. Use that key when comparing stored records.
+
+| Group and example lookups | Resolved name | Stored key |
+| --- | --- | --- |
+| [HAFNIUM](https://attack.mitre.org/groups/G0125/), Silk Typhoon | `hafnium` | `hafnium` |
+| [Leviathan](https://attack.mitre.org/groups/G0065/), APT40, TEMP.Periscope, Gingham Typhoon | `apt40` | `leviathan` |
+| [Naikon](https://attack.mitre.org/groups/G0019/) | `naikon` | `naikon` |
+| [APT30](https://attack.mitre.org/groups/G0013/) | `apt30` | `apt30` |
+| [APT1](https://attack.mitre.org/groups/G0006/), Comment Crew, Comment Panda | `apt1` | `apt1` |
+| [APT3](https://attack.mitre.org/groups/G0022/), Gothic Panda, Buckeye | `apt3` | `apt3` |
+| [menuPass](https://attack.mitre.org/groups/G0045/), APT10, Stone Panda, Red Apollo | `apt10` | `apt10` |
+| [APT17](https://attack.mitre.org/groups/G0025/), Deputy Dog | `apt17` | `apt17` |
+| [Threat Group-3390](https://attack.mitre.org/groups/G0027/), APT27, Emissary Panda, LuckyMouse, Iron Tiger | `apt27` | `threat-group-3390` |
+| [ZIRCONIUM](https://attack.mitre.org/groups/G0128/), APT31, Violet Typhoon, [Judgment Panda](https://learn.microsoft.com/en-us/defender-xdr/microsoft-threat-actor-naming) | `apt31` | `zirconium` |
+| [Mustang Panda](https://attack.mitre.org/groups/G0129/), BRONZE PRESIDENT, RedDelta, TA416, Earth Preta | `mustang panda` | `mustang-panda` |
+| [APT41](https://attack.mitre.org/groups/G0096/), Wicked Panda, BARIUM, Brass Typhoon | `apt41` | `apt41` |
+| [Winnti Group](https://attack.mitre.org/groups/G0044/) | `winnti group` | `winnti-group` |
+
+HAFNIUM and Leviathan have separate ATT&CK records, as do Naikon and
+APT30. Use the group named in the source. ZettelForge also accepts
+“Double Dragon” as a local APT41 lookup based on the
+[Mandiant report title](https://cloud.google.com/blog/topics/threat-intelligence/game-over-detecting-and-stopping-an-apt41-operation).
+ATT&CK describes overlap between APT41 and Winnti Group. The word
+“Winnti” can also refer to [software](https://attack.mitre.org/software/S0141/).
+The extractor leaves bare “Winnti” unassigned.
+
+SQLite connects graph edges by both entity type and stored key. For example,
+the extractor keeps “Violet Typhoon” under `actor:zirconium` and “APT31”
+under `intrusion_set:zirconium`, as in v2.13.1. Actor lookup searches both
+types. An intermediate graph hop follows the exact node stored on the edge.
+
+For example, check the stored keys before comparing notes across versions.
+
+```python
+from zettelforge.alias_resolver import AliasResolver
+
+resolver = AliasResolver()
+
+
+def key(name):
+    return resolver.resolve_for_index("actor", name)
+
+
+assert key("Silk Typhoon") == key("HAFNIUM") == "hafnium"
+assert key("Gingham Typhoon") == key("APT-40") == "leviathan"
+assert key("Naikon") != key("APT30")
+```
+
+See [upgrade checks](upgrade.md#check-actor-aliases-before-upgrading) for
+existing stores and the limits of historical correction.
+
 ## Set a local override
 
 Merge your mappings into `entity_aliases.json` in the data directory (`AMEM_DATA_DIR` or `~/.amem` by default). For example, to let analysts search by an internal nickname, add a mapping under `actor`.
@@ -68,9 +124,10 @@ The resolver tries the following sources in order.
 
 1. An `alias-of` relation in TypeDB when the Enterprise backend is available.
 2. Local overrides in the matching entity bucket.
-3. The curated `cti_aliases.json` mappings (85 actor and 21 tool aliases).
-4. Unambiguous names in the bundled Enterprise vocabulary, preserving established local keys where possible.
-5. The lowercase input.
+3. The curated `cti_aliases.json` mappings. The unreleased table contains 101 actor and 21 tool entries.
+4. The built-in Python fallback for names missing from the JSON table.
+5. Unambiguous names in the bundled Enterprise vocabulary, preserving established local keys where possible.
+6. The lowercase input.
 
 The local resolver groups intrusion sets and threat actors under `actor` and malware under `tool` unless a more specific bucket exists. The additional vocabulary excludes short labels, selected ordinary words and ambiguous names from automatic matching. An alias match alone cannot establish attribution.
 
