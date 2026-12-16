@@ -93,14 +93,12 @@ class TestEnvOverrides:
         finally:
             del os.environ["AMEM_EMBEDDING_URL"]
 
-    def test_data_dir_override(self):
+    def test_data_dir_override(self, monkeypatch):
         cfg = ZettelForgeConfig()
-        os.environ["AMEM_DATA_DIR"] = "/data/zettelforge"
-        try:
-            _apply_env(cfg)
-            assert cfg.storage.data_dir == "/data/zettelforge"
-        finally:
-            del os.environ["AMEM_DATA_DIR"]
+        # Restore the caller's isolated store for subsequent tests.
+        monkeypatch.setenv("AMEM_DATA_DIR", "/data/zettelforge")
+        _apply_env(cfg)
+        assert cfg.storage.data_dir == "/data/zettelforge"
 
 
 class TestYamlOverrides:
