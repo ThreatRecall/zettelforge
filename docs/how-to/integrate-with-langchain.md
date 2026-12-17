@@ -1,210 +1,111 @@
 ---
-title: "Integrate with LangChain"
-description: "Use ZettelForge as a retriever in LangChain RAG pipelines, providing blended vector and graph search over CTI memory."
+title: "Retrieve source-linked threat intelligence with LangChain"
+description: "Use ZettelForgeRetriever to find a synthetic CVE report and inspect its source, note ID and handling label in a LangChain Document."
 diataxis_type: "how-to"
-audience: "Developers building LangChain RAG applications over CTI knowledge, security engineers extending LLM pipelines with ZettelForge memory"
-tags: [langchain, rag, retriever, vector-search, graph-search, integration]
-last_updated: "2026-04-27"
-version: "2.7.0"
+audience: "Python developers building LangChain applications over cyber threat intelligence"
+tags: [langchain, retriever, cti, provenance]
+last_updated: "2026-12-16"
+version: "2.13.1"
 ---
 
-# Integrate with LangChain
+# Retrieve source-linked threat intelligence with LangChain
 
-Use ZettelForge as a LangChain-compatible retriever in any RAG pipeline. The
-`ZettelForgeRetriever` wraps `MemoryManager.recall()` and converts ZettelForge
-`MemoryNote` objects into LangChain `Document` objects with rich metadata.
+Which report mentioned a CVE, and can a reviewer cleared for public information
+see it? This example writes two **fictional** reports in a temporary store and
+checks that the retriever returns only the TLP:CLEAR report.
 
-## Prerequisites
+## Install the retriever
 
-- ZettelForge installed (`pip install zettelforge`)
-- LangChain installed: `pip install langchain-core langchain-community`
-- Embedding and LLM models available (download automatically on first use)
+Use a clean Python 3.11+ virtual environment. The published
+[ZettelForge package](https://pypi.org/project/zettelforge/2.13.1/) includes
+the retriever. Its `langchain` extra installs `langchain-core`.
 
-## Steps
-
-### 1. Create a MemoryManager and seed it
-
-```python
-from zettelforge import MemoryManager
-
-mm = MemoryManager()
-
-# Seed with CTI-relevant memories
-mm.remember(
-    "APT28 (Fancy Bear) uses spear-phishing emails with credential-harvesting links. "
-    "They have been observed using domains mimicking NATO and defense contractors.",
-    domain="security_ops",
-)
-mm.remember(
-    "CVE-2024-3094: XZ Utils backdoor in versions 5.6.0 and 5.6.1. "
-    "CVSS score 10.0. Supply chain attack affecting SSH authentication.",
-    domain="security_ops",
-)
+```bash
+python -m pip install "zettelforge[langchain]==2.13.1"
 ```
 
-### 2. Create the retriever
+## Run the example
+
+Save this as `retrieve_report.py` and run `python retrieve_report.py` in a
+fresh process. Set the storage and model options before importing ZettelForge.
+The example uses deterministic mock embeddings so it needs no model download,
+LLM service or API key after installation. It checks the LangChain interface,
+source references and marking filter. It does not measure semantic ranking.
 
 ```python
-from zettelforge.integrations.langchain_retriever import ZettelForgeRetriever
+import logging
+import os
+from tempfile import TemporaryDirectory
 
-retriever = ZettelForgeRetriever(
-    memory_manager=mm,
-    k=5,                     # Number of documents to return
-)
+with TemporaryDirectory() as root:
+    os.environ.update(
+        AMEM_DATA_DIR=root,
+        ZETTELFORGE_TELEMETRY_DIR=root,
+        ZETTELFORGE_LOG_LEVEL="ERROR",
+        ZETTELFORGE_EMBEDDING_PROVIDER="mock",
+        ZETTELFORGE_RERANK_ENABLED="false",
+        ZETTELFORGE_LLM_NER_ENABLED="false",
+        ZETTELFORGE_ENRICHMENT_ENABLED="false",
+        LANGSMITH_TRACING="false",
+        LANGCHAIN_TRACING_V2="false",
+    )
+    from zettelforge import MemoryManager
+    from zettelforge.integrations.langchain_retriever import ZettelForgeRetriever
+
+    memory = MemoryManager()
+    try:
+        for label in ("CLEAR", "RED"):
+            memory.remember(
+                f"Exercise {label} mentions CVE-2024-3094.",
+                source_type="report",
+                source_ref=f"exercise-{label.lower()}",
+                domain="cti",
+                tlp=label,
+            )
+
+        retriever = ZettelForgeRetriever(
+            memory_manager=memory, domain="cti", max_tlp="CLEAR", k=5
+        )
+        docs = retriever.invoke("CVE-2024-3094")
+        assert [d.metadata["source_ref"] for d in docs] == ["exercise-clear"]
+        print(docs[0].metadata["source_ref"], docs[0].page_content)
+    finally:
+        memory.store.close()
+        logging.shutdown()
 ```
 
-### 3. Use the retriever directly
+Expected output
 
-```python
-docs = retriever.invoke("What techniques does APT28 use?")
-
-for doc in docs:
-    print(f"Note ID: {doc.metadata['note_id']}")
-    print(f"Domain: {doc.metadata['domain']}")
-    print(f"Content: {doc.page_content[:100]}...")
-    print("---")
+```text
+exercise-clear Exercise CLEAR mentions CVE-2024-3094.
 ```
 
-### 4. Use the retriever in a LangChain RAG chain
+The example uses `exercise-clear` as an identifier for its synthetic report.
+For real notes, supply a stable reference that an authorized analyst can
+resolve to the original report. Check the passage before quoting it. A source
+reference alone cannot establish that a claim is true.
 
-```python
-from langchain.chains import RetrievalQA
-from langchain_ollama import ChatOllama
+## Use an existing store
 
-llm = ChatOllama(model="qwen3.5:9b", temperature=0.1)
+Pass your application's `MemoryManager` to
+[ZettelForgeRetriever](https://github.com/ThreatRecall/zettelforge/blob/v2.13.1/src/zettelforge/integrations/langchain_retriever.py).
+Use the embedding provider and dimensions that built the index. Keep the
+example's mock settings out of your real store.
 
-qa_chain = RetrievalQA.from_chain_type(
-    llm=llm,
-    chain_type="stuff",
-    retriever=retriever,
-)
+- `invoke(query)` calls [MemoryManager.recall](../reference/memory-manager-api.md)
+  and returns a list of LangChain `Document` objects. Handle an empty list
+  without inventing a source or raising the TLP ceiling.
+- Each document's `page_content` contains the stored text. Its `metadata`
+  includes `note_id`, `source_type`, `source_ref`, `created_at`, `domain`
+  and `tlp`. Retain the note ID alongside the source for later review.
+- Set `k` for the result limit and `domain` for the intended collection.
+  `include_links` and `exclude_superseded` both default to `True`.
+  Set `max_tlp` from the user's approved handling scope.
+- Enforce permissions in the host application. A caller who can change filters
+  can change the query scope. Review [provider settings](../reference/configuration.md),
+  traces and downstream prompts before passing any document to another system.
 
-answer = qa_chain.invoke("What is known about APT28's spear-phishing?")
-print(answer["result"])
-```
-
-### 5. Configure retriever parameters
-
-```python
-# Filter by domain
-retriever = ZettelForgeRetriever(
-    memory_manager=mm,
-    k=10,
-    domain="security_ops",    # Only search notes in this domain
-)
-
-# Control graph-linked notes and superseded filtering
-retriever = ZettelForgeRetriever(
-    memory_manager=mm,
-    k=10,
-    include_links=True,       # Include graph-linked notes (default True)
-    exclude_superseded=True,  # Exclude superseded notes (default True)
-)
-```
-
-### 6. Use as part of a conversational RAG pipeline
-
-```python
-from langchain.memory import ConversationBufferMemory
-from langchain.chains import ConversationalRetrievalChain
-
-memory = ConversationBufferMemory(
-    memory_key="chat_history",
-    return_messages=True,
-)
-
-conversational_chain = ConversationalRetrievalChain.from_llm(
-    llm=llm,
-    retriever=retriever,
-    memory=memory,
-)
-
-result = conversational_chain.invoke({
-    "question": "What CVEs were in the XZ Utils incident?"
-})
-print(result["answer"])
-```
-
-### 7. Understand the metadata fields
-
-Each LangChain `Document` carries the following `metadata` dictionary:
-
-| Field | Type | Description |
-|:------|:-----|:------------|
-| `note_id` | `str` | ZettelForge internal note ID |
-| `source_type` | `str` | Source type (e.g., `report`, `conversation`, `sigma_rule`) |
-| `source_ref` | `str` | Source reference string |
-| `context` | `str` | Semantic context summary |
-| `keywords` | `list[str]` | Extracted keywords |
-| `tags` | `list[str]` | Semantic tags |
-| `entities` | `list[str]` | Extracted entities |
-| `domain` | `str` | Memory domain |
-| `tier` | `str` | Epistemic tier (A, B, C) |
-| `confidence` | `float` | Note confidence score |
-| `importance` | `int` | Importance rating (1-10) |
-| `created_at` | `str` | ISO 8601 creation timestamp |
-| `updated_at` | `str` | ISO 8601 update timestamp |
-| `cvss_v3_score` | `float \| None` | CVSS v3 score (CVE notes only) |
-| `cisa_kev` | `bool \| None` | CISA KEV status (CVE notes only) |
-
-### 8. Use with a custom prompt template
-
-```python
-from langchain.prompts import PromptTemplate
-
-template = """
-You are a CTI analyst reviewing intelligence from past investigations.
-Use the following pieces of context to answer the question.
-If you don't know the answer, say so — do not fabricate information.
-
-Context:
-{context}
-
-Question: {question}
-
-Answer with specific entities, techniques, and confidence levels where possible:
-"""
-
-prompt = PromptTemplate(
-    template=template,
-    input_variables=["context", "question"],
-)
-
-qa_chain = RetrievalQA.from_chain_type(
-    llm=llm,
-    chain_type="stuff",
-    retriever=retriever,
-    chain_type_kwargs={"prompt": prompt},
-)
-```
-
-## LLM Quick Reference
-
-**Task**: Integrate ZettelForge memory as a LangChain retriever.
-
-**Class**: `ZettelForgeRetriever` from `zettelforge.integrations.langchain_retriever`
-
-**Constructor parameters**:
-- `memory_manager: MemoryManager` — required ZettelForge instance
-- `k: int = 10` — number of documents to return
-- `domain: str | None = None` — filter by memory domain
-- `include_links: bool = True` — include graph-linked notes
-- `exclude_superseded: bool = True` — exclude superseded notes
-
-**Returns**: `list[Document]` where each `Document.page_content` is the raw
-note content and `Document.metadata` contains all ZettelForge metadata fields.
-
-**Blended search**: The retriever uses `MemoryManager.recall()` which performs
-blended vector similarity search and knowledge graph traversal, then ranks
-results by combined relevance.
-
-**CVE metadata**: Notes with vulnerability data include `cvss_v3_score` and
-`cisa_kev` in metadata fields automatically.
-
-**Standard LangChain**: Implements `BaseRetriever` from `langchain_core` so it
-works with `RetrievalQA`, `ConversationalRetrievalChain`, `create_retrieval_chain`,
-and any other LangChain API that accepts a retriever.
-
-**Serialization**: The retriever uses Pydantic `ConfigDict(arbitrary_types_allowed=True)`
-so the `MemoryManager` field is accepted as an arbitrary type without validation
-errors.
+Ordinary recall can update access records. If the task requires read-only
+review of a previously recorded decision, use the
+[dedicated MCP decision reader](review-decisions-over-mcp.md). It can replay
+reviewed evidence but cannot search arbitrary notes.

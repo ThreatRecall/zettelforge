@@ -1,0 +1,38 @@
+name: zettelforge-review
+version: "0.1.0"
+manifest_version: 2
+requires_hermes: ">=1.0.6"
+description: "Compare pinned and currently applicable evidence for one reviewed case with /zfreview in the local CLI."
+author: ThreatRecall
+license: MIT
+homepage: https://github.com/ThreatRecall/zettelforge
+tags: [cti, decision-review, mcp]
+python_runtime: external
+provides_tools: []
+provides_hooks: []
+requires_env: []
+config_schema:
+  python:
+    type: str
+    required: true
+    description: "Absolute path to a trusted Python interpreter with zettelforge==2.13.1 installed."
+  root:
+    type: str
+    required: true
+    description: "Absolute local directory containing an existing decisions.sqlite3 journal."
+  tenant_id:
+    type: str
+    required: true
+    description: "Tenant bound to this journal."
+  domain:
+    type: str
+    required: true
+    description: "Only this review domain is visible."
+  max_tlp:
+    type: str
+    required: true
+    description: "One of CLEAR, GREEN, AMBER, AMBER+STRICT or RED."
+  source_ids:
+    type: list
+    required: true
+    description: "Explicit source IDs allowed for this reviewer. An empty list denies every source."

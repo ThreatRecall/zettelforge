@@ -390,6 +390,13 @@ References: [Sigma spec](https://github.com/SigmaHQ/sigma-specification), [Sigma
 
 ## Integrations
 
+| Task | Example |
+| --- | --- |
+| Revisit a negative hunt when a new Sigma rule appears | [Compare the evidence and replay a decision](https://docs.threatrecall.ai/how-to/review-a-hunt/) |
+| Review a decision from the local Hermes CLI | [Install and test the scoped command](integrations/hermes/README.md) |
+| Return a source with a LangChain document | [Try the retriever with synthetic reports](https://docs.threatrecall.ai/how-to/integrate-with-langchain/) |
+| Check edits and deletions with ODYSAFE-style source references | [Run a disposable SQLite check](examples/odysafe/README.md) |
+
 ### ATHF (Agentic Threat Hunting Framework)
 
 Ingest completed [ATHF](https://github.com/Nebulock-Inc/agentic-threat-hunting-framework) hunts into ZettelForge memory. MITRE techniques and IOCs are extracted and linked in the knowledge graph.
