@@ -69,7 +69,8 @@ def test_review_over_real_stdio_with_synthetic_inputs(
     assert "Both sources allowed: T1195.002 and attack.t1195.002" in output
     assert "ATHF only: null" in output
     assert demo.RATIONALE in output
-    assert not list(tmp_path.iterdir())
+    assert list(tmp_path.iterdir()) == [unusable_home]
+    assert unusable_home.read_text(encoding="utf-8") == "Not a directory"
 
 
 def test_download_fails_before_decoding_modified_bytes(monkeypatch: pytest.MonkeyPatch) -> None:

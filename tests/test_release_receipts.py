@@ -25,7 +25,7 @@ def test_tag_must_match_every_package_version():
 
 
 @pytest.mark.parametrize("change", ["cli", "absent", "transport", "version", "namespace"])
-def test_manifest_requires_the_versioned_stdio_launcher(tmp_path, change):
+def test_manifest_requires_the_versioned_stdio_launcher(tmp_path: Path, change: str) -> None:
     for name in ("pyproject.toml", "packages/npm/package.json", "src/zettelforge/__init__.py"):
         dest = tmp_path / name
         dest.parent.mkdir(parents=True, exist_ok=True)
