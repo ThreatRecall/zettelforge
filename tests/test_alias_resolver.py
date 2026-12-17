@@ -57,6 +57,24 @@ def test_actor_index_preserves_operator_keys(
     assert resolver.resolve_for_index("actor", "Case Actor") == "apt40"
 
 
+def test_title_overrides_preserve_existing_direct_mappings(tmp_path: Path) -> None:
+    path = tmp_path / "aliases.json"
+    path.write_text(
+        json.dumps(
+            {
+                "actor": {"apt28": "custom", "menupass": "internal"},
+                "tool": {"emotet": "other"},
+            }
+        )
+    )
+    resolver = AliasResolver(path)
+    resolver._typedb_available = False
+    assert resolver.resolve_for_index("actor", "Fancy Bear") == "apt28"
+    assert resolver.resolve_for_index("actor", "Stone Panda") == "apt10"
+    assert resolver.resolve_for_index("actor", "Red Apollo") == "internal"
+    assert resolver.resolve_for_index("tool", "Geodo") == "emotet"
+
+
 def test_try_typedb_resolve_escapes_untrusted_entity_value(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

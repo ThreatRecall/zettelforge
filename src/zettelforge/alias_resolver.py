@@ -34,6 +34,28 @@ _ACTOR_INDEX_KEYS = {
     "apt40": "leviathan",
 }
 
+# These spellings previously resolved through the Enterprise vocabulary.
+# Keep inheriting operator overrides of the ATT&CK title for these names.
+_VOCABULARY_ACTOR_ALIASES = {
+    "gothic panda": "apt3",
+    "buckeye": "apt3",
+    "red apollo": "apt10",
+    "deputy dog": "apt17",
+    "emissary panda": "apt27",
+    "luckymouse": "apt27",
+    "iron tiger": "apt27",
+    "threat group 3390": "apt27",
+    "linen typhoon": "apt27",
+    "zirconium": "apt31",
+    "violet typhoon": "apt31",
+    "temp.periscope": "apt40",
+    "gingham typhoon": "apt40",
+    "bronze president": "mustang panda",
+    "reddelta": "mustang panda",
+    "ta416": "mustang panda",
+    "earth preta": "mustang panda",
+}
+
 
 def _read_aliases(path: Path) -> dict[str, dict[str, str]]:
     if not path.exists():
@@ -134,34 +156,18 @@ class AliasResolver:
                 "comment crew": "apt1",
                 "comment panda": "apt1",
                 "pla unit 61398": "apt1",
-                "gothic panda": "apt3",
-                "buckeye": "apt3",
+                **_VOCABULARY_ACTOR_ALIASES,
                 "stone panda": "apt10",
                 "menu pass": "apt10",
                 "menupass": "apt10",
-                "red apollo": "apt10",
-                "deputy dog": "apt17",
-                "emissary panda": "apt27",
-                "luckymouse": "apt27",
                 "lucky mouse": "apt27",
-                "iron tiger": "apt27",
-                "threat group 3390": "apt27",
-                "linen typhoon": "apt27",
-                "zirconium": "apt31",
                 "judgment panda": "apt31",
-                "violet typhoon": "apt31",
-                "temp.periscope": "apt40",
                 "leviathan": "apt40",
-                "gingham typhoon": "apt40",
                 "double dragon": "apt41",
                 "wicked panda": "apt41",
                 "barium": "apt41",
                 "brass typhoon": "apt41",
-                "bronze president": "mustang panda",
-                "reddelta": "mustang panda",
                 "red delta": "mustang panda",
-                "ta416": "mustang panda",
-                "earth preta": "mustang panda",
             },
             "tool": {},
         }
@@ -259,24 +265,28 @@ class AliasResolver:
             else _LOCAL_BUCKET_MAP.get(entity_type, entity_type)
         )
         family = _LOCAL_BUCKET_MAP.get(entity_type, entity_type)
-        title = alias_target(family, entity_lower) if family in {"actor", "tool"} else None
-
-        # New bundled spellings must not mask an operator's override of the
-        # original spelling or ATT&CK title. External keys are already canonical.
+        # Explicit overrides and existing direct aliases take precedence over
+        # inherited title overrides. External keys are already canonical.
         overrides = self._overrides.get(bucket_name, {})
         custom = overrides.get(entity_lower) or overrides.get(entity_hyphenated)
-        if not custom and title:
-            titles = self._overrides.get(family, {})
-            custom = titles.get(title) or titles.get(title.replace("-", " "))
         if custom:
             return custom
 
         mapping = self.aliases.get(bucket_name, {})
         canonical = mapping.get(entity_lower) or mapping.get(entity_hyphenated)
-        if not canonical and title:
-            local = self.aliases.get(family, {})
-            persisted = _persisted_titles(family).get(title, title)
-            canonical = local.get(title, local.get(title.replace("-", " "), persisted))
+        inherits_title = family == "actor" and entity_lower in _VOCABULARY_ACTOR_ALIASES
+        title = None
+        if family in {"actor", "tool"} and (not canonical or inherits_title):
+            title = alias_target(family, entity_lower)
+        if title:
+            titles = self._overrides.get(family, {})
+            custom = titles.get(title) or titles.get(title.replace("-", " "))
+            if custom:
+                return custom
+            if not canonical:
+                local = self.aliases.get(family, {})
+                persisted = _persisted_titles(family).get(title, title)
+                canonical = local.get(title, local.get(title.replace("-", " "), persisted))
         if for_index and family == "actor" and canonical:
             return _ACTOR_INDEX_KEYS.get(canonical, canonical)
         return canonical or entity_hyphenated
