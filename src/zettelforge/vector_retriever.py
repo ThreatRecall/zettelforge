@@ -5,6 +5,7 @@ A-MEM Agentic Memory Architecture V1.0
 Retrieves relevant notes based on embedding similarity with domain filtering.
 """
 
+import re
 from collections.abc import Callable, Iterator
 from functools import lru_cache
 from typing import Literal, overload
@@ -278,17 +279,26 @@ class VectorRetriever:
         """Compare actor identities once per group, regardless of alias spelling."""
         actor_types = ("actor", "intrusion_set", "threat_actor")
         actors: dict[str, str] = {}
-        keys: set[str] = set()
+        other_keys: set[str] = set()
         for kind, terms in self.extractor.extract_all(query).items():
             for term in terms:
                 if kind in actor_types:
-                    actors[term] = self.resolver.resolve_for_index(kind, term)
-                    keys.add(actors[term])
+                    actors[term] = self.resolver.actor_match_key(kind, term)
                 else:
-                    keys.add(self.resolver.resolve(kind, term))
+                    other_keys.add(self.resolver.resolve(kind, term))
 
+        keys = other_keys.union(actors.values())
         if not keys:
             return lambda note: 1.0
+
+        # Exact matches use the query spellings, not a historical graph key.
+        # Group by identity so repeated aliases cannot multiply the bonus.
+        exact_actors: dict[str, list[re.Pattern[str]]] = {}
+        if self.exact_match_boost != 1.0:
+            for term, key in actors.items():
+                words = re.split(r"[\s-]+", term)
+                pattern = r"[\s-]+".join(map(re.escape, words))
+                exact_actors.setdefault(key, []).append(re.compile(rf"(?<!\w){pattern}(?!\w)"))
 
         @lru_cache(maxsize=1024)
         def note_key(term: str) -> str:
@@ -298,7 +308,7 @@ class VectorRetriever:
                 return actors[term]
             kind = mention_type(term.replace("-", " "))
             if kind in actor_types:
-                return self.resolver.resolve_for_index(kind, term, local_only=True)
+                return self.resolver.actor_match_key(kind, term, local_only=True)
             return term
 
         def multiplier(note: MemoryNote) -> float:
@@ -307,9 +317,11 @@ class VectorRetriever:
             boost = self.entity_boost ** len(matches)
             if self.exact_match_boost != 1.0:
                 text = note.content.raw.lower()
-                for key in keys:
-                    if key.lower() in text:
-                        boost *= self.exact_match_boost
+                exact = {key for key in other_keys if key.lower() in text}
+                for key, patterns in exact_actors.items():
+                    if any(pattern.search(text) for pattern in patterns):
+                        exact.add(key)
+                boost *= self.exact_match_boost ** len(exact)
             return boost
 
         return multiplier

@@ -196,6 +196,11 @@ class AliasResolver:
             return canonical.lower().replace(" ", "-")
         return canonical
 
+    def actor_match_key(self, kind: str, term: str, *, local_only: bool = False) -> str:
+        """Compare numbered TypeDB identities with local titles without changing stored keys."""
+        key = self.resolve_for_index(kind, term, local_only=local_only)
+        return _ACTOR_INDEX_KEYS.get(key, key)
+
     def _try_typedb_resolve(self, entity_type: str, entity_lower: str) -> str | None:
         """Query TypeDB for alias-of relation. Returns canonical name or None."""
         if self._typedb_available is False:

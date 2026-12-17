@@ -60,3 +60,41 @@ def test_candidate_aliases_stay_local(
     results = retriever._apply_entity_boost_scored([(note, 1.0)] * 3, "APT31")
     assert [score for _, score in results] == [retriever.entity_boost] * 3
     assert lookup.call_args_list == [call("intrusion_set", "apt31")]
+
+
+def test_candidate_keeps_the_typedb_query_key(
+    retriever: VectorRetriever, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lookup = Mock(return_value="apt31")
+    monkeypatch.setattr(retriever.resolver, "_try_typedb_resolve", lookup)
+    constructor = NoteConstructor()
+    notes = [constructor.construct(text) for text in ("APT31", "APT-31", "Violet Typhoon", "APT30")]
+    scores = retriever._apply_entity_boost_scored([(n, 1.0) for n in notes], "Violet Typhoon")
+    assert [score for _, score in scores] == [retriever.entity_boost] * 3 + [1.0]
+    assert lookup.call_args_list == [call("actor", "violet typhoon")]
+
+
+@pytest.mark.parametrize(
+    ("query", "stored"),
+    [
+        ("Mustang Panda", "Mustang Panda"),
+        ("Volt Typhoon", "VOLT TYPHOON"),
+        ("Violet Typhoon", "Violet Typhoon"),
+        ("APT31 and Violet Typhoon", "APT31 and Violet-Typhoon"),
+    ],
+)
+def test_exact_actor_match_once_per_group(
+    retriever: VectorRetriever, query: str, stored: str
+) -> None:
+    retriever.exact_match_boost = 1.5
+    note = NoteConstructor().construct(stored)
+    boosted = retriever._apply_entity_boost_scored([(note, 1.0)], query)
+    assert boosted[0][1] == retriever.entity_boost * retriever.exact_match_boost
+
+
+def test_exact_actor_match_requires_the_full_query_name(retriever: VectorRetriever) -> None:
+    retriever.exact_match_boost = 1.5
+    unrelated = NoteConstructor().construct("APT30")
+    assert retriever._entity_multiplier("APT3")(unrelated) == 1.0
+    same_actor = NoteConstructor().construct("ZIRCONIUM")
+    assert retriever._entity_multiplier("Violet Typhoon")(same_actor) == retriever.entity_boost
