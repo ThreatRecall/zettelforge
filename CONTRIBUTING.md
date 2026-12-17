@@ -115,6 +115,18 @@ Use clear, descriptive commit messages:
 4. Request review from maintainers
 5. Address review feedback
 
+### Maintainer checks for external contributions
+
+Before running code from a fork, inspect the commits and the full diff
+against the target branch. Check for unexpected execution, network or
+credential access, hidden payloads, changes to build or CI scripts, and
+weakened tests. Verify data changes against their cited sources.
+
+Scan changed files for malware and run tests in an isolated environment.
+Before merging, verify that the reviewed commit matches the PR head and
+that CI passed on that commit. Recheck new pushes and record any scans
+that did not run. Investigate unexplained findings before merging.
+
 ## Questions?
 
 - Open an issue for bugs or feature requests
