@@ -181,13 +181,17 @@ class AliasResolver:
             for bucket, entries in data.items():
                 self.aliases.setdefault(bucket, {}).update(entries)
 
-    def resolve_for_index(self, entity_type: str, entity: str) -> str:
-        """Return the stable note and graph key, including historical actor titles."""
+    def resolve_for_index(self, entity_type: str, entity: str, *, local_only: bool = False) -> str:
+        """Return the stable note and graph key.
+
+        Use local_only for ranking stored candidates without sending their
+        entity values to TypeDB. Local operator overrides still apply.
+        """
         if entity_type in ("actor", "threat_actor", "intrusion_set"):
             numbered = _NUMBERED_GROUP.fullmatch(entity.strip())
             if numbered:
                 entity = "".join(numbered.groups())
-        canonical = self._resolve(entity_type, entity, for_index=True)
+        canonical = self._resolve(entity_type, entity, for_index=True, local_only=local_only)
         if entity_type in _TYPEDB_TYPE_MAP:
             return canonical.lower().replace(" ", "-")
         return canonical
@@ -243,18 +247,16 @@ class AliasResolver:
         """Return the canonical name for display and alias comparisons."""
         return self._resolve(entity_type, entity, for_index=False)
 
-    def _resolve(self, entity_type: str, entity: str, *, for_index: bool) -> str:
+    def _resolve(
+        self, entity_type: str, entity: str, *, for_index: bool, local_only: bool = False
+    ) -> str:
         entity_lower = entity.lower().replace("-", " ").strip()
         entity_hyphenated = entity.lower().strip()
 
-        # Try TypeDB first
-        canonical = self._try_typedb_resolve(entity_type, entity_lower)
-        if canonical:
-            return canonical
-
-        # Also try with hyphens (TypeDB stores both forms)
-        if entity_hyphenated != entity_lower:
-            canonical = self._try_typedb_resolve(entity_type, entity_hyphenated)
+        if not local_only:
+            canonical = self._try_typedb_resolve(entity_type, entity_lower)
+            if not canonical and entity_hyphenated != entity_lower:
+                canonical = self._try_typedb_resolve(entity_type, entity_hyphenated)
             if canonical:
                 return canonical
 

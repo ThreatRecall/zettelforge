@@ -244,9 +244,9 @@ JSON:"""
                     from_type = self._infer_entity_type(subject)
                     to_type = self._infer_entity_type(obj)
 
-                    # Resolve aliases before storing to prevent duplicate nodes
-                    subject = resolver.resolve(from_type, subject)
-                    obj = resolver.resolve(to_type, obj)
+                    # Use the same persisted keys as note indexing and graph traversal.
+                    subject = resolver.resolve_for_index(from_type, subject)
+                    obj = resolver.resolve_for_index(to_type, obj)
 
                     edge_props = {
                         "note_id": note_id,
@@ -326,6 +326,13 @@ JSON:"""
         ]
         if any(re.search(pat, entity_lower) for pat in intrusion_set_patterns):
             return "intrusion_set"
+
+        # Match full aliases and separated group IDs in the same buckets as CTI notes.
+        from zettelforge.entity_indexer import mention_type
+
+        bucket = mention_type(entity_value)
+        if bucket in {"actor", "intrusion_set"}:
+            return bucket
 
         # STIX 2.1 threat actors are individuals or loosely scoped actor
         # categories, not named intrusion sets.

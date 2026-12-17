@@ -55,6 +55,10 @@ def test_actor_index_preserves_operator_keys(
 
     monkeypatch.setattr(resolver, "_try_typedb_resolve", lambda *args: "apt40")
     assert resolver.resolve_for_index("actor", "Case Actor") == "apt40"
+    assert resolver.resolve_for_index("actor", "Case Actor", local_only=True) == "apt31"
+    assert (
+        resolver.resolve_for_index("actor", "Violet-Typhoon", local_only=True) == "custom-spelling"
+    )
 
 
 def test_title_overrides_preserve_existing_direct_mappings(tmp_path: Path) -> None:
