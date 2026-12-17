@@ -40,10 +40,15 @@ def check_identity(source: Path, tag: str) -> str:
         raise ValueError("Unexpected package name")
     if runtime != [version] or any(p["version"] != version for p in (project, package, server)):
         raise ValueError(f"Package or server version differs from {tag}")
-    entries = server["packages"]
-    if {p["registryType"] for p in entries} != {"pypi", "npm"} or any(
-        p["identifier"] != NAME or p["version"] != version for p in entries
-    ):
+    # The package-name Python entry point runs the demo CLI. The npm wrapper
+    # selects zettelforge-mcp from the matching PyPI version explicitly.
+    launcher = {
+        "registryType": "npm",
+        "identifier": NAME,
+        "version": version,
+        "transport": {"type": "stdio"},
+    }
+    if server["packages"] != [launcher] or package.get("mcpName") != server["name"]:
         raise ValueError(f"MCP package metadata differs from {tag}")
     return version
 

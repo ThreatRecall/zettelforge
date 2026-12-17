@@ -54,9 +54,16 @@ def test_review_over_real_stdio_with_synthetic_inputs(
         return io.BytesIO(fixtures[url.removeprefix("https://raw.githubusercontent.com/")])
 
     monkeypatch.setattr(demo, "urlopen", local_file)
+    # Child processes must keep their startup logs in the disposable root.
+    unusable_home = tmp_path / "no-home"
+    unusable_home.write_text("Not a directory", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(unusable_home))
+    monkeypatch.setenv("USERPROFILE", str(unusable_home))
+    monkeypatch.setenv("AMEM_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("ZETTELFORGE_MCP_DECISION_ROOT", str(tmp_path))
     monkeypatch.setenv("ZETTELFORGE_MCP_DECISION_SOURCE_IDS", "[]")
     demo.main()
+    assert not (tmp_path / "logs").exists()
     output = capsys.readouterr().out
     assert "H-0042 ended 2025-06-22" in output
     assert "Both sources allowed: T1195.002 and attack.t1195.002" in output

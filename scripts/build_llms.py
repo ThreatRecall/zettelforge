@@ -60,14 +60,18 @@ def render() -> str:
         "",
         f"> Local, source-linked memory for cyber threat intelligence. Python 3.11+, MIT, v{version}.",
         "",
-        f"Install with `python -m pip install zettelforge=={version}`. "
-        "For ordinary notes, run `python -m zettelforge.mcp`. This profile can write notes and "
-        "recall can update access records. Check model downloads and provider settings before "
-        "processing restricted material. The web dashboard requires `ZETTELFORGE_WEB_API_KEY`.",
+        (
+            f"Install with `python -m pip install zettelforge=={version}`. "
+            "For ordinary notes, run `python -m zettelforge.mcp`. This profile can write notes and "
+            "recall can update access records. Check model downloads and provider settings before "
+            "processing restricted material. The web dashboard requires `ZETTELFORGE_WEB_API_KEY`."
+        ),
         "",
-        "For case review, use a separate host-configured decision reader. Verify the pinned "
-        "server version and exact tool list before sharing a case ID. Keep the original "
-        "evidence separate from later corrections. A precedent does not authorize an action.",
+        (
+            "For case review, use a separate host-configured decision reader. Verify the pinned "
+            "server version and exact tool list before sharing a case ID. Keep the original "
+            "evidence separate from later corrections. A precedent does not authorize an action."
+        ),
         "",
         "## Start here",
         "",

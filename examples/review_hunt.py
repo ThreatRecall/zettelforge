@@ -211,6 +211,7 @@ def replay(root: Path, sources: list[str]) -> dict | None:
         ZETTELFORGE_MCP_DECISION_MAX_TLP="CLEAR",
         ZETTELFORGE_MCP_DECISION_SOURCE_IDS=json.dumps(sources),
         ZETTELFORGE_DATA_DIR=str(root),
+        AMEM_DATA_DIR=str(root),
         HF_HUB_OFFLINE="1",
     )
     with subprocess.Popen(
