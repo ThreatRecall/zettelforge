@@ -200,6 +200,15 @@ OSINT_ENTITY_TYPES: dict[str, dict[str, Any]] = {
         ],
         "properties": {},
     },
+    # ── Threat-feed listings ────────────────────────────────────────────────
+    # A published blocklist / threat feed that domains or IPs are listed in
+    # (infrastructure/netapi_collector.py). The listing dates and reason
+    # travel on the ``listed_in`` edge. canonical value: a stable feed slug.
+    "Blocklist": {
+        "required": ["name"],
+        "optional": ["provider", "url", "page", "description"],
+        "properties": {},
+    },
     # ── Phase 5: Physical (stubs — collectors deferred) ─────────────────────
     "GPS": {
         "required": ["latitude", "longitude"],
@@ -402,6 +411,12 @@ OSINT_RELATION_TYPES: dict[str, dict[str, Any]] = {
     "appeared_in_breach": {
         "from_types": ["EmailAddress"],
         "to_types": ["Breach"],
+        "cardinality": "many_to_many",
+    },
+    # Domain / IP / URL listed in a threat feed (netapi_collector).
+    "listed_in": {
+        "from_types": ["DomainName", "IPv4Address", "IPv6Address", "URL"],
+        "to_types": ["Blocklist"],
         "cardinality": "many_to_many",
     },
     # ── Phase 5: Physical ───────────────────────────────────────────────────
