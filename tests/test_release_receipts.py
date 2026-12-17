@@ -24,6 +24,29 @@ def test_tag_must_match_every_package_version():
             release.check_identity(ROOT, tag)
 
 
+@pytest.mark.parametrize("change", ["cli", "absent", "transport", "version", "namespace"])
+def test_manifest_requires_the_versioned_stdio_launcher(tmp_path: Path, change: str) -> None:
+    for name in ("pyproject.toml", "packages/npm/package.json", "src/zettelforge/__init__.py"):
+        dest = tmp_path / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes((ROOT / name).read_bytes())
+    server = json.loads((ROOT / "server.json").read_bytes())
+    version = server["version"]
+    if change == "cli":
+        server["packages"].append({**server["packages"][0], "registryType": "pypi"})
+    elif change == "absent":
+        server["packages"] = []
+    elif change == "namespace":
+        server["name"] = "io.github.other/zettelforge"
+    elif change == "transport":
+        server["packages"][0]["transport"]["type"] = "http"
+    else:
+        server["packages"][0]["version"] = "0.0.0"
+    (tmp_path / "server.json").write_text(json.dumps(server), encoding="utf8")
+    with pytest.raises(ValueError, match="MCP package metadata"):
+        release.check_identity(tmp_path, f"v{version}")
+
+
 def test_wait_for_both_non_yanked_python_distributions(monkeypatch):
     receipt = {"info": {"name": "zettelforge", "version": "1.2.3"}, "urls": []}
     monkeypatch.setattr(release, "fetch", lambda url: json.dumps(receipt).encode())

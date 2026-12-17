@@ -5,6 +5,9 @@ description: "ZettelForge v2.0.0 — Production CTI agentic memory system. Hybri
 
 # ZettelForge v2.0.0: Agentic Memory System
 
+> Historical snapshot. For current installation and usage, see the
+> [supported skill](https://github.com/ThreatRecall/zettelforge/blob/master/skills/zettelforge/SKILL.md).
+
 Production-grade memory for CTI analysis. Hybrid TypeDB (STIX 2.1) + LanceDB (vectors). Zero external AI dependencies.
 
 ## Status (2026-04-10)

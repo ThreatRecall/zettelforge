@@ -25,7 +25,22 @@ ZettelForge extracts CVEs, actors, indicators and ATT&CK techniques, indexes tex
   <img src="https://raw.githubusercontent.com/ThreatRecall/zettelforge/master/docs/assets/demo.gif" width="720" alt="ZettelForge demo -- CTI agentic memory in action">
 </p>
 
-> If ZettelForge fits a CTI workflow you run, a star is the fastest signal that this category is worth continuing to invest in.
+## Try a case review without a model
+
+A hunt found nothing last year. A newer Sigma rule covers the same technique.
+Should the team revisit its coverage? From this checkout, run one command
+with [uv](https://docs.astral.sh/uv/) and Python 3.11 or later.
+
+```bash
+uv run --no-project examples/review_hunt.py
+```
+
+The first run installs the pinned package and its dependencies. The example
+downloads two public files from GitHub, verifies their hashes and compares
+their ATT&CK IDs. Expect **T1195.002** and a simulated review backed by two
+quotes. With one source excluded, the dedicated MCP reader returns no case.
+The journal is temporary. No detection runs and no API key is needed.
+[Follow the walkthrough](https://docs.threatrecall.ai/how-to/review-a-hunt/).
 
 ## Install and upgrade
 
@@ -374,6 +389,13 @@ An LLM rule explainer (`zettelforge.detection.explainer.explain`) produces a str
 References: [Sigma spec](https://github.com/SigmaHQ/sigma-specification), [SigmaHQ rules](https://github.com/SigmaHQ/sigma), [CCCS YARA](https://github.com/CybercentreCanada/CCCS-Yara), [YARA docs](https://yara.readthedocs.io).
 
 ## Integrations
+
+| Task | Example |
+| --- | --- |
+| Revisit a negative hunt when a new Sigma rule appears | [Compare the evidence and replay a decision](https://docs.threatrecall.ai/how-to/review-a-hunt/) |
+| Review a decision from the local Hermes CLI | [Install and test the scoped command](integrations/hermes/README.md) |
+| Return a source with a LangChain document | [Try the retriever with synthetic reports](https://docs.threatrecall.ai/how-to/integrate-with-langchain/) |
+| Check edits and deletions with ODYSAFE-style source references | [Run a disposable SQLite check](examples/odysafe/README.md) |
 
 ### ATHF (Agentic Threat Hunting Framework)
 
