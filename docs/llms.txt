@@ -94,3 +94,7 @@ For case review, use a separate host-configured decision reader. Verify the pinn
 - [ADR-002 Blended Retrieval (Vector + Graph)](https://docs.threatrecall.ai/adr/0002-blended-retrieval-vector-plus-graph/)
 - [ADR-003 In-Process LLM (llama-cpp-python)](https://docs.threatrecall.ai/adr/0003-in-process-llm-llama-cpp-python/)
 - [ADR-004 STIX 2.1 Entity Types](https://docs.threatrecall.ai/adr/0004-stix-2.1-entity-types/)
+
+## About
+
+- [Why ZettelForge](https://docs.threatrecall.ai/narrative/2026-04-16-the-memory-problem/)

@@ -26,7 +26,7 @@ def _entries(nav: list[dict]) -> Iterator[tuple[str, str]]:
         for label, source in entry.items():
             if isinstance(source, list):
                 yield from _entries(source)
-            elif not source.startswith(("brand/", "narrative/")):
+            elif not source.startswith("brand/"):
                 yield label, source
 
 
