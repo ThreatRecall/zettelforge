@@ -26,6 +26,14 @@ on newer features.
 
 ## 1. Choose a launcher
 
+For a temporary Python environment with [uv](https://docs.astral.sh/uv/),
+select the MCP executable explicitly. The plain `zettelforge` executable
+handles the demo and version commands.
+
+```bash
+uvx --from zettelforge==2.13.1 zettelforge-mcp
+```
+
 For Python 3.11 or later, install the public package into a virtual environment.
 
 ```bash

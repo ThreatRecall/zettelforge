@@ -76,6 +76,7 @@ nav:
     - Store Threat Actor: how-to/store-threat-actor.md
     - Troubleshoot: how-to/troubleshoot.md
     - Replay an analyst decision: how-to/replay-a-decision.md
+    - Review a past hunt with a newer Sigma rule: how-to/review-a-hunt.md
     - Review decisions over MCP: how-to/review-decisions-over-mcp.md
     - Review extracted relationships: how-to/review-relationships.md
     - Judge relationship precision: how-to/judge-relationship-precision.md

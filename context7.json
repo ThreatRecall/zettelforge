@@ -1,0 +1,12 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "ZettelForge",
+  "description": "Local cyber threat intelligence memory for Python and MCP. Resolve actor aliases, trace notes to sources, and review prior decisions under current evidence permissions.",
+  "folders": ["docs/tutorials", "docs/how-to", "docs/reference"],
+  "excludeFiles": ["publish-packages.md"],
+  "rules": [
+    "Use the ordinary MCP profile for note access only where writes are permitted. Recall can update access records.",
+    "For case review, use the dedicated decision reader. Verify the configured version and exactly four decision tools before sending a case ID.",
+    "Keep original evidence and later corrections distinct. Do not infer that a hidden case exists or that a prior decision grants permission."
+  ]
+}

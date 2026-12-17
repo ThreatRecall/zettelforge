@@ -59,6 +59,30 @@ npm view zettelforge@2.13.1 version dist.integrity --registry=https://registry.n
 npx --yes zettelforge@2.13.1
 ```
 
+## Check the MCP Registry entry
+
+The manifest advertises the npm launcher for ordinary tools. The default
+PyPI command starts the demo CLI. Python users can select the
+[MCP executable explicitly](set-up-mcp-server.md#1-choose-a-launcher).
+Keep the existing `io.github.rolandpg/zettelforge` identity unless a
+namespace migration has been arranged.
+
+After both packages are available, verify that the npm launcher initializes
+with the release version and lists exactly the seven ordinary tools. Use the
+[official publisher](https://modelcontextprotocol.io/registry/quickstart)
+from the checkout with an account authorized for that namespace.
+
+```bash
+mcp-publisher validate server.json
+mcp-publisher login github
+mcp-publisher publish --skip-existing server.json
+```
+
+Check the [live entry](https://registry.modelcontextprotocol.io/v0.1/servers?search=zettelforge)
+for the expected version, canonical repository, package, and stdio transport.
+Test the generated client command on a clean host. A package release by
+itself does not update the MCP Registry.
+
 ## Recover a partial release
 
 Check both registries first. A timeout can follow a successful upload.
