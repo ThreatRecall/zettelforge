@@ -1,0 +1,100 @@
+# ZettelForge
+
+> Local, source-linked memory for cyber threat intelligence. Python 3.11+, MIT, v2.13.1.
+
+Install with `python -m pip install zettelforge==2.13.1`. For ordinary notes, run `python -m zettelforge.mcp`. This profile can write notes and recall can update access records. Check model downloads and provider settings before processing restricted material. The web dashboard requires `ZETTELFORGE_WEB_API_KEY`.
+
+For case review, use a separate host-configured decision reader. Verify the pinned server version and exact tool list before sharing a case ID. Keep the original evidence separate from later corrections. A precedent does not authorize an action.
+
+## Start here
+
+- [Quickstart](https://docs.threatrecall.ai/tutorials/01-quickstart/) — Install the Python package and check your first local result.
+- [Set Up MCP Server](https://docs.threatrecall.ai/how-to/set-up-mcp-server/) — Connect the seven ordinary CTI tools over stdio.
+- [Resolve Aliases](https://docs.threatrecall.ai/how-to/resolve-aliases/) — Trace an actor alias to the reporting behind it.
+- [Review a past hunt with a newer Sigma rule](https://docs.threatrecall.ai/how-to/review-a-hunt/) — Compare a prior hunt with a later Sigma rule using ATT&CK technique IDs.
+- [Replay an analyst decision](https://docs.threatrecall.ai/how-to/replay-a-decision/) — Record reviewed evidence and replay a decision after a correction.
+- [Review decisions over MCP](https://docs.threatrecall.ai/how-to/review-decisions-over-mcp/) — Verify the four restricted reader tools and test denied access.
+- [Decision memory API](https://docs.threatrecall.ai/reference/decision-memory/) — Check revision history, source permissions and precedent eligibility.
+- [MCP Protocol](https://docs.threatrecall.ai/reference/mcp-protocol/) — Inspect tool inputs, response fields and error handling.
+- [Evidence and benchmark results](https://docs.threatrecall.ai/reference/qualification/) — Check the measured version, experimental results and limits.
+
+## Getting Started
+
+- [First CTI Report](https://docs.threatrecall.ai/tutorials/02-first-cti-report/)
+
+## How-To Guides
+
+- [Build Extensions](https://docs.threatrecall.ai/how-to/build-extensions/)
+- [Configure LanceDB](https://docs.threatrecall.ai/how-to/configure-lancedb/)
+- [Configure Neo4j](https://docs.threatrecall.ai/how-to/configure-neo4j/)
+- [Configure OpenCTI](https://docs.threatrecall.ai/how-to/configure-opencti/) — Requires the Enterprise extension.
+- [Configure PII Detection](https://docs.threatrecall.ai/how-to/configure-pii/)
+- [Configure Sigma Ingestion](https://docs.threatrecall.ai/how-to/configure-sigma-ingestion/)
+- [Configure TypeDB](https://docs.threatrecall.ai/how-to/configure-typedb/) — Requires the Enterprise extension.
+- [Configure YARA Ingestion](https://docs.threatrecall.ai/how-to/configure-yara-ingestion/)
+- [Ingest News Report](https://docs.threatrecall.ai/how-to/ingest-news-report/)
+- [Integrate LLM Agent](https://docs.threatrecall.ai/how-to/integrate-llm-agent/)
+- [Integrate with CrewAI](https://docs.threatrecall.ai/how-to/integrate-with-crewai/)
+- [Integrate with LangChain](https://docs.threatrecall.ai/how-to/integrate-with-langchain/)
+- [Maintain LanceDB](https://docs.threatrecall.ai/how-to/maintain-lancedb/)
+- [Migrate JSONL to SQLite](https://docs.threatrecall.ai/how-to/migrate-jsonl-to-sqlite/)
+- [Passive OSINT Enrichment](https://docs.threatrecall.ai/how-to/passive-osint-enrichment/)
+- [Publish to PyPI and npm](https://docs.threatrecall.ai/how-to/publish-packages/)
+- [Query APT Tools](https://docs.threatrecall.ai/how-to/query-apt-tools/)
+- [Reproduce Benchmarks](https://docs.threatrecall.ai/how-to/reproduce-benchmarks/)
+- [Run Temporal Query](https://docs.threatrecall.ai/how-to/run-temporal-query/)
+- [Store Threat Actor](https://docs.threatrecall.ai/how-to/store-threat-actor/)
+- [Troubleshoot](https://docs.threatrecall.ai/how-to/troubleshoot/)
+- [Review extracted relationships](https://docs.threatrecall.ai/how-to/review-relationships/)
+- [Judge relationship precision](https://docs.threatrecall.ai/how-to/judge-relationship-precision/)
+- [Upgrade](https://docs.threatrecall.ai/how-to/upgrade/)
+- [Use Detection Rules](https://docs.threatrecall.ai/how-to/use-detection-rules/)
+- [Use Web Interface](https://docs.threatrecall.ai/how-to/use-web-interface/)
+
+## Concepts
+
+- [Architecture](https://docs.threatrecall.ai/explanation/architecture/)
+- [Dual-Hemisphere Design Philosophy](https://docs.threatrecall.ai/explanation/design-philosophy-dual-hemisphere/)
+- [Two-Phase Pipeline](https://docs.threatrecall.ai/explanation/two-phase-pipeline/)
+- [STIX in ZettelForge](https://docs.threatrecall.ai/explanation/stix-in-zettelforge/)
+- [Epistemic Tiers](https://docs.threatrecall.ai/explanation/epistemic-tiers/)
+- [LLM Budgets & Timeouts](https://docs.threatrecall.ai/explanation/llm-budgets-and-timeouts/)
+- [Zettelkasten Philosophy](https://docs.threatrecall.ai/explanation/zettelkasten-philosophy/)
+
+## Reference
+
+- [Architecture Deep Dive](https://docs.threatrecall.ai/reference/architecture-deep-dive/)
+- [Configuration](https://docs.threatrecall.ai/reference/configuration/)
+- [Detection Rules Schema](https://docs.threatrecall.ai/reference/detection-rules-schema/)
+- [Editions](https://docs.threatrecall.ai/reference/editions/)
+- [Entity Indexer Concurrency](https://docs.threatrecall.ai/reference/entity-indexer-concurrency/)
+- [Governance Controls](https://docs.threatrecall.ai/reference/governance-controls/)
+- [KG Edge Schema](https://docs.threatrecall.ai/reference/kg-edge-schema/)
+- [Memory Manager API](https://docs.threatrecall.ai/reference/memory-manager-api/)
+- [Module Inventory](https://docs.threatrecall.ai/reference/module-inventory/)
+- [Retrieval Policies](https://docs.threatrecall.ai/reference/retrieval-policies/)
+- [Security Update 2.9.0](https://docs.threatrecall.ai/security-update-2.9.0/)
+- [Sigma Schema Reference](https://docs.threatrecall.ai/reference/sigma-schema-reference/)
+- [STIX Schema](https://docs.threatrecall.ai/reference/stix-schema/)
+- [Web API Reference](https://docs.threatrecall.ai/reference/web-api/)
+- [YARA Schema Reference](https://docs.threatrecall.ai/reference/yara-schema-reference/)
+
+## Design
+
+- [RFC-001 Conversational Entity Extractor](https://docs.threatrecall.ai/rfcs/RFC-001-conversational-entity-extractor/)
+- [RFC-002 Universal LLM Provider Interface](https://docs.threatrecall.ai/rfcs/RFC-002-universal-llm-provider/)
+- [RFC-003 Read-Path Depth Routing](https://docs.threatrecall.ai/rfcs/RFC-003-read-path-depth-routing/)
+- [RFC-008 Memory Salience & Spacing](https://docs.threatrecall.ai/rfcs/RFC-008-memory-salience-spacing/)
+- [RFC-016 OSINT Layer](https://docs.threatrecall.ai/rfcs/RFC-016-osint-layer/)
+- [RFC-017 MemSAD Write-Time Defenses](https://docs.threatrecall.ai/rfcs/RFC-017-memsad-write-time-defenses/)
+- [RFC-018 ThreatRecall Next Improvements](https://docs.threatrecall.ai/rfcs/RFC-018-threatrecall-next-improvements/)
+- [RFC-019 Threat Analyst Engine Primitives](https://docs.threatrecall.ai/rfcs/RFC-019-threat-analyst-engine-primitives/)
+- [Architecture Decision Records](https://docs.threatrecall.ai/adr/)
+- [ADR-001 JSONL for Community Storage](https://docs.threatrecall.ai/adr/0001-jsonl-for-community-storage/)
+- [ADR-002 Blended Retrieval (Vector + Graph)](https://docs.threatrecall.ai/adr/0002-blended-retrieval-vector-plus-graph/)
+- [ADR-003 In-Process LLM (llama-cpp-python)](https://docs.threatrecall.ai/adr/0003-in-process-llm-llama-cpp-python/)
+- [ADR-004 STIX 2.1 Entity Types](https://docs.threatrecall.ai/adr/0004-stix-2.1-entity-types/)
+
+## About
+
+- [Why ZettelForge](https://docs.threatrecall.ai/narrative/2026-04-16-the-memory-problem/)
