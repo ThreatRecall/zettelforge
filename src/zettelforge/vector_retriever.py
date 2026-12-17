@@ -6,12 +6,13 @@ Retrieves relevant notes based on embedding similarity with domain filtering.
 """
 
 from collections.abc import Callable, Iterator
+from functools import lru_cache
 from typing import Literal, overload
 
 import numpy as np
 
 from zettelforge.alias_resolver import AliasResolver
-from zettelforge.entity_indexer import EntityExtractor
+from zettelforge.entity_indexer import EntityExtractor, mention_type
 from zettelforge.log import get_logger
 from zettelforge.memory_store import MemoryStore, lance_table_names
 from zettelforge.note_schema import MemoryNote
@@ -273,31 +274,52 @@ class VectorRetriever:
 
         return results  # List[Tuple[MemoryNote, float]]
 
+    def _entity_multiplier(self, query: str) -> Callable[[MemoryNote], float]:
+        """Compare actor identities once per group, regardless of alias spelling."""
+        actor_types = ("actor", "intrusion_set", "threat_actor")
+        actors: dict[str, str] = {}
+        keys: set[str] = set()
+        for kind, terms in self.extractor.extract_all(query).items():
+            for term in terms:
+                if kind in actor_types:
+                    actors[term] = self.resolver.resolve_for_index(kind, term)
+                    keys.add(actors[term])
+                else:
+                    keys.add(self.resolver.resolve(kind, term))
+
+        if not keys:
+            return lambda note: 1.0
+
+        @lru_cache(maxsize=1024)
+        def note_key(term: str) -> str:
+            # Semantic entities are untyped extractor spellings. Only normalize
+            # recognized actors, without sending candidate note terms to TypeDB.
+            if term in actors:
+                return actors[term]
+            kind = mention_type(term.replace("-", " "))
+            if kind in actor_types:
+                return self.resolver.resolve_for_index(kind, term, local_only=True)
+            return term
+
+        def multiplier(note: MemoryNote) -> float:
+            terms = note.semantic.entities
+            matches = keys.intersection(map(note_key, terms) if actors else terms)
+            boost = self.entity_boost ** len(matches)
+            if self.exact_match_boost != 1.0:
+                text = note.content.raw.lower()
+                for key in keys:
+                    if key.lower() in text:
+                        boost *= self.exact_match_boost
+            return boost
+
+        return multiplier
+
     def _apply_entity_boost_scored(
         self, results: list[tuple[MemoryNote, float]], query: str
     ) -> list[tuple[MemoryNote, float]]:
         """Apply entity boost to (note, score) tuples, multiplying score by boost factor."""
-        raw_query_entities = self.extractor.extract_all(query)
-        query_entities = set()
-        for etype, elist in raw_query_entities.items():
-            for e in elist:
-                query_entities.add(self.resolver.resolve(etype, e))
-
-        if not query_entities:
-            return results
-
-        boosted = []
-        for note, score in results:
-            note_entities = set(note.semantic.entities)
-            overlap = len(query_entities & note_entities)
-            boost = self.entity_boost**overlap if overlap > 0 else 1.0
-
-            # Exact match boost
-            for qe in query_entities:
-                if qe.lower() in note.content.raw.lower():
-                    boost *= self.exact_match_boost
-
-            boosted.append((note, score * boost))
+        multiplier = self._entity_multiplier(query)
+        boosted = [(note, score * multiplier(note)) for note, score in results]
 
         boosted.sort(key=lambda x: x[1], reverse=True)
         return boosted
@@ -326,31 +348,7 @@ class VectorRetriever:
 
     def _apply_entity_boost(self, results: list[MemoryNote], query: str) -> list[MemoryNote]:
         """Apply entity boost to retrieved results."""
-        raw_query_entities = self.extractor.extract_all(query)
-        query_entities = set()
-        for etype, elist in raw_query_entities.items():
-            for e in elist:
-                query_entities.add(self.resolver.resolve(etype, e))
-
-        if not query_entities:
-            return results
-
-        # Re-sort with entity boost
-        boosted = []
-        for note in results:
-            note_entities = set(note.semantic.entities)
-            overlap = len(query_entities & note_entities)
-            boost = self.entity_boost**overlap if overlap > 0 else 1.0
-
-            # Exact match boost
-            for qe in query_entities:
-                if qe.lower() in note.content.raw.lower():
-                    boost *= self.exact_match_boost
-
-            boosted.append((note, boost))
-
-        boosted.sort(key=lambda x: x[1], reverse=True)
-        return [note for note, _ in boosted]
+        return sorted(results, key=self._entity_multiplier(query), reverse=True)
 
     def _retrieve_via_memory(
         self,
@@ -364,12 +362,7 @@ class VectorRetriever:
         """Fallback: In-memory cosine similarity. Returns List[Tuple[MemoryNote, float]]."""
         candidates = self._get_candidates(domain)
 
-        # Extract query entities
-        raw_query_entities = self.extractor.extract_all(query)
-        query_entities = set()
-        for etype, elist in raw_query_entities.items():
-            for e in elist:
-                query_entities.add(self.resolver.resolve(etype, e))
+        multiplier = self._entity_multiplier(query)
 
         scored = []
         invalid_embeddings = 0
@@ -383,19 +376,7 @@ class VectorRetriever:
                 invalid_embeddings += 1
                 continue
 
-            sim = cosine_similarity(query_vector, note_vector)
-
-            # Apply Entity Boost
-            note_entities = set(note.semantic.entities)
-            if query_entities:
-                overlap = len(query_entities & note_entities)
-                if overlap > 0:
-                    sim *= self.entity_boost**overlap
-
-                # Apply Exact Match Boost (e.g. for CVE IDs)
-                for qe in query_entities:
-                    if qe.lower() in note.content.raw.lower():
-                        sim *= self.exact_match_boost
+            sim = cosine_similarity(query_vector, note_vector) * multiplier(note)
 
             if sim >= self.similarity_threshold:
                 scored.append((note, sim))
