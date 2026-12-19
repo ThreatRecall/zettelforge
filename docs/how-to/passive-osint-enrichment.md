@@ -20,7 +20,7 @@ Install the OSINT extra when you need DNS, WHOIS, IP/ASN, or username enrichment
 pip install "zettelforge[osint]"
 ```
 
-The base package already includes `httpx`, so passive BGPView, HIBP (when keyed), and blockchain wallet explorer lookups work without extra HTTP libraries. The OSINT extra adds `dnspython` (Python 3.11+), `python-whois`, `ipwhois`, and `sherlock-project`.
+The base package already includes `httpx`, so passive BGPView, NetAPI, HIBP (when keyed), and blockchain wallet explorer lookups work without extra HTTP libraries. The OSINT extra adds `dnspython` (Python 3.11+), `python-whois`, `ipwhois`, and `sherlock-project`.
 
 > [!NOTE]
 > **Maigret temporarily disabled (v2.9.0):** `maigret_collector` is disabled due to [CVE-2026-126190](https://github.com/advisories/GHSA-mmhr-3c5m-f64f) in its upstream SoupSieve dependency constraint. Calls return no records and log `maigret_collector_disabled` without importing Maigret or sending network requests. See [Security Update 2.9.0](../security-update-2.9.0.md).
@@ -40,12 +40,14 @@ The executor accepts these seed types (`SUPPORTED_SEED_TYPES`): `DomainName`, `I
 
 Common passive flows:
 
-- `DomainName` seeds drive DNS, WHOIS, and certificate transparency collectors.
-- `IPv4Address` and `IPv6Address` seeds drive WHOIS enrichment.
+- `DomainName` seeds drive DNS, WHOIS, certificate transparency, and the NetAPI compromised-feed check.
+- `IPv4Address` and `IPv6Address` seeds drive WHOIS enrichment. `IPv4Address` seeds also get the NetAPI compromised-feed check.
 - `ASNumber` seeds drive passive BGP prefix lookups.
 - `EmailAddress` seeds drive breach lookups (e.g. HIBP when an API key is configured).
 - `Alias` seeds drive username/account discovery collectors (e.g. Sherlock; Maigret disabled in v2.9.0).
 - `CryptoWallet` seeds drive blockchain wallet transaction enrichment.
+
+The NetAPI compromised-feed check needs no key. A listed domain or IP gets a `listed_in` edge to a `Blocklist` node, with the first / last seen dates and the block reason on the edge. Set `NETAPI_API_KEY` (a free [NetAPI](https://netapi.com/) account is enough) to add reverse IP (`hosts`: domains on an IPv4 address) and domain lookups (server IP, nameservers, AS).
 
 ## Dry-run or narrow scope
 
