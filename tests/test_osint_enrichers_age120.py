@@ -422,3 +422,121 @@ def test_executor_accepts_email_seed_without_keys(tmp_path) -> None:
     result = run_osint_collection("EmailAddress", "Person@Example.com", kg=kg)
     assert result.canonical_input_value == "person@example.com"
     assert result.seed_node_id is not None
+
+
+# ---------------------------------------------------------------------------
+# Wallet — Nano (XNO) accounts through the keyless node RPC
+# ---------------------------------------------------------------------------
+
+# Nano's public genesis account and its well-known burn address.
+_NANO_GENESIS = "nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3"
+_NANO_BURN = "nano_1111111111111111111111111111111111111111111111111111hifc8npp"
+
+
+def test_nano_address_checksum() -> None:
+    assert wallet_collector._is_nano_address(_NANO_GENESIS)
+    assert wallet_collector._is_nano_address(_NANO_BURN)
+    assert wallet_collector._is_nano_address("xrb_" + _NANO_GENESIS[5:])
+    tampered = _NANO_GENESIS[:-1] + ("4" if _NANO_GENESIS[-1] != "4" else "5")
+    assert not wallet_collector._is_nano_address(tampered)
+    assert not wallet_collector._is_nano_address(_NANO_GENESIS.upper())
+    assert not wallet_collector._is_nano_address(_wallet())
+
+
+def test_nano_wallet_emits_sent_and_received_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ETHERSCAN_API_KEY", raising=False)
+    history = [
+        {
+            "type": "send",
+            "account": _NANO_BURN,
+            "amount": "1000000000000000000000000000000",
+            "local_timestamp": "1700000000",
+            "height": "42",
+            "hash": "ECCB8CB65CD3106EDA8CE9AA893FEAD497A91BCA903890CBD7A5C59F06AB9113",
+        },
+        {
+            "type": "receive",
+            "account": _NANO_BURN,
+            "amount": "5",
+            "local_timestamp": "0",
+            "height": "41",
+            "hash": "4270F4FB3A820FE81827065F967A9589DF5CA860443F812D21ECE964AC359E05",
+        },
+        {"type": "change", "hash": "AA" * 32},  # not a transfer
+        {"type": "send", "account": _NANO_BURN},  # no hash
+    ]
+    with patch.object(wallet_collector, "_fetch_nano_history", return_value=history) as fetch:
+        out = wallet_collector.collect("CryptoWallet", f"  {_NANO_GENESIS} ")
+
+    fetch.assert_called_once_with(_NANO_GENESIS)
+    assert [t.edge_type for t in out] == ["sent_transaction", "received_transaction"]
+    sent, received = out
+    assert sent.output_value == "eccb8cb65cd3106eda8ce9aa893fead497a91bca903890cbd7a5c59f06ab9113"
+    assert sent.output_props == {
+        "tx_hash": sent.output_value,
+        "chain": "nano",
+        "from_address": _NANO_GENESIS,
+        "to_address": _NANO_BURN,
+        "value": "1000000000000000000000000000000",
+        "timestamp": "1700000000",
+        "block": "42",
+    }
+    assert received.from_entity_type == "CryptoWallet"
+    assert received.to_entity_type == "Transaction"
+    assert received.output_props["from_address"] == _NANO_BURN
+    assert received.output_props["to_address"] == _NANO_GENESIS
+    assert "timestamp" not in received.output_props  # "0" = arrival time unknown
+
+
+def test_nano_invalid_checksum_is_not_looked_up() -> None:
+    tampered = _NANO_GENESIS[:-1] + ("4" if _NANO_GENESIS[-1] != "4" else "5")
+    with patch.object(wallet_collector, "_fetch_nano_history") as fetch:
+        assert wallet_collector.collect("CryptoWallet", tampered) == []
+    fetch.assert_not_called()
+
+
+def _nano_client(body, calls):
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self):
+            return body
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return None
+
+        def post(self, url: str, *, json: dict[str, str]):
+            calls.append((url, json))
+            return FakeResponse()
+
+    return FakeClient
+
+
+def test_nano_fetch_calls_account_history() -> None:
+    calls: list = []
+    body = {"account": _NANO_GENESIS, "history": [{"type": "send", "hash": "AB"}]}
+    with patch.object(wallet_collector.httpx, "Client", _nano_client(body, calls)):
+        assert wallet_collector._fetch_nano_history(_NANO_GENESIS) == [
+            {"type": "send", "hash": "AB"}
+        ]
+    assert calls == [
+        (
+            "https://node.somenano.com/proxy",
+            {"action": "account_history", "account": _NANO_GENESIS, "count": "100"},
+        )
+    ]
+
+
+@pytest.mark.parametrize("body", [{"history": ""}, {"error": "Account not found"}, ["unexpected"]])
+def test_nano_fetch_empty_or_unopened_account(body) -> None:
+    calls: list = []
+    with patch.object(wallet_collector.httpx, "Client", _nano_client(body, calls)):
+        assert wallet_collector._fetch_nano_history(_NANO_BURN) == []

@@ -8,6 +8,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `wallet_collector` enriches Nano (XNO) `CryptoWallet` seeds (`nano_...` / `xrb_...`, checksum-verified) with their recent send and receive blocks from a keyless public Nano node RPC (`account_history`). EVM wallets still use Etherscan.
 - Expanded [offline actor aliases](docs/how-to/resolve-aliases.md#verify-actor-identities) in the bundled table and Python fallback. Thanks to [Juma Kitula (@jumakitula)](https://github.com/jumakitula) for the mappings, tests, Naikon correction and historical note lookup in [#246](https://github.com/ThreatRecall/zettelforge/pull/246).
 
 ### Fixed
