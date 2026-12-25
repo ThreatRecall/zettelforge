@@ -45,7 +45,7 @@ Common passive flows:
 - `ASNumber` seeds drive passive BGP prefix lookups.
 - `EmailAddress` seeds drive breach lookups (e.g. HIBP when an API key is configured).
 - `Alias` seeds drive username/account discovery collectors (e.g. Sherlock; Maigret disabled in v2.9.0).
-- `CryptoWallet` seeds drive blockchain wallet transaction enrichment.
+- `CryptoWallet` seeds drive blockchain wallet transaction enrichment: EVM `0x...` wallets through Etherscan (when `ETHERSCAN_API_KEY` is set), and Nano (XNO) `nano_...` accounts through a public Nano node RPC, which needs no key.
 
 ## Dry-run or narrow scope
 
