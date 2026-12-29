@@ -75,7 +75,7 @@ class TestNoPrintInProduction:
         return violations
 
     # CLI entry points that legitimately use print() for user output
-    _CLI_FILES = {"__main__.py", "demo.py"}
+    _CLI_FILES = {"__main__.py", "demo.py", "doctor.py"}
 
     def test_no_print_in_production(self):
         """No print() calls in src/zettelforge/ except __main__ blocks and CLI files."""

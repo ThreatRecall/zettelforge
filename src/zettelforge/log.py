@@ -9,12 +9,39 @@ without OCSF event noise drowning out application output.
 import logging
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import TextIO
 
 import structlog
 
 _configured = False
+_log_to_files = ContextVar("zettelforge_log_to_files", default=True)
+
+
+@contextmanager
+def without_file_logging() -> Iterator[None]:
+    """Keep diagnostics from writing to the configured log directory."""
+    token = _log_to_files.set(False)
+    try:
+        yield
+    finally:
+        _log_to_files.reset(token)
+
+
+class _LazyFileHandler(RotatingFileHandler):
+    """Create the log directory and file on the first eligible emission."""
+
+    def _open(self) -> TextIO:
+        Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
+        return super()._open()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return _log_to_files.get() and super().filter(record)
+
 
 # OCSF event prefixes routed to the dedicated audit log
 _AUDIT_EVENT_PREFIXES = (
@@ -63,16 +90,6 @@ def configure_logging(
 
     numeric_level = getattr(logging, level.upper(), logging.INFO)
 
-    if log_file:
-        log_path = Path(log_file)
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-
-    # Audit log: separate file for security-critical OCSF events
-    # (handled at the stdlib level via a filter, not structlog)
-    if audit_log_file:
-        audit_path = Path(audit_log_file)
-        audit_path.parent.mkdir(parents=True, exist_ok=True)
-
     # stdlib logging: used only for stderr warnings and audit log routing
     stdlib_handlers: list[logging.Handler] = []
 
@@ -83,8 +100,9 @@ def configure_logging(
         stdlib_handlers.append(stderr_handler)
 
     if log_file:
-        file_handler = RotatingFileHandler(
-            str(log_path),
+        file_handler = _LazyFileHandler(
+            log_file,
+            delay=True,
             maxBytes=max_bytes,
             backupCount=backup_count,
         )
@@ -93,8 +111,9 @@ def configure_logging(
         stdlib_handlers.append(file_handler)
 
     if audit_log_file:
-        audit_handler = RotatingFileHandler(
-            str(audit_path),
+        audit_handler = _LazyFileHandler(
+            audit_log_file,
+            delay=True,
             maxBytes=max_bytes,
             backupCount=audit_backup_count,
         )
@@ -169,7 +188,8 @@ def get_logger(name: str) -> structlog.stdlib.BoundLogger:
             try:
                 from zettelforge.config import get_config
 
-                cfg = get_config()
+                with without_file_logging():
+                    cfg = get_config()
                 level = cfg.logging.level if hasattr(cfg, "logging") else "INFO"
             except Exception:
                 level = "INFO"

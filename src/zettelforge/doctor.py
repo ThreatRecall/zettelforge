@@ -26,7 +26,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from zettelforge.config import get_config
-from zettelforge.memory_store import get_default_data_dir
+from zettelforge.log import without_file_logging
+from zettelforge.memory_store import get_default_data_dir, lance_table_names
 from zettelforge.vector_memory import (
     get_embedding,
     get_embedding_provider,
@@ -34,7 +35,7 @@ from zettelforge.vector_memory import (
     is_valid_embedding,
 )
 
-PASS = "PASS"
+PASS = "PASS"  # noqa: S105 — diagnostic status
 WARN = "WARN"
 FAIL = "FAIL"
 
@@ -62,7 +63,7 @@ class Check:
 def _check_config() -> Check:
     try:
         get_config()
-    except Exception as exc:  # noqa: BLE001 — any config load failure is a finding
+    except Exception as exc:  # Report any config load failure.
         return Check(
             "config",
             FAIL,
@@ -101,6 +102,15 @@ def _check_config() -> Check:
     )
 
 
+def _storage_busy(db_path: Path) -> Check:
+    return Check(
+        "storage",
+        WARN,
+        f"could not read a stable WAL view of {db_path}",
+        "Retry once the current SQLite write or checkpoint finishes",
+    )
+
+
 def _check_storage(data_dir: Path) -> tuple[Check, int | None]:
     """Read the note count through a read-only SQLite connection."""
     db_path = data_dir / "zettelforge.db"
@@ -116,16 +126,39 @@ def _check_storage(data_dir: Path) -> tuple[Check, int | None]:
             None,
         )
     try:
-        with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        # In WAL mode SQLite can create sidecars even through a read-only
+        # connection. An immutable view is safe for a checkpointed file only
+        # while its identity and metadata are stable and no WAL appears.
+        wal = db_path.with_name(f"{db_path.name}-wal")
+        shm = db_path.with_name(f"{db_path.name}-shm")
+        original = db_path.stat()
+        with db_path.open("rb") as stream:
+            wal_mode = stream.read(20)[18:20] == b"\x02\x02"
+        uri = db_path.resolve().as_uri() + "?mode=ro"
+        checkpointed = wal_mode and not wal.exists() and not shm.exists()
+        if checkpointed:
+            uri += "&immutable=1"
+        elif wal_mode and not (wal.is_file() and shm.is_file()):
+            return _storage_busy(db_path), None
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
             (count,) = conn.execute("SELECT COUNT(*) FROM notes").fetchone()
-    except sqlite3.Error as exc:
+        if checkpointed:
+            final = db_path.stat()
+            if (
+                original.st_ino != final.st_ino
+                or original.st_size != final.st_size
+                or original.st_mtime_ns != final.st_mtime_ns
+                or wal.exists()
+                or shm.exists()
+            ):
+                return _storage_busy(db_path), None
+    except (OSError, sqlite3.Error) as exc:
         return (
             Check(
                 "storage",
                 FAIL,
                 f"cannot read notes from {db_path}: {exc}",
-                f"Inspect {db_path} with a SQLite shell; restore from a backup "
-                "if it is corrupt",
+                f"Inspect {db_path} with a SQLite shell; restore from a backup if it is corrupt",
             ),
             None,
         )
@@ -150,10 +183,10 @@ def _check_index(data_dir: Path, storage_count: int | None) -> Check:
         db = lancedb.connect(str(lance_dir))
         index_count = sum(
             db.open_table(name).count_rows()
-            for name in db.list_tables()
+            for name in lance_table_names(db)
             if name.startswith("notes_")
         )
-    except Exception as exc:  # noqa: BLE001 — unreadable index is a finding, not a crash
+    except Exception as exc:  # Report unreadable indexes.
         return Check(
             "index",
             FAIL,
@@ -164,7 +197,7 @@ def _check_index(data_dir: Path, storage_count: int | None) -> Check:
         return Check(
             "index",
             WARN,
-            f"{index_count} indexed vectors but no SQLite store to compare against",
+            f"{index_count} indexed vectors but no SQLite note count to compare against",
             f"Expected a zettelforge.db beside {lance_dir}",
         )
     if index_count != storage_count:
@@ -189,13 +222,12 @@ def _check_embedding() -> Check:
     try:
         vector = get_embedding(_PROBE_TEXT)
         valid = is_valid_embedding(vector)
-    except Exception as exc:  # noqa: BLE001 — provider errors are findings, not crashes
+    except Exception as exc:  # Report provider errors.
         return Check(
             "embedding",
             FAIL,
             f"embedding probe raised {exc}",
-            f"Check the {provider} provider setup or switch "
-            "ZETTELFORGE_EMBEDDING_PROVIDER",
+            f"Check the {provider} provider setup or switch ZETTELFORGE_EMBEDDING_PROVIDER",
         )
     if not valid:
         if provider == "ollama":
@@ -209,8 +241,7 @@ def _check_embedding() -> Check:
             "embedding",
             FAIL,
             f"provider {provider!r} returned no usable vector",
-            f"Check the {provider} provider setup or switch "
-            "ZETTELFORGE_EMBEDDING_PROVIDER",
+            f"Check the {provider} provider setup or switch ZETTELFORGE_EMBEDDING_PROVIDER",
         )
     if provider == "mock":
         return Check(
@@ -218,8 +249,7 @@ def _check_embedding() -> Check:
             WARN,
             f"provider 'mock' returned a valid {len(vector)}-dimensional vector, "
             "but mock embeddings are not semantic",
-            "Set ZETTELFORGE_EMBEDDING_PROVIDER to fastembed or ollama for "
-            "semantic retrieval",
+            "Set ZETTELFORGE_EMBEDDING_PROVIDER to fastembed or ollama for semantic retrieval",
         )
     return Check(
         "embedding",
@@ -231,11 +261,15 @@ def _check_embedding() -> Check:
 def run_checks(data_dir: Path | str | None = None) -> list[Check]:
     """Run all four checks against ``data_dir`` without writing anything."""
     data_dir = Path(data_dir or get_default_data_dir())
-    checks = [_check_config()]
-    storage_check, storage_count = _check_storage(data_dir)
-    checks.append(storage_check)
-    checks.append(_check_index(data_dir, storage_count))
-    checks.append(_check_embedding())
+    with without_file_logging():
+        config_check = _check_config()
+        storage_check, storage_count = _check_storage(data_dir)
+        checks = [
+            config_check,
+            storage_check,
+            _check_index(data_dir, storage_count),
+            _check_embedding(),
+        ]
     return checks
 
 

@@ -1,6 +1,10 @@
 # ruff: noqa: S101
 import json
+import os
 import sqlite3
+import subprocess
+import sys
+from contextlib import closing
 
 import lancedb
 import pytest
@@ -12,9 +16,7 @@ def _seed_store(data_dir, count):
     data_dir.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(data_dir / "zettelforge.db")
     conn.execute("CREATE TABLE notes (id TEXT PRIMARY KEY)")
-    conn.executemany(
-        "INSERT INTO notes (id) VALUES (?)", [(f"note_{i}",) for i in range(count)]
-    )
+    conn.executemany("INSERT INTO notes (id) VALUES (?)", [(f"note_{i}",) for i in range(count)])
     conn.commit()
     conn.close()
 
@@ -119,3 +121,33 @@ def test_json_report_ok_false_on_failure(tmp_path, capsys):
     assert index["status"] == FAIL
     assert "storage=4" in index["detail"]
     assert "index=1" in index["detail"]
+
+
+def test_doctor_reads_checkpointed_wal_without_creating_sidecars(tmp_path):
+    _seed_store(tmp_path, 2)
+    _seed_index(tmp_path, 2)
+    db_path = tmp_path / "zettelforge.db"
+    with closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    before = set(tmp_path.iterdir())
+    assert not any(path.name.endswith(("-wal", "-shm")) for path in before)
+
+    checks = {check.name: check for check in run_checks(tmp_path)}
+
+    assert checks["storage"].status == PASS
+    assert checks["index"].status == PASS
+    assert set(tmp_path.iterdir()) == before
+
+
+def test_doctor_cli_does_not_create_log_directory(tmp_path):
+    data_dir = tmp_path / "unused"
+    result = subprocess.run(
+        [sys.executable, "-m", "zettelforge.doctor", "--json"],
+        env={**os.environ, "AMEM_DATA_DIR": str(data_dir)},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert json.loads(result.stdout)["ok"]
+    assert not data_dir.exists()

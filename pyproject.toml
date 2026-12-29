@@ -198,6 +198,7 @@ ignore = [
 # below scope T20 to library code only.
 "src/zettelforge/__main__.py" = ["T20"]
 "src/zettelforge/demo.py" = ["T20"]
+"src/zettelforge/doctor.py" = ["T20"]
 "src/zettelforge/scripts/*.py" = ["T20"]
 "src/zettelforge/sigma/cli.py" = ["T20"]
 "src/zettelforge/yara/cli.py" = ["T20"]
