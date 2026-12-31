@@ -32,7 +32,9 @@ a composite canonical value so ``(entity_type, entity_value)`` stays unique.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
+import re
 from functools import cache
 from typing import Any
 from urllib.parse import urlparse, urlunparse
@@ -164,7 +166,17 @@ OSINT_ENTITY_TYPES: dict[str, dict[str, Any]] = {
     "Transaction": {
         # Blockchain transaction. canonical value: ``canonicalize_tx_hash``.
         "required": ["tx_hash"],
-        "optional": ["chain", "from_address", "to_address", "value", "timestamp", "block"],
+        "optional": [
+            "chain",
+            "from_address",
+            "to_address",
+            "value",
+            "timestamp",
+            "block",
+            "value_xno",
+            "confirmed",
+            "provider",
+        ],
         "properties": {},
     },
     "SocialAccount": {
@@ -506,18 +518,37 @@ def canonicalize_web_title(url: str, title: str, max_len: int = 256) -> str:
 # ---------------------------------------------------------------------------
 
 
+_NANO_ADDRESS = re.compile(r"(?:nano|xrb)_[13][13-9a-km-uw-z]{59}")
+_NANO_ALPHABET = "13456789abcdefghijkmnopqrstuwxyz"
+
+
+def is_nano_address(wallet: str) -> bool:
+    """True for a well-formed Nano account whose Blake2b-40 checksum verifies.
+
+    60 base32 characters = 300 bits: 4 zero padding bits, the 256-bit public
+    key, then the 40-bit checksum (Blake2b-5 of the key, byte-reversed).
+    """
+    if not _NANO_ADDRESS.fullmatch(wallet):
+        return False
+    value = 0
+    for char in wallet.split("_", 1)[1]:
+        value = (value << 5) | _NANO_ALPHABET.index(char)
+    public_key = ((value >> 40) & ((1 << 256) - 1)).to_bytes(32, "big")
+    checksum = (value & ((1 << 40) - 1)).to_bytes(5, "big")
+    return hashlib.blake2b(public_key, digest_size=5).digest()[::-1] == checksum
+
+
 def canonicalize_wallet(raw: str) -> str:
     """Canonical form for a crypto wallet address.
 
     Hex addresses (``0x...``, EVM chains, case-insensitive checksums) are
     lowercased so a checksummed and a lowercase form dedupe to one node.
-    Non-hex addresses (Bitcoin base58 is case-sensitive) are returned with
-    surrounding whitespace stripped only.
-
-    ponytail: case-fold only hex; folding base58 would corrupt BTC
-    addresses. Per-chain validation lands with the wallet collector.
+    Valid legacy Nano accounts share a node with their modern spelling.
+    Other addresses retain their original case (Bitcoin base58 is case-sensitive).
     """
     s = raw.strip()
+    if s.startswith("xrb_") and is_nano_address(s):
+        return "nano_" + s[4:]
     if s.lower().startswith("0x"):
         return s.lower()
     return s
@@ -620,5 +651,6 @@ __all__ = [
     "canonicalize_url",
     "canonicalize_wallet",
     "canonicalize_web_title",
+    "is_nano_address",
     "merge_into_global_ontology",
 ]

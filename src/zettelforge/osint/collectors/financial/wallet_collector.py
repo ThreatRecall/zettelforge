@@ -1,34 +1,21 @@
-"""
-Wallet -> Transaction collector — AGE-120 (RFC-016 §5).
+"""Collect sent and received transactions for CryptoWallet seeds.
 
-Given a ``CryptoWallet`` seed, fetches its recent transactions from an
-Etherscan-compatible block-explorer API and emits one ``Transaction`` per
-hit, linked to the wallet via ``sent_transaction`` (wallet is the sender) or
-``received_transaction`` (wallet is the recipient). A self-transfer emits
-both.
-
-Scope: EVM hex wallets (``0x...``) on the Etherscan API only. Non-hex
-addresses (e.g. Bitcoin base58) return ``[]`` — other chains are a follow-up.
-
-Key handling
-------------
-The API key is read from ``ETHERSCAN_API_KEY`` at call time and passed only
-as the ``apikey`` query parameter. It is never logged. Without the key the
-collector fails closed and returns ``[]``.
-
-No retries: AGENTS.OE Override 4 forbids silent retry. Any HTTP / parse
-error logs a warning and returns ``[]``.
+EVM lookups require ETHERSCAN_API_KEY. Nano account_history requires explicit
+provider selection because the external service learns the account of interest.
+Nano failures are reported through the OSINT executor. No automatic retries.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import re
 from typing import Any
 
 import httpx
 
 from zettelforge.log import get_logger
-from zettelforge.osint.ontology import canonicalize_tx_hash, canonicalize_wallet
+from zettelforge.osint.ontology import canonicalize_tx_hash, canonicalize_wallet, is_nano_address
 from zettelforge.osint.transform_registry import (
     TRANSFORM_REGISTRY,
     CollectorTuple,
@@ -44,6 +31,10 @@ CHAIN_ID = "1"
 DEFAULT_TIMEOUT = 15.0
 # Cap so a high-volume wallet cannot flood the graph in one collection.
 MAX_TX = 100
+
+# Nano (XNO): keyless public node RPC (https://docs.nano.org/commands/rpc-protocol/).
+NANO_RPC_URL = "https://rpc.nano.to"
+NANO_CHAIN = "nano"
 
 
 def _fetch_transactions(wallet: str, api_key: str) -> list[dict[str, Any]]:
@@ -94,6 +85,138 @@ def _fetch_transactions(wallet: str, api_key: str) -> list[dict[str, Any]]:
         _logger.debug("wallet_collector_no_result", wallet=wallet, status=payload.get("status"))
         return []
     return [tx for tx in result if isinstance(tx, dict)]
+
+
+class NanoCollectionError(ValueError):
+    """Safe to report through the executor without exposing the seed or upstream text."""
+
+
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise NanoCollectionError("Duplicate Nano response field")
+    return result
+
+
+def _fetch_nano_history(wallet: str) -> list[object]:
+    """Fetch at most one page from the explicitly selected provider."""
+    if os.environ.get("ZETTELFORGE_NANO_PROVIDER") != "nano.to":
+        raise NanoCollectionError(
+            "Nano lookup disabled. Set ZETTELFORGE_NANO_PROVIDER=nano.to to opt in."
+        )
+    request = {"action": "account_history", "account": wallet, "count": str(MAX_TX)}
+    body = bytearray()
+    try:
+        with (
+            httpx.Client(
+                timeout=DEFAULT_TIMEOUT, trust_env=False, follow_redirects=False
+            ) as client,
+            client.stream(
+                "POST", NANO_RPC_URL, json=request, headers={"Accept-Encoding": "identity"}
+            ) as response,
+        ):
+            if response.status_code != 200:
+                raise NanoCollectionError(f"Nano RPC HTTP {response.status_code}")
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                raise NanoCollectionError("Unsupported Nano response encoding")
+            for chunk in response.iter_bytes():
+                if len(body) + len(chunk) > 256 * 1024:
+                    raise NanoCollectionError("Nano response too large")
+                body.extend(chunk)
+    except httpx.HTTPError:
+        raise NanoCollectionError("Nano RPC request failed") from None
+    try:
+        payload = json.loads(body, object_pairs_hook=_unique_fields)
+    except (ValueError, RecursionError):
+        raise NanoCollectionError("Invalid Nano RPC response") from None
+    if not isinstance(payload, dict) or "error" in payload:
+        raise NanoCollectionError("Nano RPC returned an error")
+    account = payload.get("account")
+    if not isinstance(account, str) or canonicalize_wallet(account) != wallet:
+        raise NanoCollectionError("Nano account mismatch")
+    history = payload.get("history")
+    if history == "":
+        return []
+    if not isinstance(history, list) or len(history) > MAX_TX:
+        raise NanoCollectionError("Invalid Nano history")
+    return history
+
+
+def _decimal_field(value: object, bits: int, *, minimum: int = 1) -> str:
+    """Require a canonical unsigned decimal string before any integer conversion."""
+    if (
+        not isinstance(value, str)
+        or not re.fullmatch(r"0|[1-9][0-9]{0,38}", value)
+        or not minimum <= int(value) < (1 << bits)
+    ):
+        raise NanoCollectionError("Invalid Nano numeric field")
+    return value
+
+
+def _nano_block(wallet: str, record: object) -> CollectorTuple:
+    """Use only fields validated here, including the provider's confirmation flag."""
+    if not isinstance(record, dict):
+        raise NanoCollectionError("Invalid Nano history entry")
+    confirmed = record.get("confirmed")
+    if not isinstance(confirmed, bool) and confirmed not in ("true", "false"):
+        raise NanoCollectionError("Unknown Nano confirmation state")
+    kind = record.get("type")
+    raw_hash = record.get("hash")
+    account = record.get("account")
+    if (
+        kind not in ("send", "receive")
+        or not isinstance(raw_hash, str)
+        or not re.fullmatch(r"[0-9A-Fa-f]{64}", raw_hash)
+        or raw_hash == "0" * 64
+        or not isinstance(account, str)
+        or not is_nano_address(account)
+    ):
+        raise NanoCollectionError("Invalid Nano block")
+    counterparty = canonicalize_wallet(account)
+    sender, recipient = (wallet, counterparty) if kind == "send" else (counterparty, wallet)
+    tx_hash = canonicalize_tx_hash(raw_hash)
+    raw = _decimal_field(record.get("amount"), 128)
+    # One XNO is 10**30 raw. Decimal placement preserves all 128 bits of precision.
+    digits = raw.zfill(31)
+    provenance = {"provider": "rpc.nano.to", "confirmed": confirmed is True or confirmed == "true"}
+    props: dict[str, Any] = {
+        **provenance,
+        "tx_hash": tx_hash,
+        "chain": NANO_CHAIN,
+        "from_address": sender,
+        "to_address": recipient,
+        "value": raw,
+        "value_xno": (digits[:-30] + "." + digits[-30:]).rstrip("0").rstrip("."),
+        "block": _decimal_field(record.get("height"), 64),
+    }
+    timestamp = _decimal_field(record.get("local_timestamp", "0"), 64, minimum=0)
+    if timestamp != "0":
+        props["timestamp"] = timestamp
+    return CollectorTuple(
+        output_entity_type="Transaction",
+        output_value=tx_hash,
+        edge_type="sent_transaction" if kind == "send" else "received_transaction",
+        from_entity_type="CryptoWallet",
+        to_entity_type="Transaction",
+        output_props=props,
+        edge_props=provenance,
+    )
+
+
+def _nano_to_tuples(wallet: str, records: list[object]) -> list[CollectorTuple]:
+    """Validate the whole page before exposing any transactions to the executor."""
+    blocks: dict[str, CollectorTuple] = {}
+    heights: dict[str, str] = {}
+    for record in records:
+        block = _nano_block(wallet, record)
+        tx_hash = block.output_value
+        height = block.output_props["block"]
+        if (
+            blocks.setdefault(tx_hash, block) != block
+            or heights.setdefault(height, tx_hash) != tx_hash
+        ):
+            raise NanoCollectionError("Inconsistent Nano block history")
+    return [block for block in blocks.values() if block.output_props["confirmed"]]
 
 
 def _tx_props(record: dict[str, Any]) -> dict[str, Any] | None:
@@ -160,14 +283,17 @@ def _to_tuples(wallet: str, records: list[dict[str, Any]]) -> list[CollectorTupl
 
 
 def collect(input_entity_type: str, input_value: str) -> list[CollectorTuple]:
-    """Enumerate transactions for a CryptoWallet. Fail-closed without key."""
+    """Enumerate transactions for a CryptoWallet. Respect provider opt-in."""
     if input_entity_type != "CryptoWallet":
         return []
 
     wallet = canonicalize_wallet(input_value)
-    # EVM hex wallets only; non-hex addresses are out of scope for this backend.
+    if is_nano_address(wallet):
+        return _nano_to_tuples(wallet, _fetch_nano_history(wallet))
+
+    # Otherwise EVM hex wallets only; other addresses are out of scope for this backend.
     if not wallet.startswith("0x"):
-        _logger.debug("wallet_collector_non_evm", wallet=wallet)
+        _logger.debug("wallet_collector_non_evm")
         return []
 
     api_key = os.environ.get(API_KEY_ENV)
@@ -186,7 +312,7 @@ _METADATA = TransformMetadata(
         ("Transaction", "sent_transaction"),
         ("Transaction", "received_transaction"),
     ),
-    api_dependencies=("etherscan.io",),
+    api_dependencies=("etherscan.io", "rpc.nano.to"),
     rate_limit=5.0,
 )
 

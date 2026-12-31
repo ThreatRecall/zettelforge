@@ -422,3 +422,236 @@ def test_executor_accepts_email_seed_without_keys(tmp_path) -> None:
     result = run_osint_collection("EmailAddress", "Person@Example.com", kg=kg)
     assert result.canonical_input_value == "person@example.com"
     assert result.seed_node_id is not None
+
+
+# ---------------------------------------------------------------------------
+# Wallet — Nano (XNO) accounts through the keyless node RPC
+# ---------------------------------------------------------------------------
+
+# Nano's public genesis account and its well-known burn address.
+_NANO_GENESIS = "nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3"
+_NANO_BURN = "nano_1111111111111111111111111111111111111111111111111111hifc8npp"
+
+
+def test_nano_address_checksum() -> None:
+    from zettelforge.osint.ontology import is_nano_address
+
+    assert is_nano_address(_NANO_GENESIS)
+    assert is_nano_address(_NANO_BURN)
+    assert is_nano_address("xrb_" + _NANO_GENESIS[5:])
+    assert not is_nano_address(_NANO_GENESIS[:-1] + "4")
+    assert not is_nano_address(_NANO_GENESIS.upper())
+    assert not is_nano_address(_wallet())
+
+
+def _nano_record(**changes):
+    return {
+        "type": "send",
+        "account": _NANO_BURN,
+        "amount": "1" + "0" * 30,
+        "local_timestamp": "1700000000",
+        "height": "42",
+        "hash": "AB" * 32,
+        "confirmed": "true",
+        **changes,
+    }
+
+
+@pytest.fixture
+def nano_rpc(monkeypatch: pytest.MonkeyPatch):
+    """Exercise the real request and validation paths without contacting a provider."""
+    monkeypatch.setenv("ZETTELFORGE_NANO_PROVIDER", "nano.to")
+    monkeypatch.setenv("ETHERSCAN_API_KEY", "test-etherscan-key")
+    client = httpx.Client
+    calls = []
+
+    def install(body=None, *, status=200, content=None, headers=None):
+        def respond(request):
+            calls.append(request)
+            if isinstance(body, Exception):
+                raise body
+            if content is not None:
+                return httpx.Response(status, content=content, headers=headers)
+            return httpx.Response(status, json=body, headers=headers)
+
+        def make_client(**kwargs):
+            assert kwargs["trust_env"] is False
+            assert kwargs["follow_redirects"] is False
+            return client(transport=httpx.MockTransport(respond), **kwargs)
+
+        monkeypatch.setattr(httpx, "Client", make_client)
+        return calls
+
+    return install
+
+
+def test_nano_fetch_calls_account_history(nano_rpc, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    monkeypatch.delenv("ETHERSCAN_API_KEY")
+    history = [
+        _nano_record(account="xrb_" + _NANO_BURN[5:]),
+        _nano_record(hash="ab" * 32),
+        _nano_record(type="receive", amount="5", height="41", hash="CD" * 32, local_timestamp="0"),
+        _nano_record(confirmed="false", hash="EF" * 32, height="40"),
+    ]
+    calls = nano_rpc({"account": _NANO_GENESIS, "history": history})
+    sent, received = wallet_collector.collect("CryptoWallet", "  xrb_" + _NANO_GENESIS[5:] + " ")
+    (request,) = calls
+    assert request.method == "POST" and str(request.url) == "https://rpc.nano.to"
+    assert json.loads(request.content) == {
+        "action": "account_history",
+        "account": _NANO_GENESIS,
+        "count": "100",
+    }
+    assert sent.edge_type == "sent_transaction"
+    assert sent.output_value == "ab" * 32
+    assert sent.output_props == {
+        "tx_hash": sent.output_value,
+        "chain": "nano",
+        "from_address": _NANO_GENESIS,
+        "to_address": _NANO_BURN,
+        "value": "1" + "0" * 30,
+        "value_xno": "1",
+        "timestamp": "1700000000",
+        "block": "42",
+        "confirmed": True,
+        "provider": "rpc.nano.to",
+    }
+    assert received.edge_type == "received_transaction"
+    assert received.output_props["from_address"] == _NANO_BURN
+    assert received.output_props["to_address"] == _NANO_GENESIS
+    assert "timestamp" not in received.output_props
+    assert received.output_props["value_xno"] == "0." + "0" * 29 + "5"
+
+
+@pytest.mark.parametrize("provider", [None, "", "true", "https://example.invalid", "nano.to.evil"])
+def test_nano_requires_explicit_selection(provider, nano_rpc, monkeypatch) -> None:
+    if provider is None:
+        monkeypatch.delenv("ZETTELFORGE_NANO_PROVIDER")
+    else:
+        monkeypatch.setenv("ZETTELFORGE_NANO_PROVIDER", provider)
+    calls = nano_rpc()
+    with pytest.raises(wallet_collector.NanoCollectionError, match="ZETTELFORGE_NANO_PROVIDER"):
+        wallet_collector.collect("CryptoWallet", _NANO_GENESIS)
+    assert not calls
+
+
+def test_nano_pending_only_is_empty(nano_rpc) -> None:
+    nano_rpc({"account": _NANO_GENESIS, "history": [_nano_record(confirmed=False)]})
+    assert wallet_collector.collect("CryptoWallet", _NANO_GENESIS) == []
+
+
+def test_nano_invalid_checksum_is_not_looked_up(nano_rpc) -> None:
+    calls = nano_rpc()
+    for invalid in (_NANO_GENESIS[:-1] + "4", _NANO_GENESIS.upper(), "nano_" + "0" * 60):
+        assert wallet_collector.collect("CryptoWallet", invalid) == []
+    assert not calls
+
+
+@pytest.mark.parametrize("history", ["", []])
+def test_nano_fetch_empty_account(nano_rpc, history) -> None:
+    calls = nano_rpc({"account": _NANO_BURN, "history": history})
+    assert wallet_collector.collect("CryptoWallet", _NANO_BURN) == []
+    (request,) = calls
+    assert b"test-etherscan-key" not in request.content
+    assert b"test-etherscan-key" not in bytes(request.url.raw_path)
+    assert "test-etherscan-key" not in str(request.headers)
+
+
+@pytest.mark.parametrize(
+    ("raw", "display"),
+    [
+        ("1", "0." + "0" * 29 + "1"),
+        ("15" + "0" * 29, "1.5"),
+        (str(2**128 - 1), "340282366.920938463463374607431768211455"),
+    ],
+)
+def test_nano_exact_raw_and_display_units(nano_rpc, raw, display) -> None:
+    nano_rpc({"account": _NANO_GENESIS, "history": [_nano_record(amount=raw, confirmed=True)]})
+    (tx,) = wallet_collector.collect("CryptoWallet", _NANO_GENESIS)
+    assert tx.output_props["value"] == raw
+    assert tx.output_props["value_xno"] == display
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [],
+        {"account": _NANO_BURN, "history": [_nano_record()]},
+        {"history": []},
+        {"account": _NANO_GENESIS},
+        {"error": "private provider diagnostic"},
+        {"account": _NANO_GENESIS, "error": "private provider diagnostic", "history": []},
+        {"account": _NANO_GENESIS, "history": [_nano_record()] * 101},
+        {"account": _NANO_GENESIS, "history": [_nano_record(), "invalid"]},
+        {"account": _NANO_GENESIS, "history": [_nano_record(), _nano_record(amount="6")]},
+        {"account": _NANO_GENESIS, "history": [_nano_record(), _nano_record(hash="CD" * 32)]},
+        {"account": _NANO_GENESIS, "history": [_nano_record(), _nano_record(confirmed=False)]},
+        {"account": _NANO_GENESIS, "history": [_nano_record(confirmed="false"), _nano_record()]},
+        {
+            "account": _NANO_GENESIS,
+            "history": [{k: v for k, v in _nano_record().items() if k != "confirmed"}],
+        },
+    ],
+)
+def test_nano_rejects_inconsistent_page(nano_rpc, body) -> None:
+    calls = nano_rpc(body)
+    with pytest.raises(wallet_collector.NanoCollectionError) as caught:
+        wallet_collector.collect("CryptoWallet", _NANO_GENESIS)
+    assert "private provider diagnostic" not in str(caught.value)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"amount": "0"},
+        {"hash": "0" * 64},
+        {"amount": -1},
+        {"amount": "3.25"},
+        {"amount": "02"},
+        {"amount": "1e3"},
+        {"amount": str(2**128)},
+        {"amount": "1" * 6000},
+        {"height": "0"},
+        {"height": str(2**64)},
+        {"local_timestamp": "??"},
+        {"account": _NANO_BURN[:-1] + "4"},
+        {"account": None},
+        {"type": "change"},
+        {"hash": "AB"},
+        {"hash": "gg" * 32},
+        {"hash": None},
+        {"confirmed": 1},
+        {"confirmed": "yes"},
+        {"confirmed": None},
+    ],
+)
+def test_nano_rejects_bad_records_atomically(nano_rpc, invalid) -> None:
+    rows = [_nano_record(hash="CD" * 32, height="43"), _nano_record(**invalid)]
+    nano_rpc({"account": _NANO_GENESIS, "history": rows})
+    with pytest.raises(wallet_collector.NanoCollectionError):
+        wallet_collector.collect("CryptoWallet", _NANO_GENESIS)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"status": 302, "headers": {"Location": "https://example.invalid"}},
+        {"status": 503},
+        {"status": 429},
+        {"content": b"bad json"},
+        {"content": b'{"account":"' + _NANO_GENESIS.encode() + b'","history":"bad","history":[]}'},
+        {"content": b"{}", "headers": {"Content-Encoding": "custom"}},
+        {"content": b" " * (256 * 1024) + b"{}"},
+        {"body": httpx.ReadTimeout("private provider diagnostic")},
+    ],
+)
+def test_nano_provider_errors_are_safe_and_not_retried(nano_rpc, response) -> None:
+    calls = nano_rpc(**response)
+    with pytest.raises(wallet_collector.NanoCollectionError) as caught:
+        wallet_collector.collect("CryptoWallet", _NANO_GENESIS)
+    assert len(calls) == 1
+    assert "private provider diagnostic" not in str(caught.value)
+    assert _NANO_GENESIS not in str(caught.value)

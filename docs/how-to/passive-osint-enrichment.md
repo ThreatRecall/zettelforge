@@ -45,7 +45,17 @@ Common passive flows:
 - `ASNumber` seeds drive passive BGP prefix lookups.
 - `EmailAddress` seeds drive breach lookups (e.g. HIBP when an API key is configured).
 - `Alias` seeds drive username/account discovery collectors (e.g. Sherlock; Maigret disabled in v2.9.0).
-- `CryptoWallet` seeds drive blockchain wallet transaction enrichment.
+- `CryptoWallet` seeds use Etherscan for EVM addresses when `ETHERSCAN_API_KEY` is set. Nano (XNO) has a separate opt-in.
+
+## Look up Nano transactions
+
+Nano lookups are off by default. Set `ZETTELFORGE_NANO_PROVIDER=nano.to` in the process running the collector only if you can share the account with [Nano.to](https://docs.nano.to/nano-rpc). This applies to **every** eligible Nano wallet in that process, including dry runs with `persist=False`. Unset the variable to disable lookups. No API key is sent to Nano.to.
+
+The collector verifies address checksums and treats `xrb_` and `nano_` spellings as one wallet for new collections. It requests one [account history](https://docs.nano.org/commands/rpc-protocol/#account_history) page of up to 100 blocks. It keeps sends and receives that the provider reports as confirmed. The transaction and edge record `provider` and `confirmed`. This is evidence from one service and needs independent corroboration for high-stakes decisions.
+
+Transaction `value` holds the raw integer as a string. `value_xno` is its exact decimal equivalent in XNO (10³⁰ raw per XNO). A missing or zero node timestamp is omitted.
+
+Check `result.error_count` before interpreting an empty result. A disabled provider, failed request, account mismatch or malformed page reports an error and yields no transactions. An empty history or a page containing only unconfirmed blocks returns zero transactions without an error. With persistence enabled the executor can still record the seed wallet.
 
 ## Dry-run or narrow scope
 
