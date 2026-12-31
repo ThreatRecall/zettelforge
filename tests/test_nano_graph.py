@@ -123,6 +123,7 @@ def test_nano_retry_preserves_identity_and_provenance(
     [
         pytest.param(_WALLET, {"amount": "9"}, id="amount"),
         pytest.param(_WALLET, {"height": "43"}, id="height"),
+        pytest.param(_WALLET, {"hash": "EF" * 32, "amount": "9"}, id="reused-height"),
         pytest.param(_WALLET, {"type": "receive"}, id="direction"),
         pytest.param(_WALLET, {"account": _WALLET}, id="counterparty"),
         # A receive on the other account has the same endpoints but needs its own hash.
@@ -149,6 +150,7 @@ def test_nano_conflicting_retry_rejects_whole_page(
     assert retry.errors[0].message == "Conflicting stored Nano transaction"
     assert retry.persisted_count == 0
     assert source.get_node("Transaction", _RECEIVE["hash"].lower()) is None
+    assert source.get_node("Transaction", "ef" * 32) is None
     assert source.get_node("Transaction", tx_hash) == original
     assert source.get_outgoing_edges(first.seed_node_id) == edges
     if wallet != _WALLET:

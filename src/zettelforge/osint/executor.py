@@ -282,6 +282,23 @@ def _preflight_nano_transactions(
     edges = {
         (edge["to_node_id"], edge["relationship"]) for edge in source.get_outgoing_edges(wallet_id)
     }
+    # A confirmed height on this account cannot acquire a different hash on retry.
+    incoming = {row.output_props["block"]: row.output_value for row in rows}
+    for node_id, relation in edges:
+        if relation not in ("sent_transaction", "received_transaction"):
+            continue
+        stored = source.get_node_by_id(node_id)
+        if stored is None:
+            continue
+        props = stored["properties"]
+        expected = incoming.get(props.get("block", ""))
+        if (
+            props.get("chain") == "nano"
+            and expected is not None
+            and props.get("tx_hash") != expected
+        ):
+            raise ValueError("Conflicting stored Nano transaction")
+
     immutable = ("chain", "tx_hash", "from_address", "to_address", "value", "block")
     for index, row in enumerate(rows):
         node = source.get_node("Transaction", row.output_value)
