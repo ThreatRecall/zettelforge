@@ -21,11 +21,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from zettelforge.graph_retriever import GraphSource, StoreGraphSource
 from zettelforge.knowledge_graph import KnowledgeGraph, get_knowledge_graph
 from zettelforge.log import get_logger
 from zettelforge.ontology import RELATION_TYPES, OntologyValidator
 from zettelforge.osint.entity_resolver import add_resolved, canonicalise_value
-from zettelforge.osint.ontology import merge_into_global_ontology
+from zettelforge.osint.ontology import is_nano_address, merge_into_global_ontology
 from zettelforge.osint.transform_registry import (
     CollectorTuple,
     TransformMetadata,
@@ -203,6 +204,16 @@ def run_osint_collection(
         result.collectors_run.append(meta.name)
         try:
             tuples = fn(input_entity_type, canonical_input_value)
+            if (
+                seed_node_id is not None
+                and tuples
+                and meta.name == "wallet_collector"
+                and is_nano_address(canonical_input_value)
+            ):
+                source = StoreGraphSource(store) if store is not None else kg
+                if source is None:
+                    raise RuntimeError("KnowledgeGraph target was not initialized")
+                _preflight_nano_transactions(source, seed_node_id, tuples)
         except Exception as exc:  # fail-closed; one bad collector cannot abort the run
             _logger.warning("osint_collector_failed", collector=meta.name, error=str(exc))
             result.errors.append(OSINTExecutionError(meta.name, str(exc)))
@@ -262,6 +273,31 @@ def run_osint_collection(
 
 # Keep the compatibility alias in sync with the full public signature.
 collect_osint = run_osint_collection
+
+
+def _preflight_nano_transactions(
+    source: GraphSource, wallet_id: str, rows: list[CollectorTuple]
+) -> None:
+    """Check the entire page before writing. Each Nano block belongs to one account."""
+    edges = {
+        (edge["to_node_id"], edge["relationship"]) for edge in source.get_outgoing_edges(wallet_id)
+    }
+    immutable = ("chain", "tx_hash", "from_address", "to_address", "value", "block")
+    for index, row in enumerate(rows):
+        node = source.get_node("Transaction", row.output_value)
+        if node is None:
+            continue
+        previous = node["properties"]
+        if (node["node_id"], row.edge_type) not in edges or any(
+            previous.get(key) != row.output_props[key] for key in immutable
+        ):
+            raise ValueError("Conflicting stored Nano transaction")
+        # Provider arrival times can vary. Keep the first known time and analyst annotations
+        # even on backends that replace the entire property map on upsert.
+        props = {**previous, **row.output_props}
+        if "timestamp" in previous:
+            props["timestamp"] = previous["timestamp"]
+        rows[index] = row._replace(output_props=props)
 
 
 def _validate_tuple(
