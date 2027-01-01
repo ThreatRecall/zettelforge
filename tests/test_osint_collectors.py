@@ -11,26 +11,32 @@ Coverage:
   (Netblock + Organization + ASN); missing libraries handled.
 - ``cert_collector`` — SAN dedup, wildcard stripping, HTTP error → [],
   non-DomainName input rejected.
+- ``netapi_collector`` — no request without opt-in, offline and timeout → [].
 - ``transform_registry`` — collectors discoverable by input type.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
 
+from zettelforge.knowledge_graph import KnowledgeGraph
 from zettelforge.osint.collectors.infrastructure import (
     cert_collector,
     dns_collector,
+    netapi_collector,
     whois_collector,
 )
+from zettelforge.osint.executor import run_osint_collection
 from zettelforge.osint.transform_registry import (
     TRANSFORM_REGISTRY,
     CollectorTuple,
     TransformMetadata,
+    TransformRegistry,
 )
 
 # ---------------------------------------------------------------------------
@@ -442,3 +448,58 @@ def test_every_collector_handles_each_declared_input_type(name: str) -> None:
         assert isinstance(result, list), (
             f"{name}({input_type!r}, …) returned {type(result).__name__}, expected list"
         )
+
+
+# ---------------------------------------------------------------------------
+# Offline operation: collectors that send seeds to a provider only on opt-in
+# ---------------------------------------------------------------------------
+
+
+def _fail_on_network(*_args: object, **_kwargs: object) -> None:
+    pytest.fail("the collector opened a network client")
+
+
+@pytest.mark.parametrize("persist", [True, False])
+@pytest.mark.parametrize(
+    ("input_type", "value"), [("DomainName", "example.com"), ("IPv4Address", "8.8.4.4")]
+)
+def test_default_collection_does_not_contact_netapi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, input_type: str, value: str, persist: bool
+) -> None:
+    """A key alone is no consent: neither a run nor a dry run sends the seed."""
+    monkeypatch.delenv(netapi_collector.ENABLE_FLAG, raising=False)
+    monkeypatch.setenv(netapi_collector.API_KEY_ENV, "test-key")
+    registry = TransformRegistry()
+    registry.register(*TRANSFORM_REGISTRY.get("netapi_collector"))
+    with patch.object(netapi_collector.httpx, "Client", _fail_on_network):
+        result = run_osint_collection(
+            input_type,
+            value,
+            kg=KnowledgeGraph(data_dir=str(tmp_path)),
+            registry=registry,
+            persist=persist,
+        )
+    assert result.collectors_run == ["netapi_collector"]
+    assert result.tuples_collected == 0
+    assert result.errors == []
+
+
+@pytest.mark.parametrize(
+    "error", [httpx.ConnectError("offline"), httpx.ReadTimeout("slow")], ids=["offline", "timeout"]
+)
+def test_netapi_collector_survives_an_unreachable_provider(
+    monkeypatch: pytest.MonkeyPatch, error: httpx.HTTPError
+) -> None:
+    monkeypatch.setenv(netapi_collector.ENABLE_FLAG, "1")
+    monkeypatch.setenv(netapi_collector.API_KEY_ENV, "test-key")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        raise error
+
+    real_client = httpx.Client
+
+    def offline_client(**_kwargs: object) -> httpx.Client:
+        return real_client(transport=httpx.MockTransport(handler))
+
+    with patch.object(netapi_collector.httpx, "Client", offline_client):
+        assert netapi_collector.collect("DomainName", "example.com") == []

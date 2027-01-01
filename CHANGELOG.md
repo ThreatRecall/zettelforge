@@ -8,6 +8,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `netapi_collector` for [passive OSINT enrichment](docs/how-to/passive-osint-enrichment.md): checks domains and IPv4 addresses against the NetAPI compromised feeds and, with `NETAPI_API_KEY`, adds reverse IP and domain lookups. Off by default: no value is sent until `ZETTELFORGE_OSINT_NETAPI=1` is set. Listings use the new `Blocklist` entity and `listed_in` edge.
 - Expanded [offline actor aliases](docs/how-to/resolve-aliases.md#verify-actor-identities) in the bundled table and Python fallback. Thanks to [Juma Kitula (@jumakitula)](https://github.com/jumakitula) for the mappings, tests, Naikon correction and historical note lookup in [#246](https://github.com/ThreatRecall/zettelforge/pull/246).
 
 ### Fixed
