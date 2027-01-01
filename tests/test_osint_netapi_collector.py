@@ -227,6 +227,10 @@ def test_consent_values(enabled: None, monkeypatch: pytest.MonkeyPatch, flag: st
     [
         "intranet",
         "dc01.corp",
+        "kubernetes.default.svc",
+        "svc.cluster.local",
+        "files.workgroup",
+        "router.home",
         "printer.local",
         "db.internal",
         "host.lan",

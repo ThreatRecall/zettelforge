@@ -57,7 +57,7 @@ export ZETTELFORGE_OSINT_NETAPI=1
 
 With the flag set, a listed domain or IPv4 address gets a `listed_in` edge to a `Blocklist` node, with the first / last seen dates and the block reason on the edge. This check needs no key. Set `NETAPI_API_KEY` as well (a free NetAPI account is enough) to add reverse IP (`hosts`: domains on an IPv4 address) and domain lookups (server IP, nameservers, AS). A key without the flag sends nothing.
 
-Only public domain names and globally routable IPv4 addresses are sent. Private addresses, internal names such as `host.corp` and special-use names stay local. An answer that does not match the requested value and type is dropped.
+Only domain names under a top-level domain of the public DNS and globally routable IPv4 addresses are sent. Private addresses, internal names such as `host.corp` or `kubernetes.default.svc` and special-use names stay local. An answer that does not match the requested value and type is dropped.
 
 ## Dry-run or narrow scope
 

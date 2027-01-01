@@ -22,8 +22,8 @@ the collector is off by default. It sends nothing until the operator sets
 gate also covers dry runs (``persist=False``), which call the collector too.
 
 Only public values leave the machine: globally routable IPv4 addresses and
-ASCII domain names (IDNs in punycode) outside the special-use and common
-private suffixes.
+ASCII domain names (IDNs in punycode) under a top-level domain of the public
+DNS (``delegated_tlds.py``).
 
 Answers
 -------
@@ -54,6 +54,7 @@ from typing import Any
 import httpx
 
 from zettelforge.log import get_logger
+from zettelforge.osint.delegated_tlds import DELEGATED_TLDS
 from zettelforge.osint.ontology import canonicalize_asn, canonicalize_domain
 from zettelforge.osint.transform_registry import (
     TRANSFORM_REGISTRY,
@@ -95,27 +96,6 @@ IP_BLOCKLIST = (
     },
 )
 
-# Special-use names (RFC 6761 and later) and suffixes common in private networks.
-_NON_PUBLIC_SUFFIXES = frozenset(
-    {
-        "alt",
-        "arpa",
-        "corp",
-        "example",
-        "home",
-        "internal",
-        "intranet",
-        "invalid",
-        "lan",
-        "local",
-        "localdomain",
-        "localhost",
-        "mail",
-        "onion",
-        "private",
-        "test",
-    }
-)
 _LABEL = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)")
 _LISTING_DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}:\d{2} UTC)?")
 
@@ -134,7 +114,7 @@ def _public_domain(raw: object) -> str | None:
         return None
     if not all(_LABEL.fullmatch(label) for label in labels):
         return None
-    if labels[-1].isdigit() or labels[-1] in _NON_PUBLIC_SUFFIXES:
+    if labels[-1] not in DELEGATED_TLDS or labels[-1] == "arpa":
         return None
     return domain
 

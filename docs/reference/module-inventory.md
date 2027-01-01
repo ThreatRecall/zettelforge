@@ -472,7 +472,7 @@ The [web interface](../how-to/use-web-interface.md) runs directly from the sourc
 
 ### `osint/` (RFC-016)
 **Purpose:** Opt-in passive/live OSINT enrichment layer (`pip install zettelforge[osint]`):
-- `executor.py`, `entity_resolver.py`, `ontology.py`, `investigation.py`, `transform_registry.py`
+- `executor.py`, `entity_resolver.py`, `ontology.py`, `investigation.py`, `transform_registry.py`, `delegated_tlds.py`
 - `collectors/infrastructure/` (`dns`, `whois`, `cert`, `bgp`, `netapi`, `port_scanner`)
 - `collectors/breach/` (`hibp`, `breach_directory`)
 - `collectors/financial/` (`wallet_collector`)
